@@ -1,7 +1,9 @@
+# NOTE: out/ is deliberately NOT ignored: the prebuilt flow
+# (Dockerfile.runtime) serves the static export from the build context.
+# It is a few MB, so the normal source build is unaffected.
 # 依赖与构建产物（由 Docker 内 npm ci / npm run build 重新生成）
 node_modules
 .next
-out
 
 # 环境与缓存
 .env

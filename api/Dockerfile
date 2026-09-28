@@ -10,9 +10,12 @@ RUN apt-get update && apt-get install -y \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy requirements and install Python dependencies
+# Copy requirements and install Python dependencies.
+# The index is configurable so hosts behind a slow/blocked route to pypi.org
+# can use a local mirror (e.g. https://mirrors.aliyun.com/pypi/simple/).
+ARG PIP_INDEX_URL=https://pypi.org/simple
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} -r requirements.txt
 
 # Copy application code
 COPY app/ ./app/

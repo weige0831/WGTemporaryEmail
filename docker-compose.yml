@@ -43,6 +43,9 @@ services:
     build:
       context: ./api
       dockerfile: Dockerfile
+      args:
+        # Mirror for pip; override in .env on networks that cannot reach pypi.org
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
     container_name: tempmail_api
     environment:
       CONFIG_PATH: /config/config.yaml
@@ -96,6 +99,9 @@ services:
     build:
       context: ./mx
       dockerfile: Dockerfile
+      args:
+        # Go module proxy; override in .env (e.g. https://goproxy.cn,direct)
+        GOPROXY: ${GOPROXY:-https://proxy.golang.org,direct}
     container_name: tempmail_mx
     environment:
       CONFIG_PATH: /config/config.yaml

@@ -1,6 +1,11 @@
 # Build stage
 FROM golang:1.24-alpine AS builder
 
+# Go module proxy is configurable: proxy.golang.org is not reachable from some
+# networks (e.g. mainland China), where https://goproxy.cn is used instead.
+ARG GOPROXY=https://proxy.golang.org,direct
+ENV GOPROXY=${GOPROXY}
+
 WORKDIR /build
 
 # Install build dependencies

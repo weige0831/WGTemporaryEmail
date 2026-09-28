@@ -4,6 +4,28 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2026-09-28
+
+### Changed - deployment on networks without direct access to Docker Hub / Go / PyPI
+
+- **Prebuilt frontend flow is now a supported option**:
+  `docker-compose.prebuilt.yml` builds the web image from an already-exported
+  `web/out/` via `web/Dockerfile.runtime`, so the server never runs `npm ci` +
+  `next build` (~1 GB of scratch space, and it needs a Node toolchain). Use:
+  `docker compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --build`.
+  `web/.dockerignore` no longer excludes `out/` (2 MB) so the override can see it.
+- **Build-time mirrors are configurable**: `api/Dockerfile` takes a
+  `PIP_INDEX_URL` build arg and `mx/Dockerfile` a `GOPROXY` one, both wired to
+  `.env` (`PIP_INDEX_URL`, `GOPROXY`). On a mainland-China host:
+  `GOPROXY=https://goproxy.cn,direct` and
+  `PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/` - without them the
+  builds fail on `proxy.golang.org`/`pypi.org` timeouts.
+- `.env.example` documents both, and `docs/deployment.md` covers the prebuilt
+  path.
+
+Everything is opt-in: defaults keep the previous behaviour, so existing
+deployments are unaffected.
+
 ## [1.2.0] - 2026-09-25
 
 ### Fixed - adding a domain could silently lose mail

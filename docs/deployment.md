@@ -168,5 +168,11 @@ docker build -f /root/webimg/Dockerfile.runtime -t tempmail-server-web /root/web
 docker compose up -d --no-build
 ```
 
+There is a compose override for exactly this case:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --build
+```
+
 Note: build from a clean context (`/root/webimg`) - `web/.dockerignore` excludes
 `out/`, so building with `web/` as the context cannot see the export.

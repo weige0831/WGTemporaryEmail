@@ -1,0 +1,13 @@
+# Override for disk/RAM-constrained hosts: the web image is built from an
+# already-exported static bundle (web/out) instead of running npm ci + next
+# build inside the container.
+#
+#   local:  cd web && npm ci && npm run build     # produces web/out
+#   server: docker compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --build
+#
+# Everything else (api, mx, postgres, certbot) is unchanged.
+services:
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile.runtime
