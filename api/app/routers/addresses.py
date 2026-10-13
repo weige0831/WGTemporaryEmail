@@ -9,6 +9,7 @@ from app.models import Address
 from app.schemas import AddressResponse, AddressCreate, DomainListResponse
 from app.config import settings
 from app.rate_limit import ip_rate_limit
+from app import stats
 from app.utils import (
     default_domain,
     enabled_domains,
@@ -142,5 +143,9 @@ def create_address(
     db.add(address)
     db.commit()
     db.refresh(address)
+
+    # Statistics outlive this address (cleanup will delete it in a day or two),
+    # so the creation is counted now. Best effort: see app.stats.bump.
+    stats.bump(addresses_created=1)
 
     return address

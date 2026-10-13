@@ -4,6 +4,37 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.8] - 2026-10-14
+
+### Added - windowed statistics that survive cleanup
+
+The dashboard could only show what still existed: cleanup deletes addresses and
+emails, so "how many were created or received last month" had no answer, and
+the 24-hour figure silently dropped off a cliff at the retention boundary.
+
+- New `stats_daily` table (migration `003_stats_daily.sql`, also in
+  `db/init/schema.sql`) holding per-day counters: addresses and permanent
+  mailboxes created, emails received, deliveries to permanent mailboxes,
+  bytes, addresses deleted by cleanup, emails purged.
+- Counters are written as the events happen: the MX increments on delivery
+  (and when the per-address limit purges mail), the API on address/mailbox
+  creation and on every cleanup pass. Counter writes are best effort - a
+  failure loses one increment and never affects the mail or the request.
+- `GET /api/v1/admin/stats/overview?window=1d|7d|30d|365d|all` returns window
+  totals, per-day (or weekly/monthly for long windows) series, averages, the
+  busiest day, and the live counts (addresses, permanent mailboxes, stored
+  mail, unread, storage, uptime, domains with their enabled state).
+- The dashboard is rewritten around it: a window selector, six KPI cards
+  (created with temporary/permanent split, received with permanent split,
+  permanent mailboxes, mail to permanent boxes, cleaned up, daily averages),
+  a daily activity chart, and the previous 24-hour/storage/uptime figures kept
+  in a "current state" card. `GET /admin/stats` is unchanged for compatibility.
+- The migration backfills today's counters from the rows that still exist;
+  history is complete from this version on.
+
+Tests: 18 new cases (210 total).
+Version 1.2.8.
+
 ## [1.2.7] - 2026-10-14
 
 ### Fixed - the panel now says that changing TLS needs an MX restart

@@ -22,6 +22,7 @@ from app.models import Address
 from app.rate_limit import ip_rate_limit
 from app.schemas.address import PermanentAddressCreate, PermanentAddressResponse
 from app.config import settings
+from app import stats
 from app.utils import default_domain, generate_token
 
 router = APIRouter(prefix='/api/v1', tags=['permanent'])
@@ -93,6 +94,10 @@ def _create_permanent_address(request: PermanentAddressCreate, db: Session) -> A
     )
     db.add(address)
     db.commit()
+
+    # Long-term mailboxes are created deliberately and never auto-expire, so
+    # their creation count is the interesting one for the statistics panel.
+    stats.bump(permanent_created=1)
     db.refresh(address)
     return address
 

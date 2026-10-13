@@ -45,6 +45,7 @@ from app.runtime_config import (
     write_config,
     write_web_config,
 )
+from app import stats
 from app.utils import escape_like
 
 logger = logging.getLogger(__name__)
@@ -166,6 +167,108 @@ def get_stats(db: Session = Depends(get_db)):
         'address_lifetime_hours': settings.ADDRESS_LIFETIME_HOURS,
         'cleanup_interval_hours': settings.CLEANUP_INTERVAL_HOURS,
         'permanent_email_retention_days': settings.PERMANENT_EMAIL_RETENTION_DAYS,
+    }
+
+
+@router.get('/stats/overview')
+def get_stats_overview(window: str = Query('7d'), db: Session = Depends(get_db)):
+    """Windowed activity statistics for the dashboard.
+
+    Creation and delivery numbers come from the daily counters
+    (app.models.stats), because cleanup deletes the rows those counters
+    describe - reading the live tables would silently lose history. Live
+    counts still come from the tables: they describe the present.
+    """
+    if window not in stats.WINDOWS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"window must be one of {', '.join(sorted(stats.WINDOWS))}",
+        )
+
+    days = stats.WINDOWS[window]
+    points = stats.series(db, days)
+    bucket = stats.bucket_days_for(window)
+    series = stats.group_series(points, bucket)
+
+    def total(field: str) -> int:
+        return sum(p[field] for p in points)
+
+    created_temp = total('addresses_created')
+    created_permanent = total('permanent_created')
+    received = total('emails_received')
+    received_permanent = total('permanent_emails_received')
+    purged_addresses = total('addresses_deleted')
+    purged_emails = total('emails_purged')
+    bytes_received = total('bytes_received')
+
+    span = len(points) or 1
+    peak = max(points, key=lambda p: p['emails_received']) if points else None
+
+    now = datetime.utcnow()
+    live = {
+        'addresses_total': db.query(func.count(Address.id)).scalar() or 0,
+        'addresses_active': db.query(func.count(Address.id)).filter(
+            or_(Address.expires_at > now, Address.expires_at.is_(None))
+        ).scalar() or 0,
+        'addresses_permanent': db.query(func.count(Address.id)).filter(
+            Address.address_type == 'permanent'
+        ).scalar() or 0,
+        'emails_stored': db.query(func.count(Email.id)).scalar() or 0,
+        'emails_stored_permanent': db.query(func.count(func.distinct(Email.id))).join(
+            EmailRecipient, EmailRecipient.email_id == Email.id
+        ).join(Address, Address.id == EmailRecipient.address_id).filter(
+            Address.address_type == 'permanent'
+        ).scalar() or 0,
+        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(
+            EmailRecipient.is_read.is_(False)
+        ).scalar() or 0,
+        'attachments': db.query(func.count(Attachment.id)).scalar() or 0,
+        'storage_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
+        'attachment_bytes': db.query(func.coalesce(func.sum(Attachment.size_bytes), 0)).scalar() or 0,
+        # Kept from the original endpoint: the panel showed these before the
+        # windowed view existed.
+        'emails_24h': db.query(func.count(Email.id)).filter(
+            Email.received_at >= now - timedelta(hours=24)
+        ).scalar() or 0,
+        'domains': settings.DOMAINS,
+        'disabled_domains': settings.DISABLED_DOMAINS,
+        'db_ok': check_db_connection(),
+        'uptime_seconds': round(time.time() - _START_TIME, 1),
+        'max_storage_mb': settings.MAX_STORAGE_MB,
+    }
+
+    return {
+        'window': window,
+        'days': days,
+        'from': points[0]['day'] if points else None,
+        'to': points[-1]['day'] if points else None,
+        'series_bucket_days': bucket,
+        'created': {
+            'total': created_temp + created_permanent,
+            'temporary': created_temp,
+            'permanent': created_permanent,
+        },
+        'received': {
+            'total': received,
+            'permanent': received_permanent,
+            'bytes': bytes_received,
+        },
+        'purged': {'addresses': purged_addresses, 'emails': purged_emails},
+        'averages': {
+            'created_per_day': round((created_temp + created_permanent) / span, 2),
+            'received_per_day': round(received / span, 2),
+        },
+        'peak_day': ({
+            'day': peak['day'],
+            'received': peak['emails_received'],
+        } if peak and peak['emails_received'] else None),
+        'series': series,
+        'live': live,
+        'config': {
+            'address_lifetime_hours': settings.ADDRESS_LIFETIME_HOURS,
+            'cleanup_interval_hours': settings.CLEANUP_INTERVAL_HOURS,
+            'permanent_email_retention_days': settings.PERMANENT_EMAIL_RETENTION_DAYS,
+        },
     }
 
 

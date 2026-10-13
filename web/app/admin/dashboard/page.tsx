@@ -1,209 +1,348 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import Link from "next/link"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import {
-  Users,
-  Mail,
-  Inbox,
+  Activity,
   Clock,
-  Paperclip,
   Database,
   Globe,
   HardDrive,
+  Inbox,
+  Mail,
+  MailPlus,
+  TrendingUp,
+  Trash2,
+  Users,
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import {
   adminApi,
   ApiError,
-  type AdminStats,
-  type AdminEmailSummary,
-  type AdminAddressSummary,
-  formatDateTime,
+  type StatsOverview,
+  type StatsSeriesPoint,
+  type StatsWindow,
   formatBytesZh,
   formatUptime,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
 
+const WINDOWS: StatsWindow[] = ["1d", "7d", "30d", "365d", "all"]
+
+const WINDOW_LABEL: Record<StatsWindow, string> = {
+  "1d": "admin.window1d",
+  "7d": "admin.window7d",
+  "30d": "admin.window30d",
+  "365d": "admin.window365d",
+  all: "admin.windowAll",
+}
+
 export default function AdminDashboard() {
   const { t } = useI18n()
-  const [stats, setStats] = useState<AdminStats | null>(null)
-  const [recentEmails, setRecentEmails] = useState<AdminEmailSummary[]>([])
-  const [recentAddresses, setRecentAddresses] = useState<AdminAddressSummary[]>([])
+  const [selected, setSelected] = useState<StatsWindow>("7d")
+  const [data, setData] = useState<StatsOverview | null>(null)
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
-  useEffect(() => {
-    ;(async () => {
+  const load = useCallback(
+    async (w: StatsWindow) => {
+      setLoading(true)
+      setError("")
       try {
-        const [s, emails, addresses] = await Promise.all([
-          adminApi.getStats(),
-          adminApi.listEmails({ page: 1, per_page: 5 }),
-          adminApi.listAddresses({ page: 1, per_page: 5 }),
-        ])
-        setStats(s)
-        setRecentEmails(emails.items)
-        setRecentAddresses(addresses.items)
+        setData(await adminApi.getStatsOverview(w))
       } catch (e) {
         if (e instanceof ApiError) setError(e.message)
         else setError(t("admin.loadFailed"))
+      } finally {
+        setLoading(false)
       }
-    })()
-  }, [t])
+    },
+    [t],
+  )
 
-  const cards = stats
+  useEffect(() => {
+    load(selected)
+  }, [load, selected])
+
+  // 图表高度归一化：收件与新建共用同一比例尺，柱高最多 60px
+  const peakMax = useMemo(
+    () =>
+      Math.max(
+        1,
+        ...(data?.series ?? []).map((p) =>
+          Math.max(p.emails_received, p.addresses_created + p.permanent_created),
+        ),
+      ),
+    [data],
+  )
+
+  const kpis = data
     ? [
-        { label: t("admin.activeAddresses"), value: stats.active_addresses, sub: t("admin.totalAddressesSub", { n: stats.total_addresses }), icon: Users },
-        { label: t("admin.totalEmails"), value: stats.total_emails, sub: t("admin.unreadSub", { n: stats.unread_emails }), icon: Mail },
-        { label: t("admin.emails24h"), value: stats.emails_24h, sub: "", icon: Clock },
-        { label: t("admin.attachmentsTotal"), value: stats.total_attachments, sub: "", icon: Paperclip },
         {
-          label: t("admin.storageUsage"),
-          value: formatBytesZh(stats.email_size_bytes + stats.attachment_size_bytes),
-          sub: stats.max_storage_mb > 0 ? t("admin.storageCap", { n: stats.max_storage_mb }) : t("admin.storageNoCap"),
-          icon: HardDrive,
+          label: t("admin.kpiCreated"),
+          value: data.created.total,
+          sub: t("admin.kpiCreatedSub", {
+            temp: data.created.temporary,
+            perm: data.created.permanent,
+          }),
+          icon: MailPlus,
         },
         {
-          label: t("admin.uptime"),
-          value: formatUptime(stats.uptime_seconds),
-          sub: t("admin.lifetimeSub", { n: stats.address_lifetime_hours }),
-          icon: Database,
+          label: t("admin.kpiReceived"),
+          value: data.received.total,
+          sub: t("admin.kpiReceivedSub", { n: data.received.permanent }),
+          icon: Inbox,
+        },
+        {
+          label: t("admin.kpiPermanentMailboxes"),
+          value: data.live.addresses_permanent,
+          sub: t("admin.kpiPermanentMailboxesSub", { n: data.live.emails_stored_permanent }),
+          icon: Users,
+        },
+        {
+          label: t("admin.kpiPermanentReceived"),
+          value: data.received.permanent,
+          sub: t("admin.kpiInWindow"),
+          icon: Mail,
+        },
+        {
+          label: t("admin.kpiPurged"),
+          value: data.purged.addresses + data.purged.emails,
+          sub: t("admin.kpiPurgedSub", { a: data.purged.addresses, e: data.purged.emails }),
+          icon: Trash2,
+        },
+        {
+          label: t("admin.kpiAvgPerDay"),
+          value: data.averages.received_per_day,
+          sub: t("admin.kpiAvgCreatedSub", { n: data.averages.created_per_day }),
+          icon: TrendingUp,
         },
       ]
     : []
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-xl sm:text-2xl font-bold">{t("admin.dashboard")}</h1>
-        {stats && (
-          <Badge variant={stats.db_ok ? "success" : "destructive"}>
-            <Database className="h-3 w-3 mr-1" />
-            {stats.db_ok ? t("admin.dbHealthy") : t("admin.dbError")}
-          </Badge>
-        )}
+        <div className="flex flex-wrap gap-1 rounded-md border p-1">
+          {WINDOWS.map((w) => (
+            <button
+              key={w}
+              onClick={() => setSelected(w)}
+              className={
+                "px-3 py-1 text-sm rounded transition-colors " +
+                (w === selected
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-accent")
+              }
+            >
+              {t(WINDOW_LABEL[w])}
+            </button>
+          ))}
+        </div>
       </div>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      {/* 统计卡片 */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        {cards.map((c) => {
-          const Icon = c.icon
-          return (
-            <Card key={c.label}>
-              <CardContent className="pt-6">
-                <div className="flex items-center gap-2 text-muted-foreground text-sm mb-1">
-                  <Icon className="h-4 w-4" />
-                  {c.label}
-                </div>
-                <div className="text-lg sm:text-2xl font-bold truncate">{c.value}</div>
-                {c.sub && <div className="text-xs text-muted-foreground mt-1">{c.sub}</div>}
-              </CardContent>
-            </Card>
-          )
-        })}
+      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
+        {kpis.map((k) => (
+          <Card key={k.label}>
+            <CardContent className="p-3 sm:p-4">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <k.icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{k.label}</span>
+              </div>
+              <div className="text-lg sm:text-2xl font-bold mt-1 truncate">
+                {loading && !data ? "—" : k.value}
+              </div>
+              {k.sub && (
+                <div className="text-xs text-muted-foreground mt-1 truncate">{k.sub}</div>
+              )}
+            </CardContent>
+          </Card>
+        ))}
       </div>
 
-      {/* 域名 */}
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Globe className="h-4 w-4" />
-            {t("admin.configuredDomains", { n: stats?.domains.length ?? 0 })}
-          </CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Activity className="h-4 w-4" />
+              {t("admin.trendTitle")}
+            </CardTitle>
+            <div className="flex items-center gap-3 text-xs text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-primary" />
+                {t("admin.trendReceived")}
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-muted-foreground/50" />
+                {t("admin.trendCreated")}
+              </span>
+              {data && data.series_bucket_days > 1 && (
+                <span>{t("admin.trendBucket", { n: data.series_bucket_days })}</span>
+              )}
+            </div>
+          </div>
         </CardHeader>
         <CardContent>
-          <div className="flex flex-wrap gap-2">
-            {stats?.domains.map((d) => (
-              <Badge key={d} variant="secondary" className="font-mono">
-                {d}
-              </Badge>
-            ))}
-            {stats && stats.domains.length === 0 && (
-              <span className="text-sm text-muted-foreground">{t("admin.noDomains")}</span>
-            )}
-          </div>
+          {data && data.series.length > 0 ? (
+            <div className="flex items-end gap-[2px] h-32 overflow-hidden">
+              {data.series.map((p: StatsSeriesPoint) => (
+                <div
+                  key={p.day + (p.to ?? "")}
+                  className="flex-1 min-w-[2px] flex flex-col justify-end gap-[1px]"
+                  title={`${p.day}${p.to ? " → " + p.to : ""} · ${t("admin.trendReceived")} ${p.emails_received} · ${t("admin.trendCreated")} ${p.addresses_created + p.permanent_created}`}
+                >
+                  <div
+                    className="bg-muted-foreground/50 rounded-sm"
+                    style={{
+                      height: `${Math.round(
+                        ((p.addresses_created + p.permanent_created) / peakMax) * 60,
+                      )}px`,
+                    }}
+                  />
+                  <div
+                    className="bg-primary rounded-sm"
+                    style={{
+                      height: `${Math.round((p.emails_received / peakMax) * 60)}px`,
+                    }}
+                  />
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground py-8 text-center">
+              {t("admin.trendEmpty")}
+            </p>
+          )}
+          {data && data.series.length > 0 && (
+            <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground mt-2">
+              <span>{data.from}</span>
+              {data.peak_day && (
+                <span>{t("admin.peakDay", { day: data.peak_day.day, n: data.peak_day.received })}</span>
+              )}
+              <span>{data.to}</span>
+            </div>
+          )}
         </CardContent>
       </Card>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        {/* 最近邮件 */}
         <Card>
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Inbox className="h-4 w-4" />
-                {t("admin.recentEmails")}
-              </CardTitle>
-              <Link href="/admin/emails" className="text-sm text-primary hover:underline">
-                {t("admin.viewAll")}
-              </Link>
-            </div>
+            <CardTitle className="text-base flex items-center gap-2">
+              <HardDrive className="h-4 w-4" />
+              {t("admin.currentStateTitle")}
+            </CardTitle>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="divide-y">
-              {recentEmails.length === 0 && (
-                <p className="p-4 text-sm text-muted-foreground text-center">{t("admin.noEmails")}</p>
-              )}
-              {recentEmails.map((e) => (
-                <div key={e.id} className="p-3 text-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium truncate">{e.subject || t("admin.noSubject")}</span>
-                    <span className="text-xs text-muted-foreground shrink-0">
-                      {formatDateTime(e.received_at)}
-                    </span>
-                  </div>
-                  <div className="text-xs text-muted-foreground truncate mt-0.5">
-                    {e.from_address} → {e.addresses.join(", ")}
-                  </div>
-                </div>
-              ))}
-            </div>
+          <CardContent className="space-y-2 text-sm">
+            {data && (
+              <>
+                <Row
+                  label={t("admin.activeAddresses")}
+                  value={`${data.live.addresses_active} / ${data.live.addresses_total}`}
+                  hint={t("admin.activeOfTotal")}
+                />
+                <Row
+                  label={t("admin.permanentMailboxesLabel")}
+                  value={String(data.live.addresses_permanent)}
+                />
+                <Row label={t("admin.totalEmails")} value={String(data.live.emails_stored)} />
+                <Row label={t("admin.unreadLabel")} value={String(data.live.unread_emails)} />
+                <Row
+                  label={t("admin.emails24h")}
+                  value={String(data.live.emails_24h)}
+                  icon={<Clock className="h-3.5 w-3.5" />}
+                />
+                <Row
+                  label={t("admin.storageLabel")}
+                  value={formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes)}
+                  hint={
+                    data.live.max_storage_mb > 0
+                      ? t("admin.storageCap", { n: data.live.max_storage_mb })
+                      : t("admin.storageNoCap")
+                  }
+                />
+                <Row
+                  label={t("admin.attachmentsTotal")}
+                  value={`${data.live.attachments} · ${formatBytesZh(data.live.attachment_bytes)}`}
+                />
+                <Row
+                  label={t("admin.uptimeLabel")}
+                  value={formatUptime(data.live.uptime_seconds)}
+                  hint={t("admin.lifetimeSub", { n: data.config.address_lifetime_hours })}
+                />
+              </>
+            )}
           </CardContent>
         </Card>
 
-        {/* 最近地址 */}
         <Card>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between">
               <CardTitle className="text-base flex items-center gap-2">
-                <Users className="h-4 w-4" />
-                {t("admin.recentAddresses")}
+                <Globe className="h-4 w-4" />
+                {t("admin.configuredDomains", { n: data?.live.domains.length ?? 0 })}
               </CardTitle>
-              <Link href="/admin/addresses" className="text-sm text-primary hover:underline">
-                {t("admin.viewAll")}
-              </Link>
+              {data && (
+                <Badge variant={data.live.db_ok ? "success" : "destructive"}>
+                  <Database className="h-3 w-3 mr-1" />
+                  {data.live.db_ok ? t("admin.dbHealthy") : t("admin.dbError")}
+                </Badge>
+              )}
             </div>
           </CardHeader>
-          <CardContent className="p-0">
-            <div className="divide-y">
-              {recentAddresses.length === 0 && (
-                <p className="p-4 text-sm text-muted-foreground text-center">{t("admin.noAddresses")}</p>
-              )}
-              {recentAddresses.map((a) => (
-                <div key={a.id} className="p-3 text-sm">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-medium truncate">{a.email}</span>
-                    {a.is_expired ? (
-                      <Badge variant="outline" className="shrink-0">
-                        {t("admin.expired")}
-                      </Badge>
-                    ) : (
-                      <Badge variant="success" className="shrink-0">
-                        {t("admin.active")}
-                      </Badge>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {data?.live.domains.map((d) => {
+                const off = data.live.disabled_domains.includes(d)
+                return (
+                  <Badge
+                    key={d}
+                    variant={off ? "outline" : "secondary"}
+                    className="font-mono"
+                    title={off ? t("admin.domainDisabled") : t("admin.domainEnabled")}
+                  >
+                    {d}
+                    {off && (
+                      <span className="ml-1 opacity-70">·{t("admin.domainDisabled")}</span>
                     )}
-                  </div>
-                  <div className="text-xs text-muted-foreground mt-0.5">
-                    {t("admin.emailsCount", { n: a.email_count })} · {t("admin.createdSub", { time: formatDateTime(a.created_at) })}
-                  </div>
-                </div>
-              ))}
+                  </Badge>
+                )
+              })}
+              {data && data.live.domains.length === 0 && (
+                <span className="text-sm text-muted-foreground">{t("admin.noDomains")}</span>
+              )}
             </div>
           </CardContent>
         </Card>
       </div>
+    </div>
+  )
+}
+
+function Row({
+  label,
+  value,
+  hint,
+  icon,
+}: {
+  label: string
+  value: string
+  hint?: string
+  icon?: React.ReactNode
+}) {
+  return (
+    <div className="flex items-center justify-between gap-3 border-b last:border-0 pb-1.5 last:pb-0">
+      <span className="text-muted-foreground flex items-center gap-1.5">
+        {icon}
+        {label}
+      </span>
+      <span className="text-right">
+        <span className="font-medium">{value}</span>
+        {hint && <span className="text-xs text-muted-foreground ml-2">{hint}</span>}
+      </span>
     </div>
   )
 }

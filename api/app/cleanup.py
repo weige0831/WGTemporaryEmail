@@ -5,6 +5,7 @@ import logging
 from datetime import datetime, timedelta
 from sqlalchemy import text
 
+from app import stats
 from app.database import SessionLocal
 from app.config import settings
 
@@ -27,6 +28,8 @@ def cleanup_expired_addresses():
 
         if deleted_count and deleted_count > 0:
             logger.info(f"Cleanup: Deleted {deleted_count} expired addresses")
+            # The rows are gone now: only the daily counter keeps this visible.
+            stats.bump(addresses_deleted=deleted_count)
         else:
             logger.debug("Cleanup: No expired addresses to delete")
 
@@ -89,6 +92,7 @@ def enforce_storage_limit():
         db.commit()
 
         if deleted > 0:
+            stats.bump(emails_purged=deleted)
             logger.info(
                 f"Storage cleanup: deleted {deleted} oldest emails "
                 f"(was {usage / 1024 / 1024:.1f} MB, cap {settings.MAX_STORAGE_MB} MB)"
@@ -144,6 +148,7 @@ def cleanup_permanent_email_retention():
         db.commit()
 
         if deleted > 0:
+            stats.bump(emails_purged=deleted)
             logger.info(f"Retention cleanup: removed {deleted} message(s) from permanent mailboxes older than {retention_days} days")
         return deleted
 

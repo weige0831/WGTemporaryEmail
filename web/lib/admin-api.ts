@@ -159,6 +159,56 @@ export interface AdminAddressDetail {
   emails: AdminEmailSummary[]
 }
 
+export type StatsWindow = '1d' | '7d' | '30d' | '365d' | 'all'
+
+export interface StatsSeriesPoint {
+  day: string
+  to?: string
+  addresses_created: number
+  permanent_created: number
+  emails_received: number
+  permanent_emails_received: number
+  bytes_received: number
+  addresses_deleted: number
+  emails_purged: number
+}
+
+export interface StatsOverview {
+  window: StatsWindow
+  days: number | null
+  from: string | null
+  to: string | null
+  series_bucket_days: number
+  created: { total: number; temporary: number; permanent: number }
+  received: { total: number; permanent: number; bytes: number }
+  purged: { addresses: number; emails: number }
+  averages: { created_per_day: number; received_per_day: number }
+  peak_day: { day: string; received: number } | null
+  series: StatsSeriesPoint[]
+  live: {
+    addresses_total: number
+    addresses_active: number
+    addresses_permanent: number
+    emails_stored: number
+    emails_stored_permanent: number
+    unread_emails: number
+    attachments: number
+    storage_bytes: number
+    attachment_bytes: number
+    emails_24h: number
+    domains: string[]
+    disabled_domains: string[]
+    db_ok: boolean
+    uptime_seconds: number
+    max_storage_mb: number
+  }
+  config: {
+    address_lifetime_hours: number
+    cleanup_interval_hours: number
+    permanent_email_retention_days: number
+  }
+}
+
 export interface DomainCheck {
   domain: string
   expected: string
@@ -211,6 +261,10 @@ export interface TlsStatus {
 export const adminApi = {
   getStats(): Promise<AdminStats> {
     return request('/api/v1/admin/stats')
+  },
+
+  getStatsOverview(window: StatsWindow = '7d'): Promise<StatsOverview> {
+    return request(`/api/v1/admin/stats/overview?window=${window}`)
   },
 
   listAddresses(params: { page?: number; per_page?: number; search?: string } = {}): Promise<AdminAddressList> {

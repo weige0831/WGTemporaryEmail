@@ -129,7 +129,7 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 	log.Printf("Stored email %s with ID %s", email.MessageID, emailID)
 
 	// Find address for recipient (must already exist)
-	addressID, err := db.getAddress(tx, email.ToAddr)
+	addressID, addressType, err := db.getAddress(tx, email.ToAddr)
 	if err != nil {
 		return fmt.Errorf("failed to get address: %w", err)
 	}
@@ -162,6 +162,15 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 		return fmt.Errorf("failed to commit transaction: %w", err)
 	}
 
+	// Daily counters for the statistics panel. After the commit and best
+	// effort: cleanup deletes this message later, and a counter problem must
+	// never cost the message itself.
+	permanentHits := 0
+	if addressType == "permanent" {
+		permanentHits = 1
+	}
+	db.bumpStats(1, permanentHits, email.SizeBytes)
+
 	// Asynchronously enforce email limit (don't block email reception)
 	go func() {
 		if err := db.EnforceEmailLimit(addressID); err != nil {
@@ -173,28 +182,29 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 }
 
 // getAddress gets existing address by email (does not create)
-func (db *DB) getAddress(tx *sql.Tx, email string) (string, error) {
+func (db *DB) getAddress(tx *sql.Tx, email string) (string, string, error) {
 	// Normalize email to lowercase for case-insensitive matching
 	normalizedEmail := strings.ToLower(email)
 
-	// Find existing address using normalized email
-	var addressID string
+	// Find existing address using normalized email. The type comes along so the
+	// delivery can be counted as temporary or permanent.
+	var addressID, addressType string
 	// Same expiry rule as AddressExists: never store into an address that is
 	// already expired (the cleanup loop is about to delete it).
 	err := tx.QueryRow(`
-		SELECT id FROM addresses
+		SELECT id, address_type FROM addresses
 		WHERE email = $1 AND (expires_at IS NULL OR expires_at > NOW())
-	`, normalizedEmail).Scan(&addressID)
+	`, normalizedEmail).Scan(&addressID, &addressType)
 
 	if err == sql.ErrNoRows {
-		return "", fmt.Errorf("address does not exist: %s", normalizedEmail)
+		return "", "", fmt.Errorf("address does not exist: %s", normalizedEmail)
 	}
 
 	if err != nil {
-		return "", fmt.Errorf("failed to query address: %w", err)
+		return "", "", fmt.Errorf("failed to query address: %w", err)
 	}
 
-	return addressID, nil
+	return addressID, addressType, nil
 }
 
 // AddressExists checks if an email address exists in the database
@@ -219,6 +229,24 @@ func (db *DB) AddressExists(email string) (bool, error) {
 	}
 
 	return exists, nil
+}
+
+// bumpStats adds to today's row of stats_daily (UTC day).
+//
+// Failures are logged and swallowed: the mail is already stored, and the table
+// may legitimately not exist yet on a database created before the migration.
+func (db *DB) bumpStats(received, permanentHits int, sizeBytes int64) {
+	_, err := db.conn.Exec(`
+		INSERT INTO stats_daily (day, emails_received, permanent_emails_received, bytes_received)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (day) DO UPDATE SET
+			emails_received = stats_daily.emails_received + EXCLUDED.emails_received,
+			permanent_emails_received = stats_daily.permanent_emails_received + EXCLUDED.permanent_emails_received,
+			bytes_received = stats_daily.bytes_received + EXCLUDED.bytes_received
+	`, time.Now().UTC().Format("2006-01-02"), received, permanentHits, sizeBytes)
+	if err != nil {
+		log.Printf("Warning: could not update daily statistics: %v", err)
+	}
 }
 
 // CheckDomainAllowed checks if a domain is in the allowed list
@@ -266,6 +294,15 @@ func (db *DB) EnforceEmailLimit(addressID string) error {
 	deleted, _ := result.RowsAffected()
 	if deleted > 0 {
 		log.Printf("Deleted %d old emails for address %s (enforcing limit of %d)", deleted, addressID, maxEmails)
+		// Counted as purged, like the API-side cleanup passes, so the panel's
+		// numbers match what actually happened to the mail.
+		if _, err := db.conn.Exec(`
+			INSERT INTO stats_daily (day, emails_purged) VALUES ($1, $2)
+			ON CONFLICT (day) DO UPDATE SET
+				emails_purged = stats_daily.emails_purged + EXCLUDED.emails_purged
+		`, time.Now().UTC().Format("2006-01-02"), deleted); err != nil {
+			log.Printf("Warning: could not update daily statistics: %v", err)
+		}
 	}
 
 	return nil

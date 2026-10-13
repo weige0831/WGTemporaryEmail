@@ -194,6 +194,25 @@ COMMENT ON FUNCTION enforce_max_emails_per_address(UUID, INTEGER) IS 'Limits ema
 -- ============================================================================
 
 
+-- ============================================================================
+-- Table: stats_daily
+-- Per-day activity counters. Cleanup deletes addresses and emails, so the live
+-- tables cannot answer "how many were created or received last month"; these
+-- counters are written as the events happen and outlive the rows.
+-- ============================================================================
+CREATE TABLE stats_daily (
+    day DATE PRIMARY KEY,
+    addresses_created INTEGER NOT NULL DEFAULT 0,
+    permanent_created INTEGER NOT NULL DEFAULT 0,
+    emails_received INTEGER NOT NULL DEFAULT 0,
+    permanent_emails_received INTEGER NOT NULL DEFAULT 0,
+    bytes_received BIGINT NOT NULL DEFAULT 0,
+    addresses_deleted INTEGER NOT NULL DEFAULT 0,
+    emails_purged INTEGER NOT NULL DEFAULT 0
+);
+
+COMMENT ON TABLE stats_daily IS 'Per-day activity counters (UTC); survives cleanup deletes';
+
 -- Stats view for monitoring
 CREATE OR REPLACE VIEW tempmail_stats AS
 SELECT
