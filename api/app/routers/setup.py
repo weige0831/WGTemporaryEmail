@@ -82,6 +82,10 @@ def complete_setup(
         )
 
     config['domains'] = request.domains
+    # Keep the disabled list consistent when the wizard rewrites the domains.
+    config['disabled_domains'] = [
+        d for d in (config.get('disabled_domains') or []) if d in request.domains
+    ]
     config.setdefault('server', {})['hostname'] = request.hostname
 
     if request.web_hostname:

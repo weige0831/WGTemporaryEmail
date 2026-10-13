@@ -10,6 +10,8 @@ from app.schemas import AddressResponse, AddressCreate, DomainListResponse
 from app.config import settings
 from app.rate_limit import ip_rate_limit
 from app.utils import (
+    default_domain,
+    enabled_domains,
     generate_random_email,
     generate_token,
     validate_username,
@@ -36,7 +38,9 @@ def list_domains():
             "domains": ["tempmail.example.com", "mail.example.org"]
         }
     """
-    return DomainListResponse(domains=settings.DOMAINS)
+    # Only domains that can actually be used for creation: a disabled domain
+    # would otherwise be offered by the picker and then rejected.
+    return DomainListResponse(domains=enabled_domains())
 
 
 @router.post("/addresses", response_model=AddressResponse)
@@ -77,12 +81,10 @@ def create_address(
     # Determine domain to use
     domain = request.domain
     if domain is None:
-        # Use first configured domain
-        if not settings.DOMAINS:
-            raise HTTPException(status_code=500, detail="No domains configured")
-        domain = settings.DOMAINS[0]
+        # First enabled domain
+        domain = default_domain()
     else:
-        # Validate provided domain
+        # Validate provided domain (also rejects disabled ones)
         validate_domain(domain)
 
     # Determine username and construct email

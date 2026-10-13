@@ -171,6 +171,9 @@ export interface DomainStats {
   domain: string
   address_count: number
   email_count: number
+  // A disabled domain cannot be used for new addresses; existing ones keep
+  // working.
+  enabled: boolean
 }
 
 export interface DomainBatchResult {
@@ -244,6 +247,18 @@ export const adminApi = {
 
   listDomains(): Promise<{ domains: DomainStats[] }> {
     return request('/api/v1/admin/domains')
+  },
+
+  setDomainEnabled(domain: string, enabled: boolean): Promise<{
+    domain: string
+    enabled: boolean
+    domains: string[]
+    disabled_domains: string[]
+  }> {
+    return request(`/api/v1/admin/domains/${encodeURIComponent(domain)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    })
   },
 
   checkDomain(domain: string): Promise<DomainCheck> {

@@ -5,6 +5,12 @@ domains:
   - example.com
   - temp.example.com
 
+# Domains listed above that may not be used for NEW addresses. Disabling one
+# only stops creation: addresses created earlier keep working and keep
+# receiving mail until they expire, so a domain can be retired gradually.
+# Managed from the admin panel (域名管理 -> 启用/停用) as well.
+disabled_domains: []
+
 setup:
   # First-run wizard flag. When false, visiting the web panel redirects to
   # /setup where domains, hostname and the admin token are configured.

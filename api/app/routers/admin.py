@@ -64,6 +64,7 @@ from app.schemas.admin import (
     DomainBatchAddRequest,
     DomainBatchAddResponse,
     DomainRemoveResponse,
+    DomainToggleRequest,
     PermanentCreateRequest,
     PermanentCreateResponse,
     PermanentPurgeResponse,
@@ -416,12 +417,14 @@ def delete_email(email_id: UUID, db: Session = Depends(get_db)):
 @router.get('/domains', response_model=AdminDomainList)
 def list_domains(db: Session = Depends(get_db)):
     """List configured domains with usage counts."""
+    disabled = set(settings.DISABLED_DOMAINS or [])
     result = []
     for domain in settings.DOMAINS:
         result.append({
             'domain': domain,
             'address_count': db.query(func.count(Address.id)).filter(Address.email.ilike(f'%@{domain}')).scalar() or 0,
             'email_count': db.query(func.count(Email.id)).filter(Email.to_address.ilike(f'%@{domain}')).scalar() or 0,
+            'enabled': domain not in disabled,
         })
     return {'domains': result}
 
@@ -546,6 +549,8 @@ def add_domain(request: DomainAddRequest):
         raise HTTPException(status_code=400, detail=f'域名数量已达上限 ({_MAX_DOMAINS})')
 
     config['domains'] = domains + [domain]
+    # A domain that was disabled, removed and re-added starts enabled.
+    config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
     _commit_config(config)
     return {'added': domain, 'domains': settings.DOMAINS, 'check': check_domain_mx(domain)}
 
@@ -594,6 +599,7 @@ def add_domains_batch(request: DomainBatchAddRequest):
 
     if added:
         config['domains'] = domains + added
+        config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d not in added]
         _commit_config(config)
 
     # MX checks are DNS round trips, so they run in parallel and only for the
@@ -644,6 +650,42 @@ def _split_domain_lines(value) -> list:
     return entries
 
 
+@router.patch('/domains/{domain}')
+def set_domain_enabled(domain: str, request: DomainToggleRequest):
+    """Enable or disable a domain.
+
+    Disabling only blocks *new* addresses: anything already created keeps
+    working (and keeps receiving mail) until it expires, so a domain can be
+    retired without cutting off its existing users.
+    """
+    domain = _validate_domain_format(domain)
+
+    config = read_config()
+    domains = [d for d in (config.get('domains') or [])]
+    if domain not in domains:
+        raise HTTPException(status_code=404, detail=f'域名不存在: {domain}')
+
+    disabled = [d for d in (config.get('disabled_domains') or []) if d in domains]
+    if request.enabled:
+        disabled = [d for d in disabled if d != domain]
+    elif domain not in disabled:
+        disabled.append(domain)
+
+    config['disabled_domains'] = disabled
+    _commit_config(config)
+
+    logger.info('Domain %s %s', domain, 'enabled' if request.enabled else 'disabled')
+    # Report what was written rather than what settings currently holds: the
+    # two only differ if the hot reload failed, and the caller needs the truth
+    # about the file either way.
+    return {
+        'domain': domain,
+        'enabled': request.enabled,
+        'domains': config['domains'],
+        'disabled_domains': disabled,
+    }
+
+
 @router.delete('/domains/{domain}', response_model=DomainRemoveResponse)
 def remove_domain(domain: str, db: Session = Depends(get_db)):
     """Remove a domain. Existing addresses keep their emails but the MX
@@ -658,6 +700,7 @@ def remove_domain(domain: str, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail='不能删除最后一个域名')
 
     config['domains'] = [d for d in domains if d != domain]
+    config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
     _commit_config(config)
 
     affected = db.query(func.count(Address.id)).filter(Address.email.ilike(f'%@{domain}')).scalar() or 0

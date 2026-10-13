@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { Globe, Plus, Trash2, RefreshCw, ShieldCheck, AlertTriangle, ListPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   adminApi,
@@ -118,6 +119,24 @@ export default function AdminDomains() {
       else setError(t("admin.bulkImportFailed"))
     } finally {
       setBulkBusy(false)
+    }
+  }
+
+  const handleToggle = async (domain: string, enabled: boolean) => {
+    if (!enabled && !confirm(t("admin.disableDomainConfirm", { domain }))) return
+    setError("")
+    setNotice("")
+    try {
+      await adminApi.setDomainEnabled(domain, enabled)
+      setNotice(
+        enabled
+          ? t("admin.domainEnabledNotice", { domain })
+          : t("admin.domainDisabledNotice", { domain }),
+      )
+      await fetchDomains()
+    } catch (e) {
+      if (e instanceof ApiError) setError(e.message)
+      else setError(t("admin.toggleFailed"))
     }
   }
 
@@ -258,6 +277,7 @@ export default function AdminDomains() {
             <thead>
               <tr className="border-b text-left text-muted-foreground">
                 <th className="p-3 font-medium">{t("admin.domainCol")}</th>
+                <th className="p-3 font-medium">{t("admin.enabledCol")}</th>
                 <th className="p-3 font-medium">{t("admin.addressCountCol")}</th>
                 <th className="p-3 font-medium">{t("admin.emailCountCol")}</th>
                 <th className="p-3 font-medium">{t("admin.dnsCol")}</th>
@@ -267,7 +287,7 @@ export default function AdminDomains() {
             <tbody className="divide-y">
               {domains.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="p-6 text-center text-muted-foreground">
+                  <td colSpan={6} className="p-6 text-center text-muted-foreground">
                     {t("admin.noDomainsConfigured")}
                   </td>
                 </tr>
@@ -275,6 +295,13 @@ export default function AdminDomains() {
               {domains.map((d) => (
                 <tr key={d.domain} className="hover:bg-accent/50">
                   <td className="p-3 font-mono">{d.domain}</td>
+                  <td className="p-3">
+                    <DomainState
+                      enabled={d.enabled}
+                      onToggle={(next) => handleToggle(d.domain, next)}
+                      t={t}
+                    />
+                  </td>
                   <td className="p-3">{d.address_count}</td>
                   <td className="p-3">{d.email_count}</td>
                   <td className="p-3">
@@ -303,6 +330,35 @@ export default function AdminDomains() {
           </div>
         </CardContent>
       </Card>
+    </div>
+  )
+}
+
+// 域名的启用状态：停用后不能创建新地址，已有地址（未过期）照常收信与查看。
+function DomainState({
+  enabled,
+  onToggle,
+  t,
+}: {
+  enabled: boolean
+  onToggle: (next: boolean) => void
+  t: (key: string, vars?: Record<string, string | number>) => string
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      {enabled ? (
+        <Badge variant="success">{t("admin.domainEnabled")}</Badge>
+      ) : (
+        <Badge variant="outline">{t("admin.domainDisabled")}</Badge>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-7 text-xs"
+        onClick={() => onToggle(!enabled)}
+      >
+        {enabled ? t("admin.domainDisable") : t("admin.domainEnable")}
+      </Button>
     </div>
   )
 }

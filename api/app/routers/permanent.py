@@ -22,7 +22,7 @@ from app.models import Address
 from app.rate_limit import ip_rate_limit
 from app.schemas.address import PermanentAddressCreate, PermanentAddressResponse
 from app.config import settings
-from app.utils import generate_token
+from app.utils import default_domain, generate_token
 
 router = APIRouter(prefix='/api/v1', tags=['permanent'])
 
@@ -34,14 +34,17 @@ def _create_permanent_address(request: PermanentAddressCreate, db: Session) -> A
     """Shared creation logic. Raises HTTPException on conflicts."""
     domain = request.domain
     if domain is None:
-        if not settings.DOMAINS:
-            raise HTTPException(status_code=500, detail='No domains configured')
-        domain = settings.DOMAINS[0]
+        domain = default_domain()
     else:
         if domain not in settings.DOMAINS:
             raise HTTPException(
                 status_code=400,
                 detail=f"Domain '{domain}' is not available. Use GET /api/v1/domains to see available domains",
+            )
+        if domain in (getattr(settings, 'DISABLED_DOMAINS', None) or []):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Domain '{domain}' is disabled for new addresses",
             )
 
     # Optional cap: without it the public endpoint can create mailboxes (kept

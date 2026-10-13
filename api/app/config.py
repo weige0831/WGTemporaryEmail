@@ -23,6 +23,12 @@ class Config:
         """
         # Domains
         self.DOMAINS: List[str] = config.get('domains', [])
+        # Subset of DOMAINS that may not receive new addresses. Disabling a
+        # domain only stops creation: existing (unexpired) addresses keep
+        # working and the MX keeps accepting their mail, which is what makes a
+        # domain safe to retire gradually.
+        disabled = [str(d).strip().lower() for d in (config.get('disabled_domains') or [])]
+        self.DISABLED_DOMAINS: List[str] = [d for d in disabled if d in self.DOMAINS]
 
         # Admin
         admin_config = config.get('admin', {})
@@ -185,6 +191,7 @@ def create_test_config() -> Config:
 
     # Set minimal test values
     config.DOMAINS = ['tempmail.example.com']
+    config.DISABLED_DOMAINS = []
     config.ADMIN_TOKEN = 'test-admin-token'
     config.SETUP_INITIALIZED = True
     config.SETUP_KEY = ''

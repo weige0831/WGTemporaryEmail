@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.6] - 2026-10-13
+
+### Added - domains can be disabled without cutting off their users
+
+A domain used to be either configured or gone. Retiring one therefore meant
+deleting it, which also stopped mail for the addresses already living on it.
+
+- `config.yaml` gains `disabled_domains: []`, and the admin panel's domain page
+  has a state column with enable/disable actions
+  (`PATCH /api/v1/admin/domains/{domain}`).
+- Disabling blocks only *creation*: the temporary, permanent and API-key
+  endpoints reject new addresses on that domain (403), while existing
+  addresses keep receiving and keep their mailboxes readable until they expire
+  on their own.
+- The MX is untouched by design: it still accepts mail for the domain, which is
+  what keeps existing addresses alive.
+- Disabled domains disappear from the public `GET /api/v1/domains` list, so the
+  user panel never offers one it would then reject; a request without a domain
+  falls back to the first enabled one, and with every domain disabled the API
+  answers 503 with a clear message.
+- Adding, bulk-importing or re-adding a domain always lands it enabled, and
+  removing one drops it from the disabled list.
+
+Tests: 19 new cases (192 total).
+
 ## [1.2.5] - 2026-10-13
 
 ### Fixed - the domain check works from networks where dns.google is blocked

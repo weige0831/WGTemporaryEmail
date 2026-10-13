@@ -2,6 +2,7 @@
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from typing import List
 import secrets
 import random
 import string
@@ -13,6 +14,27 @@ from app.models import Address
 # ============================================================================
 # Address Generation Utilities
 # ============================================================================
+
+def enabled_domains() -> List[str]:
+    """Domains on which a new address may be created.
+
+    A disabled domain still serves its existing addresses (the MX accepts
+    their mail), it just cannot be used for new ones.
+    """
+    disabled = set(getattr(settings, 'DISABLED_DOMAINS', None) or [])
+    return [d for d in settings.DOMAINS if d not in disabled]
+
+
+def default_domain() -> str:
+    """The domain used when the caller does not pick one."""
+    domains = enabled_domains()
+    if not domains:
+        raise HTTPException(
+            status_code=503,
+            detail="No domains are currently enabled for new addresses",
+        )
+    return domains[0]
+
 
 def generate_random_email(domain: str = None) -> str:
     """
@@ -28,11 +50,11 @@ def generate_random_email(domain: str = None) -> str:
     chars = string.ascii_lowercase + string.digits
     local_part = ''.join(secrets.choice(chars) for _ in range(8))
 
-    # Use provided domain or first domain from config
+    # Use provided domain, or the first enabled domain from config
     if domain is None:
         if not settings.DOMAINS:
             raise ValueError("No domains configured")
-        domain = settings.DOMAINS[0]
+        domain = default_domain()
 
     return f"{local_part}@{domain}"
 
@@ -106,6 +128,12 @@ def validate_domain(domain: str) -> None:
         raise HTTPException(
             status_code=400,
             detail=f"Domain '{domain}' is not available. Use GET /api/v1/domains to see available domains"
+        )
+
+    if domain in (getattr(settings, 'DISABLED_DOMAINS', None) or []):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Domain '{domain}' is disabled for new addresses"
         )
 
 

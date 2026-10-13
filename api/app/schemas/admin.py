@@ -149,6 +149,13 @@ class DomainStats(BaseModel):
     domain: str
     address_count: int
     email_count: int
+    # A disabled domain still serves its existing addresses but cannot be used
+    # to create new ones.
+    enabled: bool = True
+
+
+class DomainToggleRequest(BaseModel):
+    enabled: bool
 
 
 class DomainCheckResult(BaseModel):
