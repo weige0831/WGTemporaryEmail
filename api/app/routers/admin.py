@@ -61,6 +61,8 @@ from app.schemas.admin import (
     AdminPermanentStats,
     CleanupResult,
     DomainAddRequest,
+    DomainBatchAddRequest,
+    DomainBatchAddResponse,
     DomainRemoveResponse,
     PermanentCreateRequest,
     PermanentCreateResponse,
@@ -74,6 +76,14 @@ _START_TIME = time.time()
 _DOMAIN_RE = re.compile(
     r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 )
+
+# Same ceiling as the single-domain endpoint; pasting more than this in one go
+# is almost certainly a mistake (or a file that should be scripted).
+_MAX_DOMAINS = 100
+_MAX_BATCH_LINES = 500
+# MX checks are one DNS round trip each, done in parallel; beyond this the
+# response would be slow for no real benefit (per-domain re-check exists).
+_MAX_BATCH_CHECKS = 40
 
 
 def require_admin(authorization: Optional[str] = Header(None)):
@@ -474,12 +484,106 @@ def add_domain(request: DomainAddRequest):
     domains = [d for d in (config.get('domains') or [])]
     if domain in domains:
         raise HTTPException(status_code=409, detail=f'域名已存在: {domain}')
-    if len(domains) >= 100:
-        raise HTTPException(status_code=400, detail='域名数量已达上限 (100)')
+    if len(domains) >= _MAX_DOMAINS:
+        raise HTTPException(status_code=400, detail=f'域名数量已达上限 ({_MAX_DOMAINS})')
 
     config['domains'] = domains + [domain]
     _commit_config(config)
     return {'added': domain, 'domains': settings.DOMAINS, 'check': check_domain_mx(domain)}
+
+
+@router.post('/domains/batch', response_model=DomainBatchAddResponse)
+def add_domains_batch(request: DomainBatchAddRequest):
+    """Bulk-import domains, one per line.
+
+    The whole batch is validated first and written in a single config update,
+    so a typo half way down the list cannot leave the file half-applied. Lines
+    that are already configured, malformed, or beyond the domain cap are
+    reported back instead of failing the request - pasting a list that partly
+    overlaps with what is already there is the normal case.
+    """
+    entries = _split_domain_lines(request.domains)
+    if len(entries) > _MAX_BATCH_LINES:
+        raise HTTPException(
+            status_code=400,
+            detail=f'一次最多导入 {_MAX_BATCH_LINES} 行（收到 {len(entries)} 行）',
+        )
+
+    config = read_config()
+    domains = list(config.get('domains') or [])
+    existing = set(domains)
+
+    added: list = []
+    skipped: list = []
+    invalid: list = []
+    limited: list = []
+    seen: set = set()
+
+    for raw, cleaned in entries:
+        if cleaned in seen:
+            continue
+        seen.add(cleaned)
+        if not _DOMAIN_RE.match(cleaned) or len(cleaned) > 253:
+            invalid.append(raw)
+            continue
+        if cleaned in existing:
+            skipped.append(cleaned)
+            continue
+        if len(domains) + len(added) >= _MAX_DOMAINS:
+            limited.append(cleaned)
+            continue
+        added.append(cleaned)
+
+    if added:
+        config['domains'] = domains + added
+        _commit_config(config)
+
+    # MX checks are DNS round trips, so they run in parallel and only for the
+    # first few new domains; the panel can re-check any domain individually.
+    checks = []
+    if request.check and added:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            checks = list(pool.map(check_domain_mx, added[:_MAX_BATCH_CHECKS]))
+
+    return {
+        'added': added,
+        'skipped': skipped,
+        'invalid': invalid,
+        'limited': limited,
+        'checks': checks,
+        'domains': settings.DOMAINS if added else domains,
+    }
+
+
+def _split_domain_lines(value) -> list:
+    """Split pasted text into (original, normalized) domain candidates.
+
+    Accepts a list or a single blob, and is forgiving about what people paste:
+    one domain per line, but also comma/space separated lists, "https://"
+    prefixes, "*.domain.tld", a trailing dot, and "#" comment lines.
+    """
+    if isinstance(value, str):
+        raw_lines = value.replace(',', '\n').splitlines()
+    else:
+        raw_lines = []
+        for item in value or []:
+            raw_lines.extend(str(item).replace(',', '\n').splitlines())
+
+    entries = []
+    for line in raw_lines:
+        raw = line.strip()
+        if not raw or raw.startswith('#'):
+            continue
+        cleaned = raw.lower()
+        cleaned = re.sub(r'^[a-z]+://', '', cleaned)   # http://, https://
+        cleaned = cleaned.split('/', 1)[0]             # drop any path
+        cleaned = cleaned.split('@', 1)[-1]            # accept user@domain
+        cleaned = cleaned.lstrip('*.')                 # wildcard / stray dots
+        cleaned = cleaned.strip().strip('"\'').rstrip('.')
+        entries.append((raw, cleaned))
+    return entries
 
 
 @router.delete('/domains/{domain}', response_model=DomainRemoveResponse)

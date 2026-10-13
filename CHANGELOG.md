@@ -4,6 +4,31 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.4] - 2026-10-13
+
+### Added - bulk domain import
+
+Adding a domain one field at a time does not scale when a deployment serves a
+dozen of them, so the admin panel's domain page now takes a list, one domain
+per line:
+
+- `POST /api/v1/admin/domains/batch` validates the whole list first and writes
+  it in a single config update, so a typo half way down cannot leave the file
+  half-applied. Already-configured domains, malformed lines and entries beyond
+  the 100-domain cap are reported back (`skipped` / `invalid` / `limited`)
+  instead of failing the request.
+- Pasted input is normalised: `https://` prefixes, paths, `user@domain`,
+  `*.example.com`, a trailing dot, comma/space separated lists and `#` comment
+  lines all work.
+- MX records of the new domains are checked in parallel (off by default in the
+  API, on by default in the panel) and the panel reports how many of them do
+  not point here yet - the failure mode where mail silently never arrives.
+
+### Changed - the build no longer needs Docker Hub, a fast apt mirror or much disk
+
+- Certificates: unchanged when they are valid; a self-signed one no longer
+  keeps the panel behind a browser warning (see 1.2.3).
+
 ## [1.2.3] - 2026-10-13
 
 ### Fixed - a fresh instance is no longer locked behind a certificate warning

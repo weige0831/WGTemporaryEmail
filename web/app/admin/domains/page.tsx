@@ -1,13 +1,14 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Globe, Plus, Trash2, RefreshCw, ShieldCheck, AlertTriangle } from "lucide-react"
+import { Globe, Plus, Trash2, RefreshCw, ShieldCheck, AlertTriangle, ListPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import {
   adminApi,
   ApiError,
+  type DomainBatchResult,
   type DomainCheck,
   type DomainStats,
 } from "@/lib/admin-api"
@@ -24,6 +25,11 @@ export default function AdminDomains() {
   // 所以这里把检查结果直接摆在操作者面前。
   const [checks, setChecks] = useState<Record<string, DomainCheck>>({})
   const [checking, setChecking] = useState<string>("")
+  // 批量导入（每行一个域名）
+  const [bulkText, setBulkText] = useState("")
+  const [bulkCheck, setBulkCheck] = useState(true)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkResult, setBulkResult] = useState<DomainBatchResult | null>(null)
 
   const fetchDomains = async () => {
     setError("")
@@ -85,6 +91,36 @@ export default function AdminDomains() {
     }
   }
 
+  const handleBulkImport = async () => {
+    const text = bulkText.trim()
+    if (!text) return
+    setBulkBusy(true)
+    setError("")
+    setNotice("")
+    setBulkResult(null)
+    try {
+      const res = await adminApi.addDomainsBatch(text, bulkCheck)
+      setBulkResult(res)
+      // 把返回的 MX 检查结果并进表格，未检查的留给用户点单个域名复查
+      if (res.checks?.length) {
+        setChecks((prev) => {
+          const next = { ...prev }
+          res.checks.forEach((c) => {
+            next[c.domain] = c
+          })
+          return next
+        })
+      }
+      if (res.added.length) setBulkText("")
+      await fetchDomains()
+    } catch (e) {
+      if (e instanceof ApiError) setError(e.message)
+      else setError(t("admin.bulkImportFailed"))
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
   const handleRemove = async (domain: string) => {
     if (!confirm(t("admin.removeDomainConfirm", { domain }))) return
     setError("")
@@ -122,6 +158,82 @@ export default function AdminDomains() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground mt-2">{t("admin.domainDnsHint")}</p>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <ListPlus className="h-4 w-4" />
+            {t("admin.bulkImportTitle")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <textarea
+            value={bulkText}
+            onChange={(e) => setBulkText(e.target.value)}
+            placeholder={t("admin.bulkImportPlaceholder")}
+            spellCheck={false}
+            rows={6}
+            className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm font-mono shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+          />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button onClick={handleBulkImport} disabled={bulkBusy || !bulkText.trim()}>
+              <ListPlus className="h-4 w-4 mr-2" />
+              {bulkBusy ? t("admin.bulkImporting") : t("admin.bulkImportBtn")}
+            </Button>
+            <label className="flex items-center gap-2 text-sm text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={bulkCheck}
+                onChange={(e) => setBulkCheck(e.target.checked)}
+                className="h-4 w-4 rounded border-input"
+              />
+              {t("admin.bulkImportCheckMx")}
+            </label>
+          </div>
+          <p className="text-xs text-muted-foreground">{t("admin.bulkImportHint")}</p>
+
+          {bulkResult && (
+            <div className="rounded-md border p-3 text-sm space-y-1">
+              <p className="text-primary">
+                {t("admin.bulkImportAdded", { n: bulkResult.added.length })}
+              </p>
+              {bulkResult.skipped.length > 0 && (
+                <p className="text-muted-foreground">
+                  {t("admin.bulkImportSkipped", { n: bulkResult.skipped.length })}:{" "}
+                  <span className="font-mono">{bulkResult.skipped.join(", ")}</span>
+                </p>
+              )}
+              {bulkResult.invalid.length > 0 && (
+                <p className="text-destructive">
+                  {t("admin.bulkImportInvalid", { n: bulkResult.invalid.length })}:{" "}
+                  <span className="font-mono">{bulkResult.invalid.join(", ")}</span>
+                </p>
+              )}
+              {bulkResult.limited.length > 0 && (
+                <p className="text-amber-600 dark:text-amber-400">
+                  {t("admin.bulkImportLimited", { n: bulkResult.limited.length })}:{" "}
+                  <span className="font-mono">{bulkResult.limited.join(", ")}</span>
+                </p>
+              )}
+              {bulkResult.added.length > 0 && bulkResult.checks.length < bulkResult.added.length && (
+                <p className="text-xs text-muted-foreground">
+                  {t("admin.bulkImportPartialCheck", {
+                    checked: bulkResult.checks.length,
+                    total: bulkResult.added.length,
+                  })}
+                </p>
+              )}
+              {bulkResult.checks.filter((c) => !c.matches).length > 0 && (
+                <p className="text-amber-600 dark:text-amber-400">
+                  {t("admin.bulkImportDnsPending", {
+                    n: bulkResult.checks.filter((c) => !c.matches).length,
+                  })}
+                </p>
+              )}
+            </div>
+          )}
         </CardContent>
       </Card>
 

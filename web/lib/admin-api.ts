@@ -173,6 +173,15 @@ export interface DomainStats {
   email_count: number
 }
 
+export interface DomainBatchResult {
+  added: string[]
+  skipped: string[]
+  invalid: string[]
+  limited: string[]
+  checks: DomainCheck[]
+  domains: string[]
+}
+
 export interface CleanupResult {
   deleted_addresses: number
   deleted_emails: number
@@ -245,6 +254,15 @@ export const adminApi = {
     return request('/api/v1/admin/domains', {
       method: 'POST',
       body: JSON.stringify({ domain }),
+    })
+  },
+
+  // Bulk import: one domain per line. The backend is forgiving about pasted
+  // URLs, wildcards and comma-separated input, and reports what it skipped.
+  addDomainsBatch(domains: string, check = true): Promise<DomainBatchResult> {
+    return request('/api/v1/admin/domains/batch', {
+      method: 'POST',
+      body: JSON.stringify({ domains, check }),
     })
   },
 

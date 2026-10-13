@@ -2,7 +2,7 @@
 
 from pydantic import BaseModel, EmailStr, field_serializer
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Union
 from uuid import UUID
 
 
@@ -137,6 +137,14 @@ class DomainAddRequest(BaseModel):
     domain: str
 
 
+class DomainBatchAddRequest(BaseModel):
+    """Bulk import: one domain per line, or a list of lines."""
+    domains: Union[str, List[str]]
+    # Look up MX records for the newly added domains. Costs one DNS round trip
+    # each, so it is optional and bounded; the panel offers it as a checkbox.
+    check: bool = True
+
+
 class DomainStats(BaseModel):
     domain: str
     address_count: int
@@ -155,6 +163,16 @@ class DomainCheckResult(BaseModel):
 
 class AdminDomainList(BaseModel):
     domains: List[DomainStats]
+
+
+class DomainBatchAddResponse(BaseModel):
+    """Outcome of a bulk import, one entry per input line that was not added."""
+    added: List[str] = []
+    skipped: List[str] = []      # already configured
+    invalid: List[str] = []      # failed the format check
+    limited: List[str] = []      # dropped because the domain cap was reached
+    checks: List[DomainCheckResult] = []
+    domains: List[str] = []      # full domain list after the import
 
 
 class DomainRemoveResponse(BaseModel):
