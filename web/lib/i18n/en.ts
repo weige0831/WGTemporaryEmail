@@ -420,7 +420,7 @@ export const en = {
     storageLabel: "Storage cap (MB, 0 = unlimited)",
     allowCustom: "Allow users to choose custom usernames",
     serverIpLabel: "Server public IP (used to generate DNS hints)",
-    serverIpPlaceholder: "e.g. 216.238.53.44",
+    serverIpPlaceholder: "e.g. 203.0.113.10",
     webHostnameLabel: "Panel access domain (optional)",
     webHostnameHint: "A proper domain for accessing the web panel, e.g. mail.example.com. Leave empty to use the mail hostname.",
     webHostnamePlaceholder: "mail.example.com",

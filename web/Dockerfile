@@ -11,8 +11,9 @@ ENV NEXT_PUBLIC_API_URL=""
 RUN npm run build
 
 FROM nginx:1.27-alpine
-# openssl CLI is needed to generate the self-signed placeholder certificate
-RUN apk add --no-cache openssl
+# The self-signed placeholder certificate ships in the image, so the build needs
+# no package download (the public Alpine CDN is slow on some networks).
+COPY placeholder/ /usr/share/nginx/placeholder/
 COPY --from=build /app/out /usr/share/nginx/html
 # nginx.conf is generated at container start from config.yaml by entrypoint.sh
 COPY locations.conf /etc/nginx/locations.conf

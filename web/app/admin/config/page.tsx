@@ -344,7 +344,7 @@ export default function AdminConfig() {
                 <Input
                   value={String(form["web.hostname"] ?? "")}
                   onChange={(e) => setField("web.hostname", e.target.value)}
-                  placeholder="mail.twcdk.com"
+                  placeholder="mail.example.com"
                   className="font-mono"
                 />
                 <p className="text-xs text-muted-foreground">{t("admin.webHostnameHint")}</p>

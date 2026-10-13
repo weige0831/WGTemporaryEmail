@@ -8,7 +8,9 @@
 #   local:  npm run build          (produces web/out)
 #   server: docker build -f Dockerfile.runtime -t <project>-web .
 FROM nginx:1.27-alpine
-RUN apk add --no-cache openssl
+# The self-signed placeholder certificate ships in the image, so the build
+# needs no package download (the public Alpine CDN is slow on some networks).
+COPY placeholder/ /usr/share/nginx/placeholder/
 COPY out/ /usr/share/nginx/html
 COPY locations.conf /etc/nginx/locations.conf
 COPY entrypoint.sh /entrypoint.sh

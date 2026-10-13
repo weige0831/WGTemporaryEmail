@@ -18,6 +18,11 @@
 .DS_Store
 *.pem
 
+# Bundled self-signed fallback certificate. Public by design: nginx serves it
+# only until a real certificate exists, and it ships inside the image anyway,
+# so the build must not depend on generating it with the openssl CLI.
+!placeholder/*.pem
+
 # debug
 npm-debug.log*
 yarn-debug.log*
