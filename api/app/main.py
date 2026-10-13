@@ -37,7 +37,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.2.2",
+    version="1.2.3",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -112,7 +112,36 @@ async def startup_event():
     # into a log line (with thread stacks) while it is still developing.
     threading.Thread(target=_pool_watchdog, daemon=True).start()
 
+    # The certificate changes when one is issued or renewed, and with it
+    # whether nginx may force HTTPS. Nothing else would rewrite web-config.env
+    # at that moment, so the web container would keep serving with the stale
+    # flag until the next restart.
+    threading.Thread(target=_cert_watch, daemon=True).start()
+
     logger.info("Tempmail Server API ready!")
+
+
+def _cert_watch(interval_seconds: int = 60) -> None:
+    """Republish web-config.env when the TLS certificate file changes."""
+    import time as _time
+
+    def _stamp() -> float:
+        try:
+            return os.path.getmtime(settings.TLS_CERT_FILE)
+        except OSError:
+            return 0.0
+
+    last = _stamp()
+    while True:
+        _time.sleep(interval_seconds)
+        try:
+            current = _stamp()
+            if current != last:
+                write_web_config()
+                logger.info("TLS certificate changed - republished web-config.env")
+                last = current
+        except Exception as exc:  # never let the watcher kill the app
+            logger.debug("Certificate watcher error: %s", exc)
 
 
 def _pool_watchdog(interval_seconds: int = 30) -> None:

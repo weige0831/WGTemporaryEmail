@@ -44,8 +44,10 @@ services:
       context: ./api
       dockerfile: Dockerfile
       args:
-        # Mirror for pip; override in .env on networks that cannot reach pypi.org
+        # Mirrors for pip and apt; override in .env on networks that cannot
+        # reach pypi.org / deb.debian.org directly
         PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        APT_MIRROR: ${APT_MIRROR:-}
     container_name: tempmail_api
     environment:
       CONFIG_PATH: /config/config.yaml

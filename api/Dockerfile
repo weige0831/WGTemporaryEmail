@@ -4,8 +4,21 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y \
+# Install system dependencies.
+# The Debian mirror is configurable for the same reason as the Python index
+# below: deb.debian.org can be unusably slow from some networks (a mainland
+# China host spent 30+ minutes on this single step). APT_MIRROR takes a mirror
+# host, e.g. APT_MIRROR=mirrors.aliyun.com; leave it empty to keep the image's
+# own sources.
+ARG APT_MIRROR=""
+RUN if [ -n "$APT_MIRROR" ]; then \
+      HOST="${APT_MIRROR#http://}"; HOST="${HOST#https://}"; HOST="${HOST%/}"; \
+      sed -i "s|deb.debian.org/debian-security|${HOST}/debian-security|g; \
+              s|security.debian.org/debian-security|${HOST}/debian-security|g; \
+              s|deb.debian.org/debian|${HOST}/debian|g" \
+        /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list 2>/dev/null || true; \
+    fi \
+    && apt-get update && apt-get install -y \
     gcc \
     postgresql-client \
     && rm -rf /var/lib/apt/lists/*

@@ -70,6 +70,11 @@ Wait for DNS propagation (5-60 minutes) before testing.
 - Renewals run automatically every day; renewed certs apply to both the MX
   (lazy per-handshake loading) and nginx (auto reload) without restarts
 - Toggle `tls.enabled` to enable STARTTLS on the MX - hot-reloaded within 15s
+- Before a real certificate exists, the site stays reachable over plain HTTP
+  (nginx serves a placeholder certificate on 443, but no longer redirects HTTP
+  to it, and sends no HSTS). Once the panel has issued a certificate, the api
+  republishes `web-config.env` and nginx starts forcing HTTPS within ~20s, so
+  a fresh instance is never locked behind a certificate warning.
 
 ## Panel access domain & IP access control
 

@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.3] - 2026-10-13
+
+### Fixed - a fresh instance is no longer locked behind a certificate warning
+
+The site redirected HTTP to HTTPS whenever a certificate file existed, and the
+installer's own self-signed certificate counts as one. Every visitor - the setup
+wizard and the admin panel included - therefore landed on a browser certificate
+interstitial before a real certificate had ever been issued, and HSTS was sent
+at the same time, pinning that certificate for a year.
+
+- The api now inspects the certificate (`openssl x509 ... -subject -issuer`,
+  falling back to CPython's decoder) and publishes `TLS_SELF_SIGNED` into the
+  generated `web-config.env`.
+- nginx forces HTTPS and sends HSTS only for a certificate browsers actually
+  trust. A self-signed certificate, the bundled placeholder or an unreadable
+  file leaves plain HTTP working, so the pages that issue a real certificate
+  stay reachable.
+- The api watches the certificate file and republishes `web-config.env` when it
+  changes (issuance, renewal), and the web container regenerates its config on
+  both the certificate and that file, so HTTPS enforcement and HSTS switch on
+  automatically about 20 seconds after a real certificate lands - no restart.
+  The nginx entrypoint also moves the placeholder out of the way by itself:
+  it re-resolves the certificate on every regeneration instead of only at boot.
+
+### Changed - the UI no longer shows the production host
+
+- The setup wizard's IP example and the admin config form's hostname example
+  used the live deployment's own address and domain. Every language now shows
+  an RFC 5737 documentation address (`203.0.113.10`) and `mail.example.com`.
+- Both web Dockerfiles no longer run `apk add openssl` to create a fallback
+  certificate: a placeholder certificate (CN=localhost, 10 years) ships in the
+  image, which also removes a slow package download on restricted networks.
+
 ## [1.2.2] - 2026-10-13
 
 ### Changed - a fresh instance may start without domains

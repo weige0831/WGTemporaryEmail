@@ -88,9 +88,15 @@
 
 ## 容器隔离现状
 
-- `web`(nginx) 不再挂载 `config.yaml`：api 容器会把 nginx 需要的四个开关
-  （`WEB_HOSTNAME`、`ALLOW_IP`、`TLS_ENABLED`、`DOCS_ENABLED`）写入共享卷里的
-  `web-config.env`，前端容器因此拿不到数据库密码与管理令牌。
+- `web`(nginx) 不再挂载 `config.yaml`：api 容器会把 nginx 需要的开关
+  （`WEB_HOSTNAME`、`ALLOW_IP`、`TLS_ENABLED`、`TLS_SELF_SIGNED`、`DOCS_ENABLED`）写入
+  共享卷里的 `web-config.env`，前端容器因此拿不到数据库密码与管理令牌。
+- **只有受信任的证书才强制 HTTPS**：`TLS_SELF_SIGNED=true` 时（占位证书、尚未签发的
+  自签证书）nginx 不做 HTTP→HTTPS 跳转、也不下发 HSTS。否则全新实例和管理面板会被
+  浏览器证书警告挡在门外，而这些页面恰恰是签发正式证书的入口。证书由面板签发后，
+  api 检测到证书变化会重写该文件，nginx 在 20 秒内自动切换到强制 HTTPS + HSTS
+  （两条自检：`openssl x509 -in certs/cert.pem -noout -subject -issuer`，主体与颁发者
+  相同即视为自签；api 容器内完成判断，因为 nginx 镜像不含 openssl/python）。
 - 网络分为 `frontend`（web↔api）与 `backend`（api↔mx↔postgres↔certbot），
   被攻陷的 nginx 无法直连数据库。
 - `api`/`mx` 以只读根文件系统 + `cap_drop: ALL` + `no-new-privileges` 运行，
