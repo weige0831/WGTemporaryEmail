@@ -47,7 +47,7 @@ def setup_status():
     return SetupStatus(
         initialized=settings.SETUP_INITIALIZED,
         web_hostname=settings.WEB_HOSTNAME,
-        setup_key_required=bool(settings.SETUP_KEY),
+        setup_key_required=bool(settings.SETUP_KEY) and not settings.SETUP_INITIALIZED,
         permanent_email_retention_days=settings.PERMANENT_EMAIL_RETENTION_DAYS,
     )
 

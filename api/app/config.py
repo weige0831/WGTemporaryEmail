@@ -163,7 +163,14 @@ def reload_settings() -> Config:
         raise ValueError('config.yaml must be a YAML mapping')
 
     if not config.get('domains'):
-        raise ValueError('config.yaml must contain at least one domain')
+        # A brand-new instance may legitimately have no domains yet (the first-run
+        # wizard or the admin panel adds them). Keep running: address creation
+        # fails with a clear error until then, and the MX refuses all recipients.
+        import logging as _logging
+
+        _logging.getLogger(__name__).warning(
+            'config.yaml has no domains yet - addresses cannot be created until one is added'
+        )
 
     settings._apply(config)
     return settings

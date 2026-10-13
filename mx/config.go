@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -107,7 +108,10 @@ func LoadConfig(configPath string) (*Config, error) {
 	}
 
 	if len(cfg.Domains) == 0 {
-		return nil, fmt.Errorf("at least one domain is required")
+		// A brand-new instance legitimately starts without domains (the first-run
+		// wizard or the admin panel adds them). Keep running and reject every
+		// recipient until then, instead of refusing to start.
+		log.Printf("WARNING: no domains configured yet - the MX will refuse all recipients until one is added")
 	}
 
 	// Set defaults

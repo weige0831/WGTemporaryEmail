@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.2] - 2026-10-13
+
+### Changed - a fresh instance may start without domains
+
+A brand-new deployment has no domains until the first-run wizard (or the admin
+panel) adds them, and both the MX and the API used to treat an empty domain list
+as a fatal configuration error:
+
+- **MX**: `domains: []` no longer refuses to start. It logs a warning and
+  refuses every recipient until a domain is configured, then picks the new
+  domain up on the next message (v1.2.0's immediate reload) - verified: a
+  recipient on a domain added through the wizard is accepted (HTTP-equivalent
+  `550 5.1.1 mailbox unavailable`, i.e. the domain is known) within seconds.
+- **API**: `reload_settings()` logs a warning instead of raising, so config
+  writes are possible before the first domain exists.
+- The setup wizard no longer advertises `setup_key_required` once the instance
+  is initialized.
+
 ## [1.2.1] - 2026-09-28
 
 ### Changed - deployment on networks without direct access to Docker Hub / Go / PyPI

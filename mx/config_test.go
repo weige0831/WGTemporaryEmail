@@ -171,23 +171,6 @@ database:
 `,
 			errMsg: "database.url is required",
 		},
-		{
-			name: "missing domains",
-			config: `
-database:
-  url: postgresql://localhost/tempmail
-`,
-			errMsg: "at least one domain is required",
-		},
-		{
-			name: "empty domains list",
-			config: `
-domains: []
-database:
-  url: postgresql://localhost/tempmail
-`,
-			errMsg: "at least one domain is required",
-		},
 	}
 
 	for _, tt := range tests {
@@ -401,5 +384,21 @@ func TestReloadIfChangedPicksUpNewDomain(t *testing.T) {
 	}
 	if got := GetCurrentConfig(); got == nil || !got.GetDomainMap()["second.test"] {
 		t.Error("previous config was not kept after a failed reload")
+	}
+}
+
+func TestEmptyDomainListIsAllowedForAFreshInstance(t *testing.T) {
+	// A brand-new service starts without domains: it must load (and refuse
+	// recipients) rather than fail to start.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "fresh.yaml")
+	os.WriteFile(path, []byte("domains: []\ndatabase:\n  url: postgresql://u:p@localhost:5432/db\n"), 0o644)
+
+	cfg, err := LoadConfig(path)
+	if err != nil {
+		t.Fatalf("empty domain list must load, got: %v", err)
+	}
+	if len(cfg.GetDomainMap()) != 0 {
+		t.Errorf("expected no accepted domains, got %v", cfg.GetDomainMap())
 	}
 }
