@@ -277,7 +277,7 @@ export const en = {
     bulkImportTitle: "Bulk import",
     bulkImportPlaceholder: "One domain per line\n\ne.g.\nexample.com\nmail.example.org",
     bulkImportBtn: "Import",
-    bulkImportImporting: "Importing...",
+    bulkImporting: "Importing...",
     bulkImportCheckMx: "Check MX records as well",
     bulkImportHint: "One domain per line. Lines starting with # are ignored; duplicates and domains that are already configured are skipped.",
     bulkImportAdded: "Imported {n} domain(s)",

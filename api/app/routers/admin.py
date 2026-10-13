@@ -427,40 +427,98 @@ def list_domains(db: Session = Depends(get_db)):
 
 
 def check_domain_mx(domain: str) -> dict:
-    """Look the domain's MX records up over DNS-over-HTTPS.
+    """Look the domain's MX records up and compare them with this server.
 
     Never raises: a DNS problem must not break domain management. The result is
     what the panel shows, so an operator who just added a domain immediately
     sees whether mail can actually reach this server.
     """
     expected = (settings.HOSTNAME or '').strip().lower().rstrip('.')
-    try:
-        response = requests.get(
-            'https://dns.google/resolve',
-            params={'name': domain, 'type': 'MX'},
-            headers={'Accept': 'application/dns-json'},
-            timeout=5,
-        )
-        response.raise_for_status()
-        payload = response.json()
-    except Exception as exc:  # network/DNS failure - report, do not raise
-        return {'domain': domain, 'expected': expected, 'records': [],
-                'matches': False, 'error': str(exc)[:200]}
-
+    source = None
     records = []
-    for answer in payload.get('Answer') or []:
-        if answer.get('type') == 15:  # MX
-            parts = str(answer.get('data', '')).split()
-            if parts:
-                records.append(parts[-1].rstrip('.').lower())
-    records = sorted(set(records))
+    error = None
+
+    try:
+        records = _mx_targets_via_system(domain)
+        source = 'system'
+    except Exception as system_exc:
+        try:
+            records, source = _mx_targets_via_doh(domain)
+        except Exception as doh_exc:
+            # Short, actionable message: the raw exception (a requests pool
+            # traceback) is unreadable in the panel's table.
+            error = 'DNS 查询失败：系统解析器与 DNS-over-HTTPS 均不可用'
+            logger.warning(
+                'MX lookup for %s failed - system resolver: %s; DoH: %s',
+                domain, system_exc, doh_exc,
+            )
+
     return {
         'domain': domain,
         'expected': expected,
         'records': records,
         'matches': bool(expected) and expected in records,
-        'error': None,
+        'error': error,
+        'source': source,
     }
+
+
+# The container inherits the host's resolver, so the system path works wherever
+# the host's DNS works. DNS-over-HTTPS is the fallback; dns.google is
+# unreachable from mainland China, so the domestic resolvers come first.
+_DOH_ENDPOINTS = (
+    'https://dns.alidns.com/resolve',
+    'https://doh.pub/dns-query',
+    'https://dns.google/resolve',
+)
+_DNS_LOOKUP_TIMEOUT = 5
+
+try:
+    import dns.resolver as _dns_resolver
+except ImportError:  # pragma: no cover - dnspython is a declared dependency
+    _dns_resolver = None
+
+
+def _mx_targets_via_system(domain: str) -> list:
+    """MX exchange hosts from the system resolver (raises on transport errors)."""
+    if _dns_resolver is None:
+        raise RuntimeError('dnspython 不可用')
+    try:
+        answers = _dns_resolver.resolve(domain, 'MX', lifetime=_DNS_LOOKUP_TIMEOUT)
+    except (_dns_resolver.NoAnswer, _dns_resolver.NXDOMAIN):
+        # A real answer: the name exists without MX, or does not exist at all.
+        return []
+    return sorted({t for t in (str(r.exchange).rstrip('.').lower() for r in answers) if t})
+
+
+def _mx_targets_via_doh(domain: str) -> tuple:
+    """MX exchange hosts over DNS-over-HTTPS; returns (records, endpoint used)."""
+    last_error = None
+    for endpoint in _DOH_ENDPOINTS:
+        try:
+            response = requests.get(
+                endpoint,
+                params={'name': domain, 'type': 'MX'},
+                headers={'Accept': 'application/dns-json'},
+                timeout=_DNS_LOOKUP_TIMEOUT,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except Exception as exc:  # try the next endpoint
+            last_error = exc
+            continue
+
+        records = set()
+        for answer in payload.get('Answer') or []:
+            if answer.get('type') == 15:  # MX
+                parts = str(answer.get('data', '')).split()
+                # A null MX (RFC 7505) is "0 .": a real answer meaning the
+                # domain accepts no mail, not a record named "".
+                target = parts[-1].rstrip('.').lower() if parts else ''
+                if target:
+                    records.add(target)
+        return sorted(records), endpoint
+    raise RuntimeError(f'所有 DNS-over-HTTPS 端点均不可用: {last_error}')
 
 
 @router.get('/domains/check', response_model=DomainCheckResult)

@@ -159,6 +159,8 @@ class DomainCheckResult(BaseModel):
     records: List[str] = []
     matches: bool = False
     error: Optional[str] = None
+    # Where the answer came from: "system", a DoH endpoint, or None on failure.
+    source: Optional[str] = None
 
 
 class AdminDomainList(BaseModel):

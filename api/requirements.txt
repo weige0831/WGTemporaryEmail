@@ -19,6 +19,9 @@ email-validator==2.2.0
 
 # Utilities
 python-dateutil==2.9.0.post0
+# MX lookups for the admin panel's domain check (system resolver,
+# with the host's own DNS configuration)
+dnspython==2.7.0
 
 # Logging
 structlog==25.1.0

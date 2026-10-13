@@ -4,6 +4,36 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.5] - 2026-10-13
+
+### Fixed - the domain check works from networks where dns.google is blocked
+
+The MX check behind the panel's domain page queried dns.google over HTTPS,
+which is unreachable from mainland China: every row showed a
+`HTTPSConnectionPool(...)` failure and an import reported no DNS result at all.
+
+- The lookup now goes through the container's own resolver first (dnspython,
+  so it uses the host's DNS configuration and works wherever the host does),
+  falling back to DNS-over-HTTPS with the domestic endpoints first
+  (dns.alidns.com, doh.pub, then dns.google).
+- Failures report one short line instead of a requests traceback, the full
+  detail goes to the log, and the answer carries `source` so an operator can
+  see which path resolved it.
+- A null MX (RFC 7505, "example.com MX 0 .") is reported as "no records"
+  rather than a record with an empty name.
+
+### Fixed - a missing translation key on the bulk-import button
+
+The panel asked for `admin.bulkImporting` while the dictionaries defined
+`bulkImportImporting`, so the button showed the raw key while an import ran.
+Renamed in all 16 languages.
+
+### Changed - the web image no longer accumulates stale bundles
+
+`web/out` was extracted over the previous export, so chunks from older builds
+stayed in the image (and in the grep used to verify a deploy). The export
+directory is removed before extraction now.
+
 ## [1.2.4] - 2026-10-13
 
 ### Added - bulk domain import
