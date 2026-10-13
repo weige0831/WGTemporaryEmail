@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.7] - 2026-10-14
+
+### Fixed - the panel now says that changing TLS needs an MX restart
+
+The MX reads its TLS configuration once at startup (the certificate itself is
+reloaded per handshake, but turning STARTTLS on or off is not applied by the
+config reload - it is logged as "restart the mx container to apply it").
+
+Toggling `tls.enabled` in the panel therefore took effect in the file while the
+running MX kept serving plaintext, with nothing in the UI to say so. Steam's
+delivery servers connected, got through MAIL FROM and then quit without ever
+sending a recipient - consistent with a sender that requires TLS - and the MX
+that had this state was reachable only through its container log.
+
+- `tls.enabled` is now in `RESTART_REQUIRED_KEYS`, so saving it makes the panel
+  report that a restart is required.
+
 ## [1.2.6] - 2026-10-13
 
 ### Added - domains can be disabled without cutting off their users

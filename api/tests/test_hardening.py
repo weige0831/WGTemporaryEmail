@@ -210,6 +210,18 @@ class TestConfigGuards:
         assert res.status_code == 200, res.text
         assert res.json()["restart_required"] is True
 
+        # The MX reads its TLS setting once at start, so flipping STARTTLS from
+        # the panel has to tell the operator that a restart is needed: silently
+        # keeping the old state is how an MX ends up plaintext while the panel
+        # says TLS is on.
+        res = client.put(
+            "/api/v1/admin/config",
+            json={"tls": {"enabled": True}},
+            headers=admin_headers(),
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["restart_required"] is True
+
         res = client.put(
             "/api/v1/admin/config",
             json={"tempmail": {"permanent_email_retention_days": 14}},

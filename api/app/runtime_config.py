@@ -34,6 +34,11 @@ RESTART_REQUIRED_KEYS = {
     ('cors', 'allow_methods'), ('cors', 'allow_headers'),
     ('database', 'pool_size'), ('database', 'max_overflow'),
     ('server', 'max_message_size_mb'),
+    # The MX reads its TLS configuration once at start: a certificate is
+    # reloaded per handshake, but switching STARTTLS on/off needs a restart.
+    # Leaving this out silently kept an MX plaintext while the panel said TLS
+    # was on, and senders that require TLS then dropped their mail.
+    ('tls', 'enabled'),
 }
 
 # Sections and keys the admin panel may update via PUT /admin/config.
