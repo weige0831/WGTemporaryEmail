@@ -2,6 +2,13 @@
 
 FROM python:3.11-slim
 
+# The unprivileged runtime user is created before anything is copied in, so the
+# application can be COPY --chown'ed. Owning it afterwards with `chown -R /app`
+# instead would write a layer holding a full second copy of site-packages
+# (~600 MB), which needs that much free scratch space on the host and is slow
+# on a small VPS.
+RUN useradd -m -u 1000 tempmail
+
 WORKDIR /app
 
 # Install system dependencies.
@@ -30,8 +37,9 @@ ARG PIP_INDEX_URL=https://pypi.org/simple
 COPY requirements.txt .
 RUN pip install --no-cache-dir --index-url ${PIP_INDEX_URL} -r requirements.txt
 
-# Copy application code
-COPY app/ ./app/
+# Copy application code (owned by the runtime user; see the note above)
+COPY --chown=tempmail:tempmail app/ ./app/
+RUN chown tempmail:tempmail /app
 
 # Expose API port
 EXPOSE 8000
@@ -40,8 +48,6 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
     CMD python -c "import requests; requests.get('http://localhost:8000/api/v1/health').raise_for_status()" || exit 1
 
-# Run as non-root user
-RUN useradd -m -u 1000 tempmail && chown -R tempmail:tempmail /app
 USER tempmail
 
 # Start application

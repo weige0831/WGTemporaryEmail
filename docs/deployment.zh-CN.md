@@ -158,3 +158,31 @@ docker compose up -d --no-build
 
 注意：必须用干净的构建目录（`/root/webimg`）——`web/.dockerignore` 排除了 `out/`，
 以 `web/` 为上下文构建会看不到静态产物。
+
+## 网络受限时的构建（国内主机）
+
+三处依赖源都可以在 `.env` 里指定；不配置时国内主机往往在 apt 和 pip 两步各卡 30 分钟以上：
+
+```bash
+GOPROXY=https://goproxy.cn,direct                          # mx 镜像
+PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/      # api 镜像，pip
+APT_MIRROR=mirrors.aliyun.com                              # api 镜像，apt
+```
+
+`APT_MIRROR` 会把 api 镜像里的 Debian 源改写为指定镜像站，留空则保持基础镜像自带的源。
+如果 Docker Hub 本身也不可达，还需要给 Docker 守护进程配置 `registry-mirrors`。
+
+## 磁盘空间紧张时的镜像更新
+
+在剩余空间不足的主机上构建容易出现卡死或 `ENOSPC`。此时改在空间充足的机器上构建，
+再把镜像整体搬过去，目标机不需要工具链也不需要额外临时空间：
+
+```bash
+# 在能构建的机器上
+docker save tempmail-server-api:latest | gzip -1 | \
+  ssh -p <端口> root@目标机 "gunzip | docker load"
+
+# 然后在目标机
+docker compose up -d --no-build --force-recreate api
+docker image prune -f          # 清理被替换掉的旧镜像
+```

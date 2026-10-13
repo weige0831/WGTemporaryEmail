@@ -27,6 +27,21 @@ at the same time, pinning that certificate for a year.
   automatically about 20 seconds after a real certificate lands - no restart.
   The nginx entrypoint also moves the placeholder out of the way by itself:
   it re-resolves the certificate on every regeneration instead of only at boot.
+- A certificate the non-root api user cannot read (a hand-installed one in a
+  directory it cannot traverse) now logs a warning naming the fix instead of
+  silently serving plain HTTP.
+
+### Changed - builds on small and network-restricted hosts
+
+- `api/Dockerfile`: the runtime user is created before the application is
+  copied in and `COPY --chown` is used, so the old `chown -R /app` layer - a
+  full second copy of site-packages that needed that much free scratch space -
+  is gone.
+- `APT_MIRROR` build arg (wired to `.env`, alongside the existing `GOPROXY`
+  and `PIP_INDEX_URL`) rewrites the Debian sources in the api image; a
+  mainland-China host spent 30+ minutes on the single apt step without it.
+- `docs/deployment.md`: how to rebuild on a host with very little free disk by
+  building elsewhere and piping `docker save | docker load` over ssh.
 
 ### Changed - the UI no longer shows the production host
 

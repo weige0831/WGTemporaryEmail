@@ -181,3 +181,35 @@ docker compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --buil
 
 Note: build from a clean context (`/root/webimg`) - `web/.dockerignore` excludes
 `out/`, so building with `web/` as the context cannot see the export.
+
+## Builds on restricted networks
+
+The three package sources are configurable in `.env` for hosts that cannot
+reach them well (a mainland-China host otherwise spends ~30 minutes each on the
+apt and pip steps):
+
+```bash
+GOPROXY=https://goproxy.cn,direct                          # mx image
+PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/      # api image, pip
+APT_MIRROR=mirrors.aliyun.com                              # api image, apt
+```
+
+`APT_MIRROR` rewrites the Debian sources in the api image to the given mirror
+host; leave it empty to keep the image's own sources. Also worth setting the
+Docker daemon's `registry-mirrors` if Docker Hub itself is unreachable.
+
+## Rebuilding when the host has little free disk
+
+If a build on a nearly full host stalls or fails, build the image on a machine
+with room and copy the result over - no toolchain or scratch space needed on
+the target:
+
+```bash
+# on the machine that can build
+docker save tempmail-server-api:latest | gzip -1 | \
+  ssh -p <port> root@target "gunzip | docker load"
+
+# then, on the target
+docker compose up -d --no-build --force-recreate api
+docker image prune -f          # drop the image this replaced
+```
