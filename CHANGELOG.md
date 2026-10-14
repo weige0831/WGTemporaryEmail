@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.9] - 2026-10-14
+
+### Fixed - the activity chart now really shows its numbers on hover
+
+The bars carried a native `title` tooltip, which only appeared when the pointer
+was over the bar itself - a few pixels tall for a quiet day, and absent
+entirely for a day with no activity, so most of the chart was not hoverable.
+
+- The whole chart area now tracks the pointer and resolves it to the nearest
+  day (or bucket), highlights that column and shows a real tooltip with the
+  day's numbers: received, of which to permanent mailboxes, created and what
+  cleanup removed. Zero-activity days read as zeros instead of being dead
+  space. Tooltip strings added in all 16 languages.
+
 ## [1.2.8] - 2026-10-14
 
 ### Added - windowed statistics that survive cleanup

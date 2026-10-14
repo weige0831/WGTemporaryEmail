@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   Clock,
@@ -61,6 +61,7 @@ export default function AdminDashboard() {
   )
 
   useEffect(() => {
+    setHover(null)
     load(selected)
   }, [load, selected])
 
@@ -75,6 +76,32 @@ export default function AdminDashboard() {
       ),
     [data],
   )
+
+  const chartRef = useRef<HTMLDivElement | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
+
+  const handleChartMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const el = chartRef.current
+    if (!el || !data || data.series.length === 0) return
+    const rect = el.getBoundingClientRect()
+    const x = e.clientX - rect.left
+    const gap = 2
+    const count = data.series.length
+    const column = (rect.width - gap * (count - 1)) / count
+    // 依鼠标位置判断落在哪一列（含 2px 间距，容错更宽松）
+    const index = Math.floor(x / (column + gap))
+    setHover(Math.min(count - 1, Math.max(0, index)))
+  }, [data])
+
+  // 高亮层与被悬停的列对齐：列宽 = (总宽 - 间距) / 列数
+  const hoverColumnStyle = (count: number, index: number): React.CSSProperties => {
+    const el = chartRef.current
+    const width = el ? el.getBoundingClientRect().width : 0
+    if (!width || count === 0) return { display: "none" }
+    const gap = 2
+    const column = (width - gap * (count - 1)) / count
+    return { left: `${index * (column + gap)}px`, width: `${column}px` }
+  }
 
   const kpis = data
     ? [
@@ -187,29 +214,50 @@ export default function AdminDashboard() {
         </CardHeader>
         <CardContent>
           {data && data.series.length > 0 ? (
-            <div className="flex items-end gap-[2px] h-32 overflow-hidden">
-              {data.series.map((p: StatsSeriesPoint) => (
+            <div
+              /* 鼠标追踪：柱子可能只有几像素高、零值当天根本没有柱子，所以命中
+                 判定放在整块图表区域上，按 x 坐标换算到最近的一天。 */
+              ref={chartRef}
+              className="relative"
+              onMouseMove={handleChartMove}
+              onMouseLeave={() => setHover(null)}
+            >
+              {hover !== null && data.series[hover] && (
                 <div
-                  key={p.day + (p.to ?? "")}
-                  className="flex-1 min-w-[2px] flex flex-col justify-end gap-[1px]"
-                  title={`${p.day}${p.to ? " → " + p.to : ""} · ${t("admin.trendReceived")} ${p.emails_received} · ${t("admin.trendCreated")} ${p.addresses_created + p.permanent_created}`}
-                >
+                  className="pointer-events-none absolute inset-y-0 rounded-sm bg-accent/60"
+                  style={hoverColumnStyle(data.series.length, hover)}
+                />
+              )}
+              <div className="relative flex items-end gap-[2px] h-32 overflow-hidden">
+                {data.series.map((p: StatsSeriesPoint) => (
                   <div
-                    className="bg-muted-foreground/50 rounded-sm"
-                    style={{
-                      height: `${Math.round(
-                        ((p.addresses_created + p.permanent_created) / peakMax) * 60,
-                      )}px`,
-                    }}
-                  />
-                  <div
-                    className="bg-primary rounded-sm"
-                    style={{
-                      height: `${Math.round((p.emails_received / peakMax) * 60)}px`,
-                    }}
-                  />
-                </div>
-              ))}
+                    key={p.day + (p.to ?? "")}
+                    className="flex-1 min-w-[2px] flex flex-col justify-end gap-[1px]"
+                  >
+                    <div
+                      className="bg-muted-foreground/50 rounded-sm"
+                      style={{
+                        height: `${Math.round(
+                          ((p.addresses_created + p.permanent_created) / peakMax) * 60,
+                        )}px`,
+                      }}
+                    />
+                    <div
+                      className="bg-primary rounded-sm"
+                      style={{
+                        height: `${Math.round((p.emails_received / peakMax) * 60)}px`,
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+              {hover !== null && data.series[hover] && (
+                <ChartTooltip
+                  point={data.series[hover]}
+                  align={hover < data.series.length / 2 ? "left" : "right"}
+                  t={t}
+                />
+              )}
             </div>
           ) : (
             <p className="text-sm text-muted-foreground py-8 text-center">
@@ -318,6 +366,54 @@ export default function AdminDashboard() {
           </CardContent>
         </Card>
       </div>
+    </div>
+  )
+}
+
+// 悬停提示：显示该天（或合并区间）的全部数字，零值天也有意义
+function ChartTooltip({
+  point,
+  align,
+  t,
+}: {
+  point: StatsSeriesPoint
+  align: "left" | "right"
+  t: (key: string, vars?: Record<string, string | number>) => string
+}) {
+  const created = point.addresses_created + point.permanent_created
+  const purged = point.addresses_deleted + point.emails_purged
+  return (
+    <div
+      className={
+        "pointer-events-none absolute -top-1 z-10 min-w-[11rem] -translate-y-full rounded-md border bg-popover px-3 py-2 text-xs shadow-md " +
+        (align === "left" ? "left-0" : "right-0")
+      }
+    >
+      <div className="font-medium mb-1">
+        {point.to ? `${point.day} → ${point.to}` : point.day}
+      </div>
+      <div className="flex justify-between gap-4">
+        <span className="text-muted-foreground">{t("admin.trendReceived")}</span>
+        <span className="font-medium">{t("admin.tipReceived", { n: point.emails_received })}</span>
+      </div>
+      <div className="flex justify-between gap-4">
+        <span className="text-muted-foreground">{t("admin.tipPermanentLabel")}</span>
+        <span className="font-medium">
+          {t("admin.tipPermanent", { n: point.permanent_emails_received })}
+        </span>
+      </div>
+      <div className="flex justify-between gap-4">
+        <span className="text-muted-foreground">{t("admin.trendCreated")}</span>
+        <span className="font-medium">{t("admin.tipCreated", { n: created })}</span>
+      </div>
+      {purged > 0 && (
+        <div className="flex justify-between gap-4">
+          <span className="text-muted-foreground">{t("admin.tipPurgedLabel")}</span>
+          <span className="font-medium">
+            {t("admin.tipPurged", { a: point.addresses_deleted, e: point.emails_purged })}
+          </span>
+        </div>
+      )}
     </div>
   )
 }
