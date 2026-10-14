@@ -61,47 +61,8 @@ export default function AdminDashboard() {
   )
 
   useEffect(() => {
-    setHover(null)
     load(selected)
   }, [load, selected])
-
-  // 图表高度归一化：收件与新建共用同一比例尺，柱高最多 60px
-  const peakMax = useMemo(
-    () =>
-      Math.max(
-        1,
-        ...(data?.series ?? []).map((p) =>
-          Math.max(p.emails_received, p.addresses_created + p.permanent_created),
-        ),
-      ),
-    [data],
-  )
-
-  const chartRef = useRef<HTMLDivElement | null>(null)
-  const [hover, setHover] = useState<number | null>(null)
-
-  const handleChartMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const el = chartRef.current
-    if (!el || !data || data.series.length === 0) return
-    const rect = el.getBoundingClientRect()
-    const x = e.clientX - rect.left
-    const gap = 2
-    const count = data.series.length
-    const column = (rect.width - gap * (count - 1)) / count
-    // 依鼠标位置判断落在哪一列（含 2px 间距，容错更宽松）
-    const index = Math.floor(x / (column + gap))
-    setHover(Math.min(count - 1, Math.max(0, index)))
-  }, [data])
-
-  // 高亮层与被悬停的列对齐：列宽 = (总宽 - 间距) / 列数
-  const hoverColumnStyle = (count: number, index: number): React.CSSProperties => {
-    const el = chartRef.current
-    const width = el ? el.getBoundingClientRect().width : 0
-    if (!width || count === 0) return { display: "none" }
-    const gap = 2
-    const column = (width - gap * (count - 1)) / count
-    return { left: `${index * (column + gap)}px`, width: `${column}px` }
-  }
 
   const kpis = data
     ? [
@@ -190,91 +151,33 @@ export default function AdminDashboard() {
         ))}
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Activity className="h-4 w-4" />
-              {t("admin.trendTitle")}
-            </CardTitle>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-primary" />
-                {t("admin.trendReceived")}
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-2.5 w-2.5 rounded-sm bg-muted-foreground/50" />
-                {t("admin.trendCreated")}
-              </span>
-              {data && data.series_bucket_days > 1 && (
-                <span>{t("admin.trendBucket", { n: data.series_bucket_days })}</span>
-              )}
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {data && data.series.length > 0 ? (
-            <div
-              /* 鼠标追踪：柱子可能只有几像素高、零值当天根本没有柱子，所以命中
-                 判定放在整块图表区域上，按 x 坐标换算到最近的一天。 */
-              ref={chartRef}
-              className="relative"
-              onMouseMove={handleChartMove}
-              onMouseLeave={() => setHover(null)}
-            >
-              {hover !== null && data.series[hover] && (
-                <div
-                  className="pointer-events-none absolute inset-y-0 rounded-sm bg-accent/60"
-                  style={hoverColumnStyle(data.series.length, hover)}
-                />
-              )}
-              <div className="relative flex items-end gap-[2px] h-32 overflow-hidden">
-                {data.series.map((p: StatsSeriesPoint) => (
-                  <div
-                    key={p.day + (p.to ?? "")}
-                    className="flex-1 min-w-[2px] flex flex-col justify-end gap-[1px]"
-                  >
-                    <div
-                      className="bg-muted-foreground/50 rounded-sm"
-                      style={{
-                        height: `${Math.round(
-                          ((p.addresses_created + p.permanent_created) / peakMax) * 60,
-                        )}px`,
-                      }}
-                    />
-                    <div
-                      className="bg-primary rounded-sm"
-                      style={{
-                        height: `${Math.round((p.emails_received / peakMax) * 60)}px`,
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-              {hover !== null && data.series[hover] && (
-                <ChartTooltip
-                  point={data.series[hover]}
-                  align={hover < data.series.length / 2 ? "left" : "right"}
-                  t={t}
-                />
-              )}
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground py-8 text-center">
-              {t("admin.trendEmpty")}
-            </p>
-          )}
-          {data && data.series.length > 0 && (
-            <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground mt-2">
-              <span>{data.from}</span>
-              {data.peak_day && (
-                <span>{t("admin.peakDay", { day: data.peak_day.day, n: data.peak_day.received })}</span>
-              )}
-              <span>{data.to}</span>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      {/* 收件与新建分开两张图：量级差得太多，同一比例尺下短的那根看不清 */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+        <ActivityChartCard
+          title={t("admin.chartReceivedTitle")}
+          points={data?.series ?? []}
+          bucketDays={data?.series_bucket_days ?? 1}
+          from={data?.from ?? ""}
+          to={data?.to ?? ""}
+          peak={data?.peak_day ?? null}
+          peakField="emails_received"
+          barA={{ label: t("admin.trendReceived"), className: "bg-primary", value: (p) => p.emails_received }}
+          barB={{ label: t("admin.tipPermanentLabel"), className: "bg-emerald-500/60", value: (p) => p.permanent_emails_received }}
+          t={t}
+        />
+        <ActivityChartCard
+          title={t("admin.chartCreatedTitle")}
+          points={data?.series ?? []}
+          bucketDays={data?.series_bucket_days ?? 1}
+          from={data?.from ?? ""}
+          to={data?.to ?? ""}
+          peak={data?.peak_day ?? null}
+          peakField="addresses_created"
+          barA={{ label: t("admin.legendTemp"), className: "bg-muted-foreground/50", value: (p) => p.addresses_created }}
+          barB={{ label: t("admin.legendPermanentCreated"), className: "bg-emerald-500/60", value: (p) => p.permanent_created }}
+          t={t}
+        />
+      </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
         <Card>
@@ -370,6 +273,156 @@ export default function AdminDashboard() {
   )
 }
 
+type BarSpec = {
+  label: string
+  className: string
+  value: (p: StatsSeriesPoint) => number
+}
+
+// 一张趋势图。收件与新建各一张：两者量级差得太多，共用比例尺时短的那根
+// 几乎看不见。每张图有自己的比例尺、图例、峰值与悬停提示。
+function ActivityChartCard({
+  title,
+  points,
+  bucketDays,
+  from,
+  to,
+  peak,
+  peakField,
+  barA,
+  barB,
+  t,
+}: {
+  title: string
+  points: StatsSeriesPoint[]
+  bucketDays: number
+  from: string
+  to: string
+  peak: { day: string; received: number } | null
+  peakField: "emails_received" | "addresses_created"
+  barA: BarSpec
+  barB: BarSpec
+  t: (key: string, vars?: Record<string, string | number>) => string
+}) {
+  const chartRef = useRef<HTMLDivElement | null>(null)
+  const [hover, setHover] = useState<number | null>(null)
+
+  const max = useMemo(
+    () => Math.max(1, ...points.map((p) => Math.max(barA.value(p), barB.value(p)))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [points],
+  )
+
+  const handleMove = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const el = chartRef.current
+      if (!el || points.length === 0) return
+      const rect = el.getBoundingClientRect()
+      const gap = 2
+      const count = points.length
+      const column = (rect.width - gap * (count - 1)) / count
+      const index = Math.floor((e.clientX - rect.left) / (column + gap))
+      setHover(Math.min(count - 1, Math.max(0, index)))
+    },
+    [points.length],
+  )
+
+  // 高亮层与该列对齐：列宽 = (总宽 - 间距) / 列数
+  const hoverStyle = (count: number, index: number): React.CSSProperties => {
+    const el = chartRef.current
+    const width = el ? el.getBoundingClientRect().width : 0
+    if (!width || count === 0) return { display: "none" }
+    const gap = 2
+    const column = (width - gap * (count - 1)) / count
+    return { left: `${index * (column + gap)}px`, width: `${column}px` }
+  }
+
+  const height = (value: number) => Math.round((value / max) * 108)
+
+  const peakValue =
+    peak && points.length
+      ? Math.max(...points.map((p) => (peakField === "emails_received" ? p.emails_received : p.addresses_created + p.permanent_created)))
+      : 0
+
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Activity className="h-4 w-4" />
+            {title}
+          </CardTitle>
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1">
+              <span className={"inline-block h-2.5 w-2.5 rounded-sm " + barA.className} />
+              {barA.label}
+            </span>
+            <span className="flex items-center gap-1">
+              <span className={"inline-block h-2.5 w-2.5 rounded-sm " + barB.className} />
+              {barB.label}
+            </span>
+            {bucketDays > 1 && <span>{t("admin.trendBucket", { n: bucketDays })}</span>}
+          </div>
+        </div>
+      </CardHeader>
+      <CardContent>
+        {points.length > 0 ? (
+          <div
+            /* 鼠标追踪：柱子可能只有几像素高、零值当天根本没有柱子，所以命中
+               判定放在整块图表区域上，按 x 坐标换算到最近的一天。 */
+            ref={chartRef}
+            className="relative"
+            onMouseMove={handleMove}
+            onMouseLeave={() => setHover(null)}
+          >
+            {hover !== null && points[hover] && (
+              <div
+                className="pointer-events-none absolute inset-y-0 rounded-sm bg-accent/60"
+                style={hoverStyle(points.length, hover)}
+              />
+            )}
+            <div className="relative flex items-end gap-[2px] h-32 overflow-hidden">
+              {points.map((p) => (
+                <div
+                  key={p.day + (p.to ?? "")}
+                  className="flex-1 min-w-[3px] flex items-end justify-center gap-[1px]"
+                >
+                  <div
+                    className={"flex-1 rounded-sm " + barA.className}
+                    style={{ height: `${height(barA.value(p))}px` }}
+                  />
+                  <div
+                    className={"flex-1 rounded-sm " + barB.className}
+                    style={{ height: `${height(barB.value(p))}px` }}
+                  />
+                </div>
+              ))}
+            </div>
+            {hover !== null && points[hover] && (
+              <ChartTooltip
+                point={points[hover]}
+                align={hover < points.length / 2 ? "left" : "right"}
+                t={t}
+              />
+            )}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground py-8 text-center">
+            {t("admin.trendEmpty")}
+          </p>
+        )}
+        {points.length > 0 && (
+          <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground mt-2">
+            <span>{from}</span>
+            {peakValue > 0 && <span>{t("admin.peakDay", { day: peak?.day ?? "", n: peakValue })}</span>}
+            <span>{to}</span>
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  )
+}
+
 // 悬停提示：显示该天（或合并区间）的全部数字，零值天也有意义
 function ChartTooltip({
   point,
@@ -385,7 +438,7 @@ function ChartTooltip({
   return (
     <div
       className={
-        "pointer-events-none absolute -top-1 z-10 min-w-[11rem] -translate-y-full rounded-md border bg-popover px-3 py-2 text-xs shadow-md " +
+        "pointer-events-none absolute top-0 z-10 min-w-[11rem] rounded-md border bg-popover px-3 py-2 text-xs shadow-md " +
         (align === "left" ? "left-0" : "right-0")
       }
     >

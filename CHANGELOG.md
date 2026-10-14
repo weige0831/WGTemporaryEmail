@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.10] - 2026-10-14
+
+### Changed - received and created are separate charts
+
+One chart with two stacked bars shared a single scale, and the two series differ
+by an order of magnitude: the creation bar was a sliver next to a busy day of
+mail and effectively unreadable.
+
+- The activity card is now two charts, each with its own scale, legend and
+  busiest-day line: "mail received" (received, of which to permanent mailboxes)
+  and "addresses created" (temporary, permanent). Both keep the pointer
+  tracking, column highlight and the tooltip with all four numbers.
+- The tooltip now stays inside the chart area instead of floating up over the
+  KPI cards, and the busiest-day line no longer carries a unit that was wrong
+  on the created chart.
+- 4 new strings in all 16 languages.
+
 ## [1.2.9] - 2026-10-14
 
 ### Fixed - the activity chart now really shows its numbers on hover
