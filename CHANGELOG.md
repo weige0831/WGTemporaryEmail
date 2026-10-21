@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.11] - 2026-10-14
+
+### Added - sanitized source packages for distribution
+
+Handing someone the repository means handing them the deployment's own domains
+and (if a local config ever slipped in) credentials. Each release now produces
+a clean source package instead:
+
+- `python release/build.py` builds `release/tempmail-server-<version>-src.tar.gz`
+  and `.zip` with per-file SHA-256 checksums, from a clean checkout via
+  `git archive` - so build artifacts, local configs and `.git` never enter the
+  package.
+- The tree is sanitized on the way out (production domains become
+  `mail.example.com` / `example.com`) and then scanned: the build refuses to
+  produce a package if a production domain, a public IP (third-party examples
+  allowlisted), private key material or a credential-shaped assignment
+  survives. `--dry-run` runs the same steps without writing anything.
+- `release/README.md` documents the process, the allowlisted exceptions and how
+  to verify the archive.
+
 ## [1.2.10] - 2026-10-14
 
 ### Changed - received and created are separate charts

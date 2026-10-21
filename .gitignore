@@ -49,3 +49,9 @@ generated_dns.txt
 .coverage
 .pytest_cache/
 htmlcov/
+
+# Release packages (sanitized source archives) - build outputs, distributed
+# separately. `python release/build.py` regenerates them from HEAD.
+/release/*.tar.gz
+/release/*.zip
+/release/*.sha256
