@@ -12,15 +12,22 @@ The package is built from HEAD with `git archive`, so:
   - build artifacts (node_modules, out/, .venv, __pycache__, archives) are
     excluded by construction, because they are not tracked.
 
+The live identifiers are supplied from OUTSIDE the repository, so neither this
+script nor a package ever contains them:
+
+    release/sensitive.txt            one per line (gitignored)
+    RELEASE_SENSITIVE="a.com,b.com"  environment variable instead
+
+Each entry is replaced with an example (domains -> example.com, IPs ->
+203.0.113.10) before packaging, then scanned for; any survivor fails the build.
+
 Usage:
     python release/build.py            # strict: requires a clean tree
     python release/build.py --dry-run  # build and scan, but write nothing
-
-Run it from anywhere; paths are resolved from this file.
 """
 
-import hashlib
 import gzip
+import hashlib
 import io
 import ipaddress
 import os
@@ -34,27 +41,13 @@ from datetime import datetime, timezone
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT_DIR = os.path.join(ROOT, 'release')
+SENSITIVE_FILE = os.path.join(OUT_DIR, 'sensitive.txt')
 
-# Applied to every text file in the package. Longer keys first: "mail.twcdk.com"
-# must be rewritten before the bare domain it contains.
-REPLACEMENTS = [
-    ('mail.twcdk.com', 'mail.example.com'),
-    ('twcdk.com', 'example.com'),
-]
+EXAMPLE_DOMAIN = 'example.com'
+EXAMPLE_IP = '203.0.113.10'   # RFC 5737 documentation address
 
-# The build stops if any of these survives sanitization. They are the live
-# deployment's identifiers; a package must never contain them.
-SENSITIVE_PATTERNS = [
-    (r'twcdk\.com', 'production domain'),
-    (r'minecraft\.fashion', 'production domain'),
-    (r'minecraft\.lc', 'production domain'),
-    (r'logicstack\.cloud', 'production domain'),
-    (r'aqpi\.top', 'production domain'),
-    (r'\b(?:adwdw|abxbx|adhdh|abwbw|acjcj|advdv|afkfk|adpdp|acdcd|afcfc)\.cyou\b',
-     'production domain'),
-]
-
-# Public IPs that are allowed because they are third-party examples, not ours.
+# Public IPs allowed in a package because they are third-party examples, not
+# this deployment's hosts.
 ALLOWED_IPS = {
     '54.240.26.0',   # an AWS SES sending range quoted in the changelog
     '1.2.3.4',       # placeholder fixture in the rate-limiter tests
@@ -83,6 +76,10 @@ def run(cmd, **kw):
     return subprocess.run(cmd, cwd=ROOT, check=True, capture_output=True, text=True, **kw).stdout
 
 
+def git(*args) -> str:
+    return run(['git', *args]).strip()
+
+
 def version() -> str:
     text = open(os.path.join(ROOT, 'api', 'app', 'main.py'), encoding='utf-8').read()
     match = re.search(r'version="(\d+\.\d+\.\d+)"', text)
@@ -91,8 +88,24 @@ def version() -> str:
     return match.group(1)
 
 
-def git(*args) -> str:
-    return run(['git', *args]).strip()
+def sensitive_entries() -> list:
+    """Deployment identifiers to scrub, from the (untracked) local file or env."""
+    entries = []
+    if os.path.isfile(SENSITIVE_FILE):
+        with open(SENSITIVE_FILE, encoding='utf-8') as f:
+            entries += [line.strip() for line in f
+                        if line.strip() and not line.strip().startswith('#')]
+    env = os.environ.get('RELEASE_SENSITIVE', '')
+    entries += [item.strip() for item in env.split(',') if item.strip()]
+    return sorted(set(entries), key=len, reverse=True)
+
+
+def replacement_for(entry: str) -> str:
+    try:
+        ipaddress.ip_address(entry)
+        return EXAMPLE_IP
+    except ValueError:
+        return EXAMPLE_DOMAIN
 
 
 def extract_head(tmp: str) -> None:
@@ -118,12 +131,12 @@ def text_files(root: str):
                 continue
 
 
-def sanitize(root: str) -> int:
+def sanitize(root: str, entries: list) -> int:
     changed = 0
     for path, text in text_files(root):
         new = text
-        for old, replacement in REPLACEMENTS:
-            new = new.replace(old, replacement)
+        for entry in entries:
+            new = new.replace(entry, replacement_for(entry))
         if new != text:
             with open(path, 'w', encoding='utf-8', newline='') as f:
                 f.write(new)
@@ -143,15 +156,16 @@ def is_public_ip(value: str) -> bool:
     return True
 
 
-def scan(root: str) -> list:
+def scan(root: str, entries: list) -> list:
     """Return every finding that must stop the build."""
     findings = []
     for path, text in text_files(root):
         rel = os.path.relpath(path, root).replace(os.sep, '/')
         for line_no, line in enumerate(text.splitlines(), 1):
-            for pattern, label in SENSITIVE_PATTERNS:
-                if re.search(pattern, line, re.I):
-                    findings.append((rel, line_no, label, line.strip()[:120]))
+            for entry in entries:
+                if entry.lower() in line.lower():
+                    findings.append((rel, line_no, f'deployment identifier {entry}',
+                                     line.strip()[:120]))
 
             for match in IPV4_RE.finditer(line):
                 ip = match.group(0)
@@ -180,12 +194,13 @@ Built     : {date}
 Files     : {files} (tracked source only; no build artifacts, no .git)
 
 This package is sanitized for distribution:
-  - the live deployment's domains and hosts are replaced with examples
-    (mail.example.com / example.com),
-  - it contains no credentials, no certificates other than the public
-    self-signed placeholder used when no real certificate exists yet,
-  - it was built from a clean checkout, then scanned; the build fails if any
-    deployment identifier or credential-shaped value survives.
+  - the deployment's own domains, hosts and addresses are replaced with
+    examples (example.com / 203.0.113.10),
+  - it contains no credentials, and no certificate other than the public
+    self-signed placeholder used before a real certificate is issued,
+  - it was built from a clean checkout and scanned; the build refuses to
+    produce a package if any deployment identifier, public IP, private key or
+    credential-shaped value survives.
 
 Getting started
 ---------------
@@ -195,8 +210,8 @@ Getting started
 
 Verify the archive
 ------------------
-    sha256sum -c {name}.tar.gz.sha256   # Linux/macOS
-    # Windows: certutil -hashfile <archive> SHA256
+    sha256sum -c {name}.tar.gz.sha256                       # Linux / macOS
+    certutil -hashfile {name}.zip SHA256                    # Windows
 
 License: see LICENSE.
 """
@@ -208,14 +223,15 @@ def make_archives(src_dir: str, name: str, epoch: int) -> tuple:
     tar_path = os.path.join(OUT_DIR, f'{name}.tar.gz')
     zip_path = os.path.join(OUT_DIR, f'{name}.zip')
 
-    # Deterministic tar: fixed mtime, sorted entries, gzip without timestamp.
-    buf = io.BytesIO()
     entries = []
     for dirpath, dirnames, filenames in os.walk(src_dir):
         dirnames.sort()
         for file_name in sorted(filenames):
             full = os.path.join(dirpath, file_name)
             entries.append((os.path.relpath(full, src_dir), full))
+
+    # Deterministic tar: fixed mtime, sorted entries, gzip without timestamp.
+    buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode='w', format=tarfile.PAX_FORMAT) as tar:
         for rel, full in entries:
             info = tar.gettarinfo(full, arcname=f'{name}/{rel}')
@@ -252,6 +268,11 @@ def main() -> int:
     if git('status', '--porcelain'):
         sys.exit('working tree is not clean - commit your changes before building a release')
 
+    entries = sensitive_entries()
+    if not entries:
+        print('note: no sensitive identifiers configured '
+              f'({os.path.relpath(SENSITIVE_FILE, ROOT)} or RELEASE_SENSITIVE)')
+
     ver = version()
     commit = git('rev-parse', '--short', 'HEAD')
     epoch = int(git('log', '-1', '--format=%ct'))
@@ -263,10 +284,10 @@ def main() -> int:
         os.makedirs(src)
         extract_head(src)
 
-        rewritten = sanitize(src)
-        print(f'sanitized {rewritten} file(s)')
+        rewritten = sanitize(src, entries)
+        print(f'sanitized {rewritten} file(s), {len(entries)} identifier(s) configured')
 
-        findings = scan(src)
+        findings = scan(src, entries)
         files = sum(len(fs) for _, _, fs in os.walk(src))
         if findings:
             print(f'\nrefusing to build: {len(findings)} sensitive finding(s)')

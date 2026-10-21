@@ -55,3 +55,5 @@ htmlcov/
 /release/*.tar.gz
 /release/*.zip
 /release/*.sha256
+# Deployment identifiers used by release/build.py - local only, never tracked
+/release/sensitive.txt
