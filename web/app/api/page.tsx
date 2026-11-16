@@ -72,7 +72,7 @@ const USER_ENDPOINTS: Endpoint[] = [
     descKey: "api.descCreateAddress",
     params: [
       { name: "username", type: "body", placeholder: "username (optional)" },
-      { name: "domain", type: "body", placeholder: "domain (optional)" },
+      { name: "domain", type: "body", placeholder: "domain (optional, e.g. team.example.com)" },
     ],
     curl: 'curl -X POST "BASE/api/v1/addresses" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"username": "myemail", "domain": "example.com"}\'',
   },
@@ -141,7 +141,7 @@ const USER_ENDPOINTS: Endpoint[] = [
     descKey: "api.descCreatePermanent",
     params: [
       { name: "username", type: "body", placeholder: "username (required)" },
-      { name: "domain", type: "body", placeholder: "domain (optional)" },
+      { name: "domain", type: "body", placeholder: "domain (optional, e.g. team.example.com)" },
     ],
     curl: 'curl -X POST "BASE/api/v1/permanent-addresses"',
   },
@@ -152,7 +152,7 @@ const USER_ENDPOINTS: Endpoint[] = [
     params: [
       { name: "X-API-Key", type: "header", placeholder: "integration API key (admin panel config)" },
       { name: "username", type: "body", placeholder: "username (required)" },
-      { name: "domain", type: "body", placeholder: "domain (optional)" },
+      { name: "domain", type: "body", placeholder: "domain (optional, e.g. team.example.com)" },
     ],
     curl: 'curl -X POST "BASE/api/v1/api/addresses" -H "X-API-Key: <integration key>"',
   },
@@ -212,7 +212,7 @@ const ADMIN_ENDPOINTS: Endpoint[] = [
   { method: "GET", path: "/api/v1/admin/domains", descKey: "api.descAdminDomains", params: [], curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/domains"' },
   {
     method: "POST", path: "/api/v1/admin/domains", descKey: "api.descAdminAddDomain", destructive: true,
-    params: [{ name: "domain", type: "body", placeholder: "domain (e.g. temp.example.com)" }],
+    params: [{ name: "domain", type: "body", placeholder: "domain (e.g. example.com or *.example.com)" }],
     curl: 'curl -X POST -H "Authorization: Bearer <admin.token>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"domain": "temp.example.com"}\' "BASE/api/v1/admin/domains"',
   },
   {
@@ -249,7 +249,7 @@ const ADMIN_ENDPOINTS: Endpoint[] = [
     method: "POST", path: "/api/v1/admin/permanent-addresses", descKey: "api.descAdminPermanentCreate", destructive: true,
     params: [
       { name: "username", type: "body", placeholder: "username (required)" },
-      { name: "domain", type: "body", placeholder: "domain (optional)" },
+      { name: "domain", type: "body", placeholder: "domain (optional, e.g. team.example.com)" },
     ],
     curl: 'curl -X POST -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/permanent-addresses"',
   },

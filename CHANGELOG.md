@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-11-16
+
+### Docs - the /api page explains wildcard domains
+
+The wildcard feature worked but the built-in API reference did not mention it:
+the create-address entries only said "domain (optional)".
+
+- The create-address and create-permanent descriptions now explain that a
+  wildcard entry appears as `*.example.com` in `GET /api/v1/domains` and that
+  the request must carry the concrete sub-domain (`team.example.com`).
+- The admin add-domain entry documents the `*.example.com` form, and the
+  parameter placeholders show it too.
+- All 16 languages updated.
+
 ## [1.3.0] - 2026-11-16
 
 ### Added - wildcard domains ("*.example.com")
