@@ -22,7 +22,9 @@ export default function AdminLogin() {
     // 先写入本地，用一次真实请求验证令牌
     setAdminToken(token.trim())
     try {
-      await adminApi.getStats()
+      // Cheap endpoint: validating the token does not need the table-wide
+      // tallies that /admin/stats computes.
+      await adminApi.listDomains()
       router.replace("/admin/dashboard")
     } catch (e) {
       if (e instanceof ApiError) {

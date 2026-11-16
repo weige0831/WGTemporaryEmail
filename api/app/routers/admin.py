@@ -75,6 +75,91 @@ from app.schemas.admin import (
 
 _START_TIME = time.time()
 
+# The dashboard tallies (COUNT/SUM over the whole table) cost ~300 ms once a
+# deployment holds real mail, and the panel asks for them on every visit and
+# every window switch. A short TTL keeps the numbers effectively live without
+# re-scanning the tables each time. Set STATS_CACHE_SECONDS=0 to disable.
+_stats_cache: dict = {}
+
+
+def _stats_cache_ttl() -> float:
+    try:
+        return float(getattr(settings, 'STATS_CACHE_SECONDS', 30))
+    except (TypeError, ValueError):
+        return 30.0
+
+
+def _cached_stats(key: str, producer):
+    ttl = _stats_cache_ttl()
+    if ttl <= 0:
+        return producer()
+    now = time.time()
+    hit = _stats_cache.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    value = producer()
+    _stats_cache[key] = (now, value)
+    return value
+
+
+def _compute_dashboard_stats(db) -> dict:
+    """Table-wide tallies behind GET /admin/stats (cached, see above)."""
+    now = datetime.utcnow()
+    return {
+        'domains': settings.DOMAINS,
+        'total_addresses': db.query(func.count(Address.id)).scalar() or 0,
+        'active_addresses': db.query(func.count(Address.id)).filter(
+            or_(Address.expires_at > now, Address.expires_at.is_(None))
+        ).scalar() or 0,
+        'total_emails': db.query(func.count(Email.id)).scalar() or 0,
+        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(
+            EmailRecipient.is_read.is_(False)
+        ).scalar() or 0,
+        'emails_24h': db.query(func.count(Email.id)).filter(
+            Email.received_at >= now - timedelta(hours=24)
+        ).scalar() or 0,
+        'total_attachments': db.query(func.count(Attachment.id)).scalar() or 0,
+        'email_size_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
+        'attachment_size_bytes': db.query(
+            func.coalesce(func.sum(Attachment.size_bytes), 0)
+        ).scalar() or 0,
+        'max_storage_mb': settings.MAX_STORAGE_MB,
+        'address_lifetime_hours': settings.ADDRESS_LIFETIME_HOURS,
+        'cleanup_interval_hours': settings.CLEANUP_INTERVAL_HOURS,
+        'permanent_email_retention_days': settings.PERMANENT_EMAIL_RETENTION_DAYS,
+    }
+
+
+def _compute_live_counts(db) -> dict:
+    """Current-state numbers for the overview endpoint (cached, see above)."""
+    now = datetime.utcnow()
+    return {
+        'addresses_total': db.query(func.count(Address.id)).scalar() or 0,
+        'addresses_active': db.query(func.count(Address.id)).filter(
+            or_(Address.expires_at > now, Address.expires_at.is_(None))
+        ).scalar() or 0,
+        'addresses_permanent': db.query(func.count(Address.id)).filter(
+            Address.address_type == 'permanent'
+        ).scalar() or 0,
+        'emails_stored': db.query(func.count(Email.id)).scalar() or 0,
+        'emails_stored_permanent': db.query(func.count(func.distinct(Email.id))).join(
+            EmailRecipient, EmailRecipient.email_id == Email.id
+        ).join(Address, Address.id == EmailRecipient.address_id).filter(
+            Address.address_type == 'permanent'
+        ).scalar() or 0,
+        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(
+            EmailRecipient.is_read.is_(False)
+        ).scalar() or 0,
+        'attachments': db.query(func.count(Attachment.id)).scalar() or 0,
+        'storage_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
+        'attachment_bytes': db.query(
+            func.coalesce(func.sum(Attachment.size_bytes), 0)
+        ).scalar() or 0,
+        'emails_24h': db.query(func.count(Email.id)).filter(
+            Email.received_at >= now - timedelta(hours=24)
+        ).scalar() or 0,
+    }
+
 _DOMAIN_RE = re.compile(
     r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 )
@@ -147,7 +232,16 @@ def _validate_domain_format(domain: str) -> str:
 
 
 def _entry_counts(db, entry: str) -> tuple:
-    """Address/email counts for a configured entry (wildcard-aware)."""
+    """Address/email counts for a configured entry (wildcard-aware).
+
+    Cached like the dashboard tallies: a wildcard pattern matches most of the
+    table, so counting it on every panel visit is a full scan for numbers
+    nobody needs to the unit.
+    """
+    return _cached_stats('counts:' + entry, lambda: _count_entry(db, entry))
+
+
+def _count_entry(db, entry: str) -> tuple:
     if entry.startswith('*.'):
         pattern = f'%.{escape_like(entry[2:])}'
     else:
@@ -167,29 +261,11 @@ def _entry_counts(db, entry: str) -> tuple:
 
 @router.get('/stats')
 def get_stats(db: Session = Depends(get_db)):
-    """System-wide statistics for the dashboard."""
-    now = datetime.utcnow()
-    total_emails = db.query(func.count(Email.id)).scalar() or 0
-
-    return {
-        'domains': settings.DOMAINS,
-        'total_addresses': db.query(func.count(Address.id)).scalar() or 0,
-        'active_addresses': db.query(func.count(Address.id)).filter(
-            or_(Address.expires_at > now, Address.expires_at.is_(None))
-        ).scalar() or 0,
-        'total_emails': total_emails,
-        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(EmailRecipient.is_read.is_(False)).scalar() or 0,
-        'emails_24h': db.query(func.count(Email.id)).filter(Email.received_at >= now - timedelta(hours=24)).scalar() or 0,
-        'total_attachments': db.query(func.count(Attachment.id)).scalar() or 0,
-        'email_size_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
-        'attachment_size_bytes': db.query(func.coalesce(func.sum(Attachment.size_bytes), 0)).scalar() or 0,
-        'max_storage_mb': settings.MAX_STORAGE_MB,
-        'db_ok': check_db_connection(),
-        'uptime_seconds': round(time.time() - _START_TIME, 1),
-        'address_lifetime_hours': settings.ADDRESS_LIFETIME_HOURS,
-        'cleanup_interval_hours': settings.CLEANUP_INTERVAL_HOURS,
-        'permanent_email_retention_days': settings.PERMANENT_EMAIL_RETENTION_DAYS,
-    }
+    """System-wide statistics for the dashboard (tallies cached briefly)."""
+    data = dict(_cached_stats('dashboard', lambda: _compute_dashboard_stats(db)))
+    data['db_ok'] = check_db_connection()
+    data['uptime_seconds'] = round(time.time() - _START_TIME, 1)
+    return data
 
 
 @router.get('/stats/overview')
@@ -227,37 +303,16 @@ def get_stats_overview(window: str = Query('7d'), db: Session = Depends(get_db))
     peak = max(points, key=lambda p: p['emails_received']) if points else None
 
     now = datetime.utcnow()
-    live = {
-        'addresses_total': db.query(func.count(Address.id)).scalar() or 0,
-        'addresses_active': db.query(func.count(Address.id)).filter(
-            or_(Address.expires_at > now, Address.expires_at.is_(None))
-        ).scalar() or 0,
-        'addresses_permanent': db.query(func.count(Address.id)).filter(
-            Address.address_type == 'permanent'
-        ).scalar() or 0,
-        'emails_stored': db.query(func.count(Email.id)).scalar() or 0,
-        'emails_stored_permanent': db.query(func.count(func.distinct(Email.id))).join(
-            EmailRecipient, EmailRecipient.email_id == Email.id
-        ).join(Address, Address.id == EmailRecipient.address_id).filter(
-            Address.address_type == 'permanent'
-        ).scalar() or 0,
-        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(
-            EmailRecipient.is_read.is_(False)
-        ).scalar() or 0,
-        'attachments': db.query(func.count(Attachment.id)).scalar() or 0,
-        'storage_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
-        'attachment_bytes': db.query(func.coalesce(func.sum(Attachment.size_bytes), 0)).scalar() or 0,
-        # Kept from the original endpoint: the panel showed these before the
-        # windowed view existed.
-        'emails_24h': db.query(func.count(Email.id)).filter(
-            Email.received_at >= now - timedelta(hours=24)
-        ).scalar() or 0,
+    # The table-wide counts are cached for a few seconds (see the stats cache
+    # above); the cheap per-request fields are refreshed every call.
+    live = dict(_cached_stats('live', lambda: _compute_live_counts(db)))
+    live.update({
         'domains': settings.DOMAINS,
         'disabled_domains': settings.DISABLED_DOMAINS,
         'db_ok': check_db_connection(),
         'uptime_seconds': round(time.time() - _START_TIME, 1),
         'max_storage_mb': settings.MAX_STORAGE_MB,
-    }
+    })
 
     return {
         'window': window,

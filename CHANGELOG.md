@@ -4,7 +4,35 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.3.3] - 2026-11-16
+## [1.4.0] - 2026-11-16
+
+### Changed - the P1 items from the performance review
+
+Measured before: `/admin/stats` took ~290 ms (and would grow with the mail
+table), the wildcard domain counters were a 220 ms sequential scan, and the MX
+did 3-6 uncached DNS lookups per message.
+
+- **Dashboard tallies are cached for 30 s** (`STATS_CACHE_SECONDS`, 0 disables;
+  the series in `/admin/stats/overview` still comes from the daily counters).
+  Uptime/db status stay live. The admin login check now calls
+  `/admin/domains` instead of `/admin/stats`. The per-entry counts on the
+  domain page use the same cache: with a wildcard entry the pattern matches
+  most of the table, so counting it per visit was a 780 ms full scan.
+- **Trigram indexes** on `addresses.email` and `emails.to_address`
+  (migration 004, also in `db/init/schema.sql`): the wildcard counters and the
+  admin address/email search become index scans instead of sequential scans.
+- **MX caches TXT answers** (SPF, DKIM selector, DMARC) for 10 minutes, failures
+  for 30 s, capped at 4096 names: a burst of mail from one provider now does a
+  handful of lookups instead of one per message, and a resolver hiccup cannot
+  stall every delivery.
+- **`countMIMEParts` walks the message once** instead of `bytes.Split`-ing it:
+  per-line slice headers are gone, which also removes the newline-flood memory
+  amplification found during the security review (10 MB of newlines used to
+  allocate ~240 MB).
+
+Tests: 236 Python (one new cache test) and new Go tests for the counter and the
+cache.
+
 
 ### Changed - a first visit transfers about a third of what it did
 

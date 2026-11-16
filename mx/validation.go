@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-msgauth/dkim"
@@ -33,10 +34,76 @@ func lookupTXT(ctx context.Context, name string) ([]string, error) {
 	return dnsResolver.LookupTXT(ctx, name)
 }
 
+// TXT answers are cached briefly. Every message triggers SPF, DKIM and DMARC
+// lookups, and senders repeat the same handful of domains (a big provider has
+// dozens of sending hosts but one SPF record); at volume the resolver was both
+// a latency cost and a failure point (transient "server misbehaving" answers).
+// Successful answers live for dnsCacheTTL, failures for a short while so a
+// resolver hiccup cannot pin a domain.
+const (
+	dnsCacheTTL      = 10 * time.Minute
+	dnsCacheErrorTTL = 30 * time.Second
+	dnsCacheMaxSize  = 4096
+)
+
+type txtCacheEntry struct {
+	records []string
+	err     error
+	expires time.Time
+}
+
+var (
+	txtCacheMu sync.Mutex
+	txtCache   = make(map[string]txtCacheEntry)
+)
+
+// lookupTXTCached returns TXT records for a name, serving repeats from memory.
+func lookupTXTCached(name string) ([]string, error) {
+	key := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(name), "."))
+	now := time.Now()
+
+	txtCacheMu.Lock()
+	if entry, ok := txtCache[key]; ok && now.Before(entry.expires) {
+		txtCacheMu.Unlock()
+		return entry.records, entry.err
+	}
+	txtCacheMu.Unlock()
+
+	records, err := lookupTXT(context.Background(), key)
+	ttl := dnsCacheTTL
+	if err != nil {
+		ttl = dnsCacheErrorTTL
+	}
+
+	txtCacheMu.Lock()
+	if len(txtCache) >= dnsCacheMaxSize {
+		for k, entry := range txtCache {
+			if now.After(entry.expires) {
+				delete(txtCache, k)
+			}
+		}
+		if len(txtCache) >= dnsCacheMaxSize {
+			// Still full of live entries: start over rather than grow forever.
+			txtCache = make(map[string]txtCacheEntry)
+		}
+	}
+	txtCache[key] = txtCacheEntry{records: records, err: err, expires: now.Add(ttl)}
+	txtCacheMu.Unlock()
+	return records, err
+}
+
+// resetTXTCache drops every cached answer (tests, and useful after a config
+// reload that changes what gets looked up).
+func resetTXTCache() {
+	txtCacheMu.Lock()
+	txtCache = make(map[string]txtCacheEntry)
+	txtCacheMu.Unlock()
+}
+
 // lookupTXTBounded is the plain-domain form used by go-msgauth, which does not
 // pass a context.
 func lookupTXTBounded(domain string) ([]string, error) {
-	return lookupTXT(context.Background(), domain)
+	return lookupTXTCached(domain)
 }
 
 // Validator handles email validation (DKIM, SPF, DMARC)
@@ -183,7 +250,7 @@ func (v *Validator) validateDMARC(domain string, spfResult string, dkimValid *bo
 
 // lookupSPFRecord retrieves SPF record from DNS
 func lookupSPFRecord(domain string) (string, error) {
-	txtRecords, err := lookupTXT(context.Background(), domain)
+	txtRecords, err := lookupTXTCached(domain)
 	if err != nil {
 		return "", fmt.Errorf("DNS lookup failed: %w", err)
 	}
@@ -252,7 +319,7 @@ func lookupDMARCRecord(domain string) (string, error) {
 	// Try exact domain first
 	dmarcDomain := "_dmarc." + domain
 
-	txtRecords, err := lookupTXT(context.Background(), dmarcDomain)
+	txtRecords, err := lookupTXTCached(dmarcDomain)
 	if err == nil {
 		// Find DMARC record (starts with "v=DMARC1")
 		for _, record := range txtRecords {
@@ -270,7 +337,7 @@ func lookupDMARCRecord(domain string) (string, error) {
 		log.Printf("DMARC: No policy for %s, checking organizational domain %s", domain, orgDomain)
 
 		orgDmarcDomain := "_dmarc." + orgDomain
-		txtRecords, err := lookupTXT(context.Background(), orgDmarcDomain)
+		txtRecords, err := lookupTXTCached(orgDmarcDomain)
 		if err == nil {
 			for _, record := range txtRecords {
 				if strings.HasPrefix(record, "v=DMARC1") {

@@ -387,15 +387,25 @@ func allowMessageFrom(ip string, limit int) bool {
 
 // countMIMEParts counts multipart boundary markers so parsing work is bounded
 // before the message is handed to the MIME parser.
+// countMIMEParts counts boundary lines ("--" at the start of a line) in a
+// single pass.
+//
+// It used to call bytes.Split, which allocates one slice header per line before
+// the loop can stop: a 10 MB message consisting only of newlines produced ten
+// million headers (~240 MB) and could take the container down. Walking the
+// bytes keeps the cost linear in the message size with no allocation.
 func countMIMEParts(raw []byte) int {
 	parts := 0
-	for _, line := range bytes.Split(raw, []byte("\n")) {
-		if len(line) > 2 && line[0] == '-' && line[1] == '-' {
+	atLineStart := true
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if atLineStart && b == '-' && i+2 < len(raw) && raw[i+1] == '-' && raw[i+2] != '\n' {
 			parts++
 			if parts > 100000 {
-				break
+				return parts
 			}
 		}
+		atLineStart = b == '\n'
 	}
 	return parts
 }

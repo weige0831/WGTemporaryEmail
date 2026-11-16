@@ -44,6 +44,13 @@ class Config:
         self.DB_POOL_SIZE: int = db_config.get('pool_size', 10)
         self.DB_MAX_OVERFLOW: int = db_config.get('max_overflow', 20)
 
+        # Short-lived cache for the dashboard's table-wide tallies; 0 disables
+        # it (tests need every request to see the current rows).
+        try:
+            self.STATS_CACHE_SECONDS: float = float(os.getenv('STATS_CACHE_SECONDS', '30'))
+        except ValueError:
+            self.STATS_CACHE_SECONDS = 30.0
+
         # Server
         server_config = config.get('server', {})
         self.API_HOST: str = server_config.get('api_host', '127.0.0.1')
@@ -192,6 +199,7 @@ def create_test_config() -> Config:
     # Set minimal test values
     config.DOMAINS = ['tempmail.example.com']
     config.DISABLED_DOMAINS = []
+    config.STATS_CACHE_SECONDS = 0
     config.ADMIN_TOKEN = 'test-admin-token'
     config.SETUP_INITIALIZED = True
     config.SETUP_KEY = ''

@@ -26,6 +26,11 @@ CREATE INDEX idx_addresses_expires_at ON addresses(expires_at);
 CREATE INDEX idx_addresses_email ON addresses(email);
 CREATE INDEX idx_addresses_type ON addresses(address_type);
 
+-- Trigram indexes: the admin search and the wildcard-domain counters use
+-- ILIKE '%...%', which a btree cannot serve. pg_trgm is enabled at the top of
+-- this file for exactly this.
+CREATE INDEX idx_addresses_email_trgm ON addresses USING gin (email gin_trgm_ops);
+
 COMMENT ON TABLE addresses IS 'Temporary email addresses (auto-expiring) and permanent mailboxes';
 COMMENT ON COLUMN addresses.token IS 'Access token for API authentication';
 COMMENT ON COLUMN addresses.address_type IS 'temp = auto-expiring temporary address, permanent = long-term mailbox';
@@ -61,6 +66,7 @@ CREATE TABLE emails (
 CREATE INDEX idx_emails_message_id ON emails(message_id);
 CREATE INDEX idx_emails_from ON emails(from_address);
 CREATE INDEX idx_emails_to ON emails(to_address);
+CREATE INDEX idx_emails_to_trgm ON emails USING gin (to_address gin_trgm_ops);
 CREATE INDEX idx_emails_received_at ON emails(received_at DESC);
 CREATE INDEX idx_emails_subject_trgm ON emails USING gin (subject gin_trgm_ops);
 

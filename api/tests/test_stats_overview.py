@@ -254,6 +254,23 @@ class TestOverview:
     def test_invalid_window_is_rejected(self, client, config_file):
         assert _overview(client, '42d').status_code == 400
 
+    def test_tallies_are_cached_for_the_configured_ttl(self, client, config_file,
+                                                       db_session, monkeypatch):
+        import app.routers.admin as admin_router
+
+        monkeypatch.setattr(settings, 'STATS_CACHE_SECONDS', 60)
+        admin_router._stats_cache.clear()
+        assert _overview(client).json()['live']['addresses_total'] == 0
+
+        # A row added behind the cache's back stays invisible inside the TTL...
+        client.post('/api/v1/addresses', json={})
+        assert _overview(client).json()['live']['addresses_total'] == 0
+
+        # ...and appears as soon as the cache is disabled (0 = no caching).
+        monkeypatch.setattr(settings, 'STATS_CACHE_SECONDS', 0)
+        admin_router._stats_cache.clear()
+        assert _overview(client).json()['live']['addresses_total'] == 1
+
     def test_the_original_stats_endpoint_still_works(self, client, config_file, db_session):
         # Kept for compatibility: clients and docs referenced it.
         res = client.get('/api/v1/admin/stats', headers=admin_headers())
