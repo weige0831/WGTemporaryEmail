@@ -230,27 +230,54 @@ func TestConfigGetMaxMessageSize(t *testing.T) {
 	}
 }
 
-func TestConfigGetDomainMap(t *testing.T) {
+func TestConfigGetDomainSet(t *testing.T) {
 	cfg := &Config{
 		Domains: []string{"tempmail.example.com", "temp.test", "mail.local"},
 	}
 
-	domainMap := cfg.GetDomainMap()
+	set := cfg.GetDomainSet()
 
-	if len(domainMap) != 3 {
-		t.Errorf("GetDomainMap() returned %v domains, want 3", len(domainMap))
-	}
-
-	expectedDomains := []string{"tempmail.example.com", "temp.test", "mail.local"}
-	for _, domain := range expectedDomains {
-		if !domainMap[domain] {
-			t.Errorf("GetDomainMap() missing domain %v", domain)
+	for _, domain := range []string{"tempmail.example.com", "temp.test", "mail.local"} {
+		if !set.Contains(domain) {
+			t.Errorf("GetDomainSet() missing domain %v", domain)
 		}
 	}
 
 	// Check that non-configured domain is not present
-	if domainMap["notconfigured.com"] {
-		t.Error("GetDomainMap() should not contain unconfigured domains")
+	if set.Contains("notconfigured.com") {
+		t.Error("GetDomainSet() should not contain unconfigured domains")
+	}
+}
+
+func TestDomainSetWildcards(t *testing.T) {
+	cfg := &Config{Domains: []string{"example.com", "*.jsip.us", "*.a.example.org"}}
+	set := cfg.GetDomainSet()
+
+	accepted := []string{
+		"example.com",
+		"abc.jsip.us",
+		"a.b.jsip.us",       // any depth
+		"ABC.JSIP.US",       // case-insensitive
+		"xyz.a.example.org", // more specific wildcard
+	}
+	for _, domain := range accepted {
+		if !set.Contains(domain) {
+			t.Errorf("expected %q to be accepted", domain)
+		}
+	}
+
+	rejected := []string{
+		"jsip.us",              // the base itself needs its own entry
+		"xjsip.us",             // suffix must be a label boundary
+		"abc.jsip.us.evil.com", // no prefix/suffix confusion
+		"a.example.org",        // *.a.example.org needs one more label
+		"notconfigured.com",
+		"",
+	}
+	for _, domain := range rejected {
+		if set.Contains(domain) {
+			t.Errorf("expected %q to be rejected", domain)
+		}
 	}
 }
 
@@ -368,7 +395,7 @@ func TestReloadIfChangedPicksUpNewDomain(t *testing.T) {
 	if cfg == nil {
 		t.Fatal("reloadIfChanged returned nil after the file changed")
 	}
-	if !cfg.GetDomainMap()["second.test"] {
+	if !cfg.GetDomainSet().Contains("second.test") {
 		t.Errorf("new domain missing after reload: %v", cfg.Domains)
 	}
 
@@ -382,7 +409,7 @@ func TestReloadIfChangedPicksUpNewDomain(t *testing.T) {
 	if broken := reloadIfChanged(path); broken != nil {
 		t.Error("reloadIfChanged accepted an unparsable file")
 	}
-	if got := GetCurrentConfig(); got == nil || !got.GetDomainMap()["second.test"] {
+	if got := GetCurrentConfig(); got == nil || !got.GetDomainSet().Contains("second.test") {
 		t.Error("previous config was not kept after a failed reload")
 	}
 }
@@ -398,7 +425,7 @@ func TestEmptyDomainListIsAllowedForAFreshInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("empty domain list must load, got: %v", err)
 	}
-	if len(cfg.GetDomainMap()) != 0 {
-		t.Errorf("expected no accepted domains, got %v", cfg.GetDomainMap())
+	if cfg.GetDomainSet().Contains("any.test") {
+		t.Error("an empty domain list must accept nothing")
 	}
 }

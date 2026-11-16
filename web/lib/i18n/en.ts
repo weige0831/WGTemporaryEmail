@@ -47,6 +47,10 @@ export const en = {
     customNamePlaceholder: "custom-name (optional)",
     dialogHint:
       "Leave blank for a random email address, or enter a custom username (3-64 chars, alphanumeric + . _ -)",
+    subdomainLabel: "Subdomain",
+    subdomainPlaceholder: "e.g. myteam (dots allowed: a.b)",
+    subdomainHint: "This domain accepts any subdomain, e.g. myteam.jsip.us. A random one is suggested.",
+    subdomainInvalid: "Subdomain may only contain letters, digits and hyphens (dots allowed)",
     generateEmail: "Generate Email",
     creating: "Creating...",
     usernameTaken:
@@ -342,6 +346,7 @@ export const en = {
     addDomainPlaceholder: "e.g. temp.example.com",
     add: "Add",
     domainDnsHint: "After adding, configure the MX record for this domain to point to this server, otherwise mail cannot be received.",
+    wildcardHint: "Wildcard supported: add *.example.com to accept any subdomain (a.example.com, a.b.example.com).",
     configuredDomainsTitle: "Configured Domains ({n})",
     domainCol: "Domain",
     addressCountCol: "Addresses",

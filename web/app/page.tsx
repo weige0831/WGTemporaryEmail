@@ -29,6 +29,9 @@ export default function Home() {
   const [copied, setCopied] = useState(false)
   const [customUsername, setCustomUsername] = useState("")
   const [selectedDomain, setSelectedDomain] = useState<string>("")
+  // Wildcard domains ("*.jsip.us") accept any sub-domain: the picker adds an
+  // input for it and the address is created on "<sub>.<base>".
+  const [subdomain, setSubdomain] = useState<string>("")
   const [domains, setDomains] = useState<string[]>([])
   const [autoRefresh, setAutoRefresh] = useState(true)
   const [lastRefresh, setLastRefresh] = useState<Date>(new Date())
@@ -36,6 +39,24 @@ export default function Home() {
   const [showNewEmailDialog, setShowNewEmailDialog] = useState(false)
   const [webHostname, setWebHostname] = useState("")
   const [notice, setNotice] = useState<string | null>(null)
+
+  const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+
+  const randomSubdomain = () => {
+    const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
+    const buf = new Uint32Array(6)
+    crypto.getRandomValues(buf)
+    return Array.from(buf, (n) => chars[n % chars.length]).join("")
+  }
+
+  const selectedIsWildcard = selectedDomain.startsWith("*.")
+  const selectedBase = selectedIsWildcard ? selectedDomain.slice(2) : selectedDomain
+  const subdomainValid = !selectedIsWildcard || SUBDOMAIN_RE.test(subdomain)
+  const effectiveDomain = selectedIsWildcard
+    ? subdomain
+      ? `${subdomain}.${selectedBase}`
+      : ""
+    : selectedDomain
 
   // 页面内提示条（替代生硬的 alert）
   const showNotice = (msg: string) => {
@@ -112,6 +133,7 @@ export default function Home() {
       setDomains(data.domains)
       if (data.domains.length > 0) {
         setSelectedDomain(data.domains[0])
+        if (data.domains[0].startsWith("*.")) setSubdomain(randomSubdomain())
       }
     } catch (error) {
       console.error("Failed to fetch domains", error)
@@ -123,9 +145,15 @@ export default function Home() {
     try {
       const payload: { username?: string; domain?: string } = {}
 
-      // Always include domain if one is selected
-      if (selectedDomain) {
-        payload.domain = selectedDomain
+      // Always include domain if one is selected (wildcards are resolved to
+      // the concrete sub-domain the user typed / the generated one).
+      if (selectedIsWildcard && !subdomainValid) {
+        setLoading(false)
+        alert(t("home.subdomainInvalid"))
+        return
+      }
+      if (effectiveDomain) {
+        payload.domain = effectiveDomain
       }
 
       // Include username if provided
@@ -662,7 +690,12 @@ export default function Home() {
                 {domains.length > 0 && (
                   <select
                     value={selectedDomain}
-                    onChange={(e) => setSelectedDomain(e.target.value)}
+                    onChange={(e) => {
+                      setSelectedDomain(e.target.value)
+                      if (e.target.value.startsWith("*.") && !subdomain) {
+                        setSubdomain(randomSubdomain())
+                      }
+                    }}
                     className="h-full rounded-r-md border-0 bg-transparent px-3 py-2 text-sm sm:text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-0 [&>option]:text-foreground [&>option]:bg-background"
                   >
                     {domains.map((domain) => (
@@ -674,10 +707,34 @@ export default function Home() {
                 )}
               </div>
             </div>
+            {selectedIsWildcard && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs sm:text-sm text-muted-foreground">
+                  {t("home.subdomainLabel")}
+                </label>
+                <div className="flex items-center border rounded-md bg-background min-h-[44px]">
+                  <Input
+                    value={subdomain}
+                    onChange={(e) => setSubdomain(e.target.value.toLowerCase().trim())}
+                    placeholder={t("home.subdomainPlaceholder")}
+                    className="flex-1 border-0 focus-visible:ring-0 focus-visible:ring-offset-0 text-base"
+                  />
+                  <span className="px-2 text-sm text-muted-foreground font-mono">.{selectedBase}</span>
+                </div>
+                <p className="text-xs text-muted-foreground">{t("home.subdomainHint")}</p>
+                {subdomain && !subdomainValid && (
+                  <p className="text-xs text-destructive">{t("home.subdomainInvalid")}</p>
+                )}
+              </div>
+            )}
             <p className="text-xs sm:text-sm text-muted-foreground">
               {t("home.dialogHint")}
             </p>
-            <Button onClick={() => createNewAddress()} disabled={loading} className="w-full min-h-[44px] text-base">
+            <Button
+              onClick={() => createNewAddress()}
+              disabled={loading || (selectedIsWildcard && !subdomainValid)}
+              className="w-full min-h-[44px] text-base"
+            >
               {loading ? t("home.creating") : t("home.generateEmail")}
             </Button>
           </div>

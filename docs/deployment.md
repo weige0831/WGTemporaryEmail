@@ -44,6 +44,10 @@ writes `setup.initialized: true` because it already collected everything interac
 
 ## DNS records
 
+A wildcard domain (`*.example.com` in `domains`) needs a wildcard MX
+record: `*.example.com. IN MX 10 mx.example.com.` - sub-domains resolve
+through it, so addresses like `team.example.com` receive mail.
+
 ```
 mail.your-domain.com.   IN  A    YOUR_VPS_IP     # mail hostname
 your-domain.com.        IN  MX  10 mail.your-domain.com.

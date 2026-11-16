@@ -177,6 +177,7 @@ export default function AdminDomains() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground mt-2">{t("admin.domainDnsHint")}</p>
+          <p className="text-xs text-muted-foreground mt-1">{t("admin.wildcardHint")}</p>
         </CardContent>
       </Card>
 

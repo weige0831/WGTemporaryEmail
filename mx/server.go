@@ -16,7 +16,7 @@ type Backend struct {
 	cfg       *Config
 	db        *DB
 	validator *Validator
-	domains   map[string]bool
+	domains   *DomainSet
 }
 
 // NewBackend creates a new SMTP backend
@@ -25,7 +25,7 @@ func NewBackend(cfg *Config, db *DB, validator *Validator) *Backend {
 		cfg:       cfg,
 		db:        db,
 		validator: validator,
-		domains:   cfg.GetDomainMap(),
+		domains:   cfg.GetDomainSet(),
 	}
 }
 
@@ -50,7 +50,7 @@ func (bkd *Backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 
 	log.Printf("[%s] New connection from: %s%s", remoteAddr, sanitizeForLog(hostname), tlsInfo)
 
-	return NewSession(remoteAddr, hostname, cfg, bkd.db, bkd.validator, cfg.GetDomainMap()), nil
+	return NewSession(remoteAddr, hostname, cfg, bkd.db, bkd.validator, cfg.GetDomainSet()), nil
 }
 
 // SMTPServer wraps the SMTP server

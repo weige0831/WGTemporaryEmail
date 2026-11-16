@@ -23,7 +23,7 @@ from app.rate_limit import ip_rate_limit
 from app.schemas.address import PermanentAddressCreate, PermanentAddressResponse
 from app.config import settings
 from app import stats
-from app.utils import default_domain, generate_token
+from app.utils import default_domain, generate_token, validate_domain
 
 router = APIRouter(prefix='/api/v1', tags=['permanent'])
 
@@ -37,16 +37,8 @@ def _create_permanent_address(request: PermanentAddressCreate, db: Session) -> A
     if domain is None:
         domain = default_domain()
     else:
-        if domain not in settings.DOMAINS:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Domain '{domain}' is not available. Use GET /api/v1/domains to see available domains",
-            )
-        if domain in (getattr(settings, 'DISABLED_DOMAINS', None) or []):
-            raise HTTPException(
-                status_code=403,
-                detail=f"Domain '{domain}' is disabled for new addresses",
-            )
+        # Handles exact domains and wildcard entries ("*.example.com").
+        validate_domain(domain)
 
     # Optional cap: without it the public endpoint can create mailboxes (kept
     # forever) without limit. 0 disables the cap.

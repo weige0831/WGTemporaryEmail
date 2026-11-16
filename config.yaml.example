@@ -3,6 +3,11 @@
 
 domains:
   - example.com
+  # A wildcard entry accepts any sub-domain at creation time:
+  #   *.example.com  ->  team.example.com, a.b.example.com, ...
+  # Point DNS at it with a wildcard record:
+  #   *.example.com.  IN MX 10 mx.example.com.
+  - '*.example.com'
   - temp.example.com
 
 # Domains listed above that may not be used for NEW addresses. Disabling one

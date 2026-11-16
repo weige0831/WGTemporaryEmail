@@ -10,6 +10,18 @@ _DOMAIN_RE = re.compile(
 )
 
 
+def _normalize_domain_entry(value: str) -> str:
+    """Accept "example.com" and the wildcard form "*.example.com".
+
+    A wildcard entry means any sub-domain is accepted at creation time.
+    """
+    value = (value or '').strip().lower()
+    body = value[2:] if value.startswith('*.') else value
+    if not body or not _DOMAIN_RE.match(body):
+        raise ValueError(f'域名格式无效: {value}')
+    return ('*.' + body) if value.startswith('*.') else body
+
+
 class SetupStatus(BaseModel):
     initialized: bool
     web_hostname: str = ""
@@ -37,13 +49,7 @@ class SetupCompleteRequest(BaseModel):
     def validate_domains(cls, v: List[str]) -> List[str]:
         if not v:
             raise ValueError('至少需要配置一个域名')
-        cleaned = []
-        for d in v:
-            d = d.strip().lower()
-            if not _DOMAIN_RE.match(d):
-                raise ValueError(f'域名格式无效: {d}')
-            cleaned.append(d)
-        return cleaned
+        return [_normalize_domain_entry(d) for d in v]
 
     @field_validator('hostname')
     @classmethod

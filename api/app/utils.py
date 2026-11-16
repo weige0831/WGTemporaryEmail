@@ -3,6 +3,7 @@
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 from typing import List
+import re
 import secrets
 import random
 import string
@@ -15,25 +16,87 @@ from app.models import Address
 # Address Generation Utilities
 # ============================================================================
 
-def enabled_domains() -> List[str]:
-    """Domains on which a new address may be created.
+# A configured domain entry is either an exact name ("example.com") or a
+# wildcard ("*.example.com"). A wildcard accepts any sub-domain at any depth:
+# "a.example.com" and "a.b.example.com" both match "*.example.com".
+_DOMAIN_SYNTAX = re.compile(
+    r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
+)
 
-    A disabled domain still serves its existing addresses (the MX accepts
-    their mail), it just cannot be used for new ones.
+
+def is_wildcard_domain(entry: str) -> bool:
+    return entry.startswith('*.')
+
+
+def wildcard_base(entry: str) -> str:
+    """The part after "*." (e.g. "jsip.us")."""
+    return entry[2:]
+
+
+def domain_matches_entry(domain: str, entry: str) -> bool:
+    """Whether a concrete domain is covered by a configured entry."""
+    domain = (domain or '').strip().lower().rstrip('.')
+    entry = (entry or '').strip().lower().rstrip('.')
+    if not domain or not entry:
+        return False
+    if is_wildcard_domain(entry):
+        base = wildcard_base(entry)
+        # At least one label in front of the base: *.jsip.us covers
+        # "abc.jsip.us" but not "jsip.us" itself.
+        return domain.endswith('.' + base) and len(domain) > len(base) + 1
+    return domain == entry
+
+
+def domain_entry_for(domain: str, entries=None):
+    """The configured entry that covers `domain` (exact first, then wildcard)."""
+    domain = (domain or '').strip().lower().rstrip('.')
+    pool = list(settings.DOMAINS if entries is None else entries)
+    if domain in pool:
+        return domain
+    best = None
+    for entry in pool:
+        if is_wildcard_domain(entry) and domain_matches_entry(domain, entry):
+            # The longest base is the most specific match.
+            if best is None or len(entry) > len(best):
+                best = entry
+    return best
+
+
+def valid_domain_syntax(domain: str) -> bool:
+    """Concrete domain shape (labels, no wildcard), used before storing."""
+    domain = (domain or '').strip().lower().rstrip('.')
+    return bool(domain) and len(domain) <= 253 and bool(_DOMAIN_SYNTAX.match(domain))
+
+
+def enabled_domains() -> List[str]:
+    """Domain entries on which a new address may be created.
+
+    Wildcard entries are returned as patterns ("*.jsip.us"): the caller picks
+    the concrete sub-domain. A disabled entry still serves its existing
+    addresses, it just cannot be used for new ones.
     """
     disabled = set(getattr(settings, 'DISABLED_DOMAINS', None) or [])
     return [d for d in settings.DOMAINS if d not in disabled]
 
 
 def default_domain() -> str:
-    """The domain used when the caller does not pick one."""
+    """The domain used when the caller does not pick one.
+
+    Exact entries win: a wildcard cannot be used verbatim, so a wildcard-only
+    configuration gets a generated sub-domain instead.
+    """
     domains = enabled_domains()
-    if not domains:
-        raise HTTPException(
-            status_code=503,
-            detail="No domains are currently enabled for new addresses",
-        )
-    return domains[0]
+    for entry in domains:
+        if not is_wildcard_domain(entry):
+            return entry
+    if domains:
+        chars = string.ascii_lowercase + string.digits
+        label = ''.join(secrets.choice(chars) for _ in range(6))
+        return f'{label}.{wildcard_base(domains[0])}'
+    raise HTTPException(
+        status_code=503,
+        detail="No domains are currently enabled for new addresses",
+    )
 
 
 def generate_random_email(domain: str = None) -> str:
@@ -124,16 +187,24 @@ def validate_domain(domain: str) -> None:
             detail="No domains configured on server"
         )
 
-    if domain not in settings.DOMAINS:
+    domain = (domain or '').strip().lower().rstrip('.')
+    if not valid_domain_syntax(domain):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Domain '{domain}' is not a valid domain name"
+        )
+
+    entry = domain_entry_for(domain)
+    if entry is None:
         raise HTTPException(
             status_code=400,
             detail=f"Domain '{domain}' is not available. Use GET /api/v1/domains to see available domains"
         )
 
-    if domain in (getattr(settings, 'DISABLED_DOMAINS', None) or []):
+    if entry in (getattr(settings, 'DISABLED_DOMAINS', None) or []):
         raise HTTPException(
             status_code=403,
-            detail=f"Domain '{domain}' is disabled for new addresses"
+            detail=f"Domain '{entry}' is disabled for new addresses"
         )
 
 

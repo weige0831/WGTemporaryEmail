@@ -147,21 +147,56 @@ func (c *Config) GetMaxMessageSize() int64 {
 	return int64(c.Server.MaxMsgSizeMB) * 1024 * 1024
 }
 
-// GetDomainMap returns domains as a map for fast lookup.
+// DomainSet holds the accepted recipient domains: exact names plus wildcard
+// entries ("*.example.com"), which accept any sub-domain at any depth.
+type DomainSet struct {
+	exact     map[string]bool
+	wildcards []string
+}
+
+// GetDomainSet builds the lookup structure used on every RCPT.
 //
 // Entries are trimmed and lowercased so a hand-edited config ("Example.com ",
 // "Example.COM") still matches incoming RCPT domains, which are lowercased
-// before the lookup; before this, such an entry was silently unmatchable while
-// the startup log advertised the domain as accepted.
-func (c *Config) GetDomainMap() map[string]bool {
-	domains := make(map[string]bool)
+// before the lookup.
+func (c *Config) GetDomainSet() *DomainSet {
+	set := &DomainSet{exact: make(map[string]bool)}
 	for _, domain := range c.Domains {
-		normalized := strings.ToLower(strings.TrimSpace(domain))
-		if normalized != "" {
-			domains[normalized] = true
+		normalized := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+		if normalized == "" {
+			continue
+		}
+		if strings.HasPrefix(normalized, "*.") {
+			if base := strings.TrimPrefix(normalized, "*."); base != "" {
+				set.wildcards = append(set.wildcards, base)
+			}
+			continue
+		}
+		set.exact[normalized] = true
+	}
+	return set
+}
+
+// Contains reports whether a recipient domain is accepted.
+func (d *DomainSet) Contains(domain string) bool {
+	if d == nil {
+		return false
+	}
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if domain == "" {
+		return false
+	}
+	if d.exact[domain] {
+		return true
+	}
+	for _, base := range d.wildcards {
+		// At least one label in front of the base: *.jsip.us covers
+		// "abc.jsip.us" but not "jsip.us" itself.
+		if strings.HasSuffix(domain, "."+base) && len(domain) > len(base)+1 {
+			return true
 		}
 	}
-	return domains
+	return false
 }
 
 // GetMaxConnections caps concurrent SMTP connections (0 -> default 200).

@@ -133,10 +133,32 @@ def _commit_config(new_config: dict) -> None:
 
 
 def _validate_domain_format(domain: str) -> str:
-    domain = domain.strip().lower()
-    if not domain or len(domain) > 253 or not _DOMAIN_RE.match(domain):
+    """Normalise a configured domain entry.
+
+    Accepts exact names ("example.com") and wildcard entries
+    ("*.example.com"), which cover every sub-domain at creation time.
+    """
+    domain = (domain or '').strip().lower().rstrip('.')
+    wildcard = domain.startswith('*.')
+    body = domain[2:] if wildcard else domain
+    if not body or len(domain) > 253 or not _DOMAIN_RE.match(body):
         raise HTTPException(status_code=400, detail=f'域名格式无效: {domain}')
-    return domain
+    return ('*.' + body) if wildcard else body
+
+
+def _entry_counts(db, entry: str) -> tuple:
+    """Address/email counts for a configured entry (wildcard-aware)."""
+    if entry.startswith('*.'):
+        pattern = f'%.{escape_like(entry[2:])}'
+    else:
+        pattern = f'%@{escape_like(entry)}'
+    addresses = db.query(func.count(Address.id)).filter(
+        Address.email.ilike(pattern, escape='\\')
+    ).scalar() or 0
+    emails = db.query(func.count(Email.id)).filter(
+        Email.to_address.ilike(pattern, escape='\\')
+    ).scalar() or 0
+    return addresses, emails
 
 
 # ============================================================================
@@ -523,10 +545,11 @@ def list_domains(db: Session = Depends(get_db)):
     disabled = set(settings.DISABLED_DOMAINS or [])
     result = []
     for domain in settings.DOMAINS:
+        addresses, emails = _entry_counts(db, domain)
         result.append({
             'domain': domain,
-            'address_count': db.query(func.count(Address.id)).filter(Address.email.ilike(f'%@{domain}')).scalar() or 0,
-            'email_count': db.query(func.count(Email.id)).filter(Email.to_address.ilike(f'%@{domain}')).scalar() or 0,
+            'address_count': addresses,
+            'email_count': emails,
             'enabled': domain not in disabled,
         })
     return {'domains': result}
@@ -544,12 +567,18 @@ def check_domain_mx(domain: str) -> dict:
     records = []
     error = None
 
+    # A wildcard entry has no MX of its own: the record is attached to the
+    # wildcard name and answers for sub-domains, so probe one.
+    lookup = domain
+    if domain.startswith('*.'):
+        lookup = f'probe-{secrets.token_hex(3)}.{domain[2:]}'
+
     try:
-        records = _mx_targets_via_system(domain)
+        records = _mx_targets_via_system(lookup)
         source = 'system'
     except Exception as system_exc:
         try:
-            records, source = _mx_targets_via_doh(domain)
+            records, source = _mx_targets_via_doh(lookup)
         except Exception as doh_exc:
             # Short, actionable message: the raw exception (a requests pool
             # traceback) is unreadable in the panel's table.
@@ -689,7 +718,8 @@ def add_domains_batch(request: DomainBatchAddRequest):
         if cleaned in seen:
             continue
         seen.add(cleaned)
-        if not _DOMAIN_RE.match(cleaned) or len(cleaned) > 253:
+        entry_body = cleaned[2:] if cleaned.startswith('*.') else cleaned
+        if not entry_body or len(cleaned) > 253 or not _DOMAIN_RE.match(entry_body):
             invalid.append(raw)
             continue
         if cleaned in existing:
@@ -747,8 +777,12 @@ def _split_domain_lines(value) -> list:
         cleaned = re.sub(r'^[a-z]+://', '', cleaned)   # http://, https://
         cleaned = cleaned.split('/', 1)[0]             # drop any path
         cleaned = cleaned.split('@', 1)[-1]            # accept user@domain
-        cleaned = cleaned.lstrip('*.')                 # wildcard / stray dots
+        # A leading "*." is meaningful now (wildcard domain): keep it.
+        wildcard = cleaned.startswith('*.')
+        cleaned = cleaned.lstrip('*.')                 # stray stars/dots
         cleaned = cleaned.strip().strip('"\'').rstrip('.')
+        if wildcard and cleaned:
+            cleaned = '*.' + cleaned
         entries.append((raw, cleaned))
     return entries
 
@@ -806,7 +840,7 @@ def remove_domain(domain: str, db: Session = Depends(get_db)):
     config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
     _commit_config(config)
 
-    affected = db.query(func.count(Address.id)).filter(Address.email.ilike(f'%@{domain}')).scalar() or 0
+    affected = _entry_counts(db, domain)[0]
     return {
         'removed': domain,
         'affected_addresses': affected,

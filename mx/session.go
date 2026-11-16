@@ -30,11 +30,11 @@ type Session struct {
 	cfg        *Config
 	db         SessionDB
 	validator  *Validator
-	domains    map[string]bool
+	domains    *DomainSet
 }
 
 // NewSession creates a new SMTP session
-func NewSession(remoteAddr, hostname string, cfg *Config, db SessionDB, validator *Validator, domains map[string]bool) *Session {
+func NewSession(remoteAddr, hostname string, cfg *Config, db SessionDB, validator *Validator, domains *DomainSet) *Session {
 	return &Session{
 		remoteAddr: remoteAddr,
 		hostname:   hostname,
@@ -111,16 +111,16 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	// before answering, because a permanent 550 here bounces the sender's mail
 	// for good (the previous behaviour when an operator added a domain and mail
 	// arrived inside the reload interval).
-	if !s.domains[domain] {
+	if !s.domains.Contains(domain) {
 		if cfg := reloadIfChanged(configFilePath); cfg != nil {
 			s.cfg = cfg
-			s.domains = cfg.GetDomainMap()
-			if s.domains[domain] {
+			s.domains = cfg.GetDomainSet()
+			if s.domains.Contains(domain) {
 				log.Printf("[%s] Domain %s accepted right after a config reload", s.remoteAddr, domain)
 			}
 		}
 	}
-	if !s.domains[domain] {
+	if !s.domains.Contains(domain) {
 		log.Printf("[%s] REJECTED: Domain not accepted: %s (allowed: %v)", s.remoteAddr, domain, s.cfg.Domains)
 		return smtpError(550, [3]int{5, 7, 1}, "relay access denied")
 	}

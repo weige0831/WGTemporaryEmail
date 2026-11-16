@@ -4,7 +4,36 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.2.11] - 2026-10-14
+## [1.3.0] - 2026-11-16
+
+### Added - wildcard domains ("*.example.com")
+
+Every configured domain was exact, so a mail operation that wanted per-team or
+per-customer addresses had to add each sub-domain separately.
+
+- A `domains` entry may now be a wildcard: `*.example.com` accepts any
+  sub-domain at any depth (`team.example.com`, `a.b.example.com`). The base
+  domain itself stays separate - add `example.com` too if it should work.
+- Creating an address takes the concrete sub-domain
+  (`POST /addresses {"domain": "team.example.com"}`); the user panel grows a
+  sub-domain field (with a generated suggestion) when a wildcard is selected.
+  With only wildcards configured, requests without a domain get a generated
+  sub-domain instead of failing.
+- The MX applies the same rule (DomainSet: exact names + wildcard suffixes), so
+  mail for any sub-domain is accepted and stored. Lookalikes are still refused
+  ("abc.example.com.evil.net" does not match) and the base does not match.
+- Admin: wildcards can be added (single or batch - a leading `*.` is kept now),
+  enabled/disabled, removed; the usage counts include the sub-domain addresses;
+  the MX check probes a random sub-domain, because that is the name senders
+  actually resolve.
+- Disabling a wildcard stops new addresses under it while existing ones keep
+  receiving, exactly like an exact domain.
+
+DNS: a wildcard entry needs `*.example.com. IN MX 10 <mail host>.` - documented
+in `config.yaml.example` and both deployment guides.
+
+Tests: 25 new (235 total) plus Go DomainSet tests.
+
 
 ### Added - sanitized source packages for distribution
 

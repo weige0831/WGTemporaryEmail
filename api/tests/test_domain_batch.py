@@ -94,7 +94,8 @@ class TestBulkImport:
             '',
         ]))
         assert res.json()['added'] == [
-            'mail.example.org', 'wild.example.com', 'trailing.example.com',
+            # A leading "*." is kept: it now means "wildcard domain".
+            'mail.example.org', '*.wild.example.com', 'trailing.example.com',
             'at.example.com', 'comma.example.com', 'second.example.com',
         ]
 

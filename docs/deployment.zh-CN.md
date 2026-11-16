@@ -42,6 +42,10 @@ docker compose up -d --build
 
 ## DNS 记录
 
+如果配置了泛解析域名（`domains` 里的 `*.example.com`），DNS 需要一条通配 MX
+记录：`*.example.com. IN MX 10 mx.example.com.`，这样子域（如 `team.example.com`）
+才能收到邮件。
+
 ```
 mail.你的域名.     IN  A    服务器IP        # 邮件主机名
 你的域名.          IN  MX  10 mail.你的域名.

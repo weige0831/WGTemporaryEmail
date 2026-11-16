@@ -20,16 +20,16 @@ func TestNewBackend(t *testing.T) {
 		t.Error("NewBackend() didn't set config correctly")
 	}
 
-	if len(backend.domains) != 2 {
-		t.Errorf("NewBackend() domains count = %v, want 2", len(backend.domains))
-	}
-
-	if !backend.domains["tempmail.example.com"] {
+	if !backend.domains.Contains("tempmail.example.com") {
 		t.Error("NewBackend() missing domain tempmail.example.com")
 	}
 
-	if !backend.domains["temp.test"] {
+	if !backend.domains.Contains("temp.test") {
 		t.Error("NewBackend() missing domain temp.test")
+	}
+
+	if backend.domains.Contains("notconfigured.com") {
+		t.Error("NewBackend() accepted an unconfigured domain")
 	}
 }
 

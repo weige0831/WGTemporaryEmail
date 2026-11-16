@@ -255,7 +255,7 @@ func TestSessionRcpt(t *testing.T) {
 		Domains: []string{"tempmail.example.com", "temp.test"},
 	}
 
-	domains := cfg.GetDomainMap()
+	domains := cfg.GetDomainSet()
 
 	// Create mock DB with test addresses that exist
 	mockDB := &mockSessionDB{
@@ -436,13 +436,16 @@ func TestSMTPErrorCodes(t *testing.T) {
 	}
 }
 
-func TestGetDomainMapNormalizesEntries(t *testing.T) {
-	cfg := &Config{Domains: []string{" Example.COM ", "example.org", "", "  "}}
-	m := cfg.GetDomainMap()
-	if !m["example.com"] || !m["example.org"] {
-		t.Errorf("domains not normalized: %v", m)
+func TestDomainSetNormalizesEntries(t *testing.T) {
+	cfg := &Config{Domains: []string{" Example.COM ", "example.org", "", "  ", "*.JSiP.us."}}
+	set := cfg.GetDomainSet()
+	if !set.Contains("example.com") || !set.Contains("example.org") {
+		t.Error("domains not normalized")
 	}
-	if len(m) != 2 {
-		t.Errorf("blank entries should be dropped, got %v", m)
+	if !set.Contains("abc.jsip.us") {
+		t.Error("wildcard entries should be normalized too")
+	}
+	if set.Contains("any.test") {
+		t.Error("blank entries should be dropped")
 	}
 }
