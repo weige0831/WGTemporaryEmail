@@ -4,6 +4,27 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.3] - 2026-11-16
+
+### Changed - a first visit transfers about a third of what it did
+
+Measured against the live site: the first load pulled ~480 KB (gzipped) over
+HTTP/1.1 on a 1-2 Mbps uplink, and the single largest file was the translation
+bundle - all sixteen languages in one 444 KB chunk.
+
+- The dictionaries are split: English (the prerender/fallback language) and
+  Simplified Chinese ship in the bundle, the other fourteen load on demand
+  (~25-40 KB each, cached immutably afterwards). A non-English/Chinese visitor
+  sees one short English frame the first time and then their language; the
+  language switcher applies the same way.
+- nginx now enables HTTP/2 (`http2 on`), so the ~13 first-load files are
+  multiplexed over one connection instead of queuing six at a time, and gzip
+  runs at level 6 with `gzip_vary` (level 1 was leaving ~15% on the table).
+- Verified after deploying: ALPN negotiates h2 on both servers, first load is
+  **215.7 KB including a 39 KB `nomodule` polyfill that modern browsers skip**
+  (≈176 KB effective, down from ~480 KB), and switching zh-CN -> ja -> ru ->
+  zh-CN on both `/` and `/api` renders the right language every time.
+
 ## [1.3.2] - 2026-11-16
 
 ### Fixed - some languages displayed another language's text

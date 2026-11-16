@@ -13,29 +13,13 @@ import {
 // useLayoutEffect runs before the browser paints, so switching the language
 // there is invisible to the user; on the server it degrades to useEffect.
 const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffect : useEffect
+// Only English (the prerender/fallback language) and Simplified Chinese (the
+// majority of visitors) ship in the initial bundle. The other fourteen
+// dictionaries are imported on demand: all sixteen together weigh ~210 KB
+// gzipped, which used to be downloaded on every first visit.
 import { en, type Dict } from "./en"
 import { zhCN } from "./zh-CN"
-import { zhTW } from "./zh-TW"
-import { ja } from "./ja"
-import { ko } from "./ko"
-import { es } from "./es"
-import { fr } from "./fr"
-import { de } from "./de"
-import { pt } from "./pt"
-import { ru } from "./ru"
-import { ar } from "./ar"
-import { hi } from "./hi"
-import { it } from "./it"
-import { tr } from "./tr"
-import { id } from "./id"
-import { vi } from "./vi"
-import { extraZhCN, extraZhTW } from "./extra-zh"
-import { extraJa, extraKo } from "./extra-jako"
-import { extraEs, extraFr } from "./extra-esfr"
-import { extraDe, extraPt } from "./extra-dept"
-import { extraRu, extraAr } from "./extra-ruar"
-import { extraHi, extraIt } from "./extra-hiit"
-import { extraTr, extraId, extraVi } from "./extra-tridvi"
+import { extraZhCN } from "./extra-zh"
 
 function deepMerge(base: Partial<Dict>, extra?: Partial<Dict>): Partial<Dict> {
   const out: Record<string, unknown> = { ...base }
@@ -49,47 +33,59 @@ function deepMerge(base: Partial<Dict>, extra?: Partial<Dict>): Partial<Dict> {
   return out as Partial<Dict>
 }
 
-// 语言注册表：基础词典 + 扩展词典（admin/setup/api），缺键时回退英文
-const BASE_DICTS: Record<string, Partial<Dict>> = {
+export const DICTS: Record<string, Partial<Dict>> = {
   en,
-  "zh-CN": zhCN,
-  "zh-TW": zhTW,
-  ja,
-  ko,
-  es,
-  fr,
-  de,
-  pt,
-  ru,
-  ar,
-  hi,
-  it,
-  tr,
-  id,
-  vi,
+  "zh-CN": deepMerge(zhCN, extraZhCN),
 }
 
-const EXTRA_DICTS: Record<string, Partial<Dict>> = {
-  "zh-CN": extraZhCN,
-  "zh-TW": extraZhTW,
-  ja: extraJa,
-  ko: extraKo,
-  es: extraEs,
-  fr: extraFr,
-  de: extraDe,
-  pt: extraPt,
-  ru: extraRu,
-  ar: extraAr,
-  hi: extraHi,
-  it: extraIt,
-  tr: extraTr,
-  id: extraId,
-  vi: extraVi,
+// Languages loaded on demand. Each loader returns the base dictionary and the
+// extra (admin/setup/api) section, both merged when it arrives.
+const LAZY_DICTS: Record<string, () => Promise<[Partial<Dict>, Partial<Dict> | undefined]>> = {
+  "zh-TW": () =>
+    Promise.all([import("./zh-TW"), import("./extra-zh")]).then(([b, e]) => [b.zhTW, e.extraZhTW]),
+  ja: () =>
+    Promise.all([import("./ja"), import("./extra-jako")]).then(([b, e]) => [b.ja, e.extraJa]),
+  ko: () =>
+    Promise.all([import("./ko"), import("./extra-jako")]).then(([b, e]) => [b.ko, e.extraKo]),
+  es: () =>
+    Promise.all([import("./es"), import("./extra-esfr")]).then(([b, e]) => [b.es, e.extraEs]),
+  fr: () =>
+    Promise.all([import("./fr"), import("./extra-esfr")]).then(([b, e]) => [b.fr, e.extraFr]),
+  de: () =>
+    Promise.all([import("./de"), import("./extra-dept")]).then(([b, e]) => [b.de, e.extraDe]),
+  pt: () =>
+    Promise.all([import("./pt"), import("./extra-dept")]).then(([b, e]) => [b.pt, e.extraPt]),
+  ru: () =>
+    Promise.all([import("./ru"), import("./extra-ruar")]).then(([b, e]) => [b.ru, e.extraRu]),
+  ar: () =>
+    Promise.all([import("./ar"), import("./extra-ruar")]).then(([b, e]) => [b.ar, e.extraAr]),
+  hi: () =>
+    Promise.all([import("./hi"), import("./extra-hiit")]).then(([b, e]) => [b.hi, e.extraHi]),
+  it: () =>
+    Promise.all([import("./it"), import("./extra-hiit")]).then(([b, e]) => [b.it, e.extraIt]),
+  tr: () =>
+    Promise.all([import("./tr"), import("./extra-tridvi")]).then(([b, e]) => [b.tr, e.extraTr]),
+  id: () =>
+    Promise.all([import("./id"), import("./extra-tridvi")]).then(([b, e]) => [b.id, e.extraId]),
+  vi: () =>
+    Promise.all([import("./vi"), import("./extra-tridvi")]).then(([b, e]) => [b.vi, e.extraVi]),
 }
 
-export const DICTS: Record<string, Partial<Dict>> = Object.fromEntries(
-  Object.keys(BASE_DICTS).map((code) => [code, deepMerge(BASE_DICTS[code], EXTRA_DICTS[code])]),
-)
+const SUPPORTED_LANGS = new Set([...Object.keys(DICTS), ...Object.keys(LAZY_DICTS)])
+
+/** Load a language dictionary if it is not in the bundle yet. */
+async function ensureDict(code: string): Promise<boolean> {
+  if (DICTS[code]) return true
+  const loader = LAZY_DICTS[code]
+  if (!loader) return false
+  try {
+    const [base, extra] = await loader()
+    DICTS[code] = deepMerge(base, extra)
+    return true
+  } catch {
+    return false
+  }
+}
 
 // 语言列表（以各自母语显示）
 export const LANGUAGES: { code: string; name: string }[] = [
@@ -118,13 +114,13 @@ const STORAGE_KEY = "wgtempemail_lang"
 const DEFAULT_LANG = "en"
 
 function resolveLang(raw: string | null): string {
-  if (raw && DICTS[raw]) return raw
+  if (raw && SUPPORTED_LANGS.has(raw)) return raw
   const nav = (raw || "").toLowerCase()
   if (nav.startsWith("zh")) {
     return nav.includes("tw") || nav.includes("hk") || nav.includes("mo") ? "zh-TW" : "zh-CN"
   }
   const base = nav.split("-")[0]
-  if (base && DICTS[base]) return base
+  if (base && SUPPORTED_LANGS.has(base)) return base
   return DEFAULT_LANG
 }
 
@@ -216,11 +212,25 @@ export function I18nProvider({ children }: { children: ReactNode }) {
 
   useIsomorphicLayoutEffect(() => {
     const detected = detectLang()
-    if (detected !== DEFAULT_LANG) {
+    applyDocument(detected)
+    if (DICTS[detected]) {
+      // Eager language (en / zh-CN): switch before paint, no flash.
+      if (detected !== DEFAULT_LANG) {
+        moduleLang = detected
+        setLangState(detected)
+      }
+      return
+    }
+    // Lazy language: keep the current text until its chunk arrives, then apply.
+    let cancelled = false
+    ensureDict(detected).then((ok) => {
+      if (!ok || cancelled) return
       moduleLang = detected
       setLangState(detected)
+    })
+    return () => {
+      cancelled = true
     }
-    applyDocument(detected)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -230,15 +240,24 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [lang])
 
   const setLang = useCallback((code: string) => {
-    if (!DICTS[code]) return
-    moduleLang = code
-    setLangState(code)
+    if (!SUPPORTED_LANGS.has(code)) return
     try {
       localStorage.setItem(STORAGE_KEY, code)
     } catch {
       // 忽略存储失败
     }
     applyDocument(code)
+    if (DICTS[code]) {
+      moduleLang = code
+      setLangState(code)
+      return
+    }
+    // The dictionary is a separate chunk; apply it once it arrives.
+    ensureDict(code).then((ok) => {
+      if (!ok) return
+      moduleLang = code
+      setLangState(code)
+    })
   }, [])
 
   const t = useCallback(

@@ -85,6 +85,20 @@ limit_req_zone $binary_remote_addr zone=api_strict:10m  rate=30r/m;
 
 server_tokens off;
 
+# --- transfer tuning -------------------------------------------------------
+# A first visit pulls ~13 static files. Over HTTP/1.1 they queue six at a time,
+# which on a 1-2 Mbps link is most of the perceived delay; HTTP/2 multiplexes
+# them over one connection (nginx >= 1.25.1 syntax).
+http2 on;
+
+# nginx defaults to compression level 1. Level 6 cuts ~15% off the JS bundle at
+# a CPU cost this size of deployment does not notice. gzip_vary keeps caches
+# from serving the compressed body to clients that did not ask for it.
+gzip_comp_level 6;
+gzip_vary on;
+gzip_min_length 1024;
+gzip_proxied any;
+
 # Per-request error lines ("connect() failed ... request: GET /api/v1/<token>/...")
 # would print mailbox tokens, and error_log has no redaction format. Only
 # critical conditions are logged here; request outcomes stay visible as status
