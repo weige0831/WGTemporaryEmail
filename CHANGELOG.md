@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.2] - 2026-11-16
+
+### Fixed - some languages displayed another language's text
+
+The translation helper scripts assigned text by block index, and two of them
+were off by one (or used one value for the whole file), so several blocks
+carried their neighbour's language:
+
+- zh-CN showed Traditional Chinese for the API descriptions; ja showed Korean,
+  es showed French, de showed Portuguese, ru showed Arabic, hi showed Italian,
+  tr showed Indonesian and id showed Vietnamese.
+- The dashboard's "busiest day" line was worse: every extra block inherited the
+  first language of its file (Korean block in Japanese, Arabic block in
+  Russian, Indonesian/Vietnamese in Turkish).
+- A script-level audit now runs over all 536 keys: it flags Traditional
+  characters in zh-CN (and vice versa), Hangul in Japanese, kana in Korean,
+  Latin text in Arabic/Hindi/Russian, and identical long sentences in two
+  languages. The remaining identical strings are genuine ("Certificado TLS" in
+  es/pt, "Panel HTTPS: ..." in several languages).
+
 ## [1.3.1] - 2026-11-16
 
 ### Docs - the /api page explains wildcard domains
