@@ -26,6 +26,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `setup.sh` writes the self-signed private key as mode 640 (owned by the
   container uid 1000) instead of 644; the setup wizard now requires an
   operator-supplied admin token to be at least 16 characters.
+- Release archives are now built with `core.autocrlf=false`, so shell scripts
+  keep LF endings when packaged from a Windows checkout.
 
 Tests: 242 Python (including startup credential-policy tests) and the full Go
 suite (including a new throttle test).

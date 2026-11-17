@@ -109,9 +109,15 @@ def replacement_for(entry: str) -> str:
 
 
 def extract_head(tmp: str) -> None:
-    """`git archive` piped through tar - only tracked files reach the package."""
-    archive = subprocess.run(['git', 'archive', '--format=tar', 'HEAD'],
-                             cwd=ROOT, check=True, capture_output=True).stdout
+    """`git archive` piped through tar - only tracked files reach the package.
+
+    core.autocrlf=false is deliberate: with the Windows default (true) `git
+    archive` would convert every text file to CRLF, and the shell scripts
+    (setup.sh, certbot/entry.sh) in the package would then fail on Linux.
+    """
+    archive = subprocess.run(
+        ['git', '-c', 'core.autocrlf=false', 'archive', '--format=tar', 'HEAD'],
+        cwd=ROOT, check=True, capture_output=True).stdout
     with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
         try:
             tar.extractall(tmp, filter='data')
