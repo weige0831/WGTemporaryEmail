@@ -157,6 +157,7 @@ class TestIntegrationApiKey:
         body = res.text
         assert settings.INTEGRATION_API_KEY not in body
         assert settings.ADMIN_TOKEN not in body
+        assert "expected-key" not in body  # setup.key must be masked too
 
 
 # --------------------------------------------------------------------------
@@ -267,6 +268,34 @@ class TestSetupWizard:
         )
         assert res.status_code == 403
         assert "already been completed" in res.text
+
+    def test_complete_drops_the_one_time_key(
+        self, client, monkeypatch, tmp_path, config_file
+    ):
+        """The key is only needed for the wizard, so it must not stay in config.yaml."""
+        from app import runtime_config
+
+        monkeypatch.setattr(runtime_config, "WEB_CONFIG_PATH", str(tmp_path / "web-config.env"))
+        monkeypatch.setattr(settings, "SETUP_INITIALIZED", False)
+        monkeypatch.setattr(settings, "SETUP_KEY", "expected-key")
+
+        res = client.post(
+            "/api/v1/setup/complete",
+            json={
+                "domains": ["tempmail.example.com"],
+                "hostname": "mx.tempmail.example.com",
+                "setup_key": "expected-key",
+                "admin_token": "test-admin-token",
+            },
+        )
+        assert res.status_code == 200, res.text
+
+        with io.open(settings.CONFIG_PATH, encoding="utf-8") as f:
+            stored = yaml.safe_load(f)
+        assert stored["setup"]["initialized"] is True
+        assert "key" not in stored["setup"]
+        # reload_settings() is a no-op under TESTING, so inspect the file
+        # (the source of truth) rather than the in-memory singleton.
 
 
 # --------------------------------------------------------------------------

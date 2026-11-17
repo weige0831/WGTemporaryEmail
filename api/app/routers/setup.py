@@ -106,7 +106,9 @@ def complete_setup(
     if request.allow_custom_usernames is not None:
         tempmail['allow_custom_usernames'] = request.allow_custom_usernames
 
-    config['setup'] = {'initialized': True, 'key': expected_key}
+    # The one-time key has done its job: drop it instead of leaving a usable
+    # secret in config.yaml for the lifetime of the deployment.
+    config['setup'] = {'initialized': True}
 
     write_config(config)
     try:

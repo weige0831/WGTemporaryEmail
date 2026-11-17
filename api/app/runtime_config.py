@@ -132,7 +132,9 @@ _HOSTNAME_RE = re.compile(
 # Keys whose values are secrets: masked (and never logged) wherever the config
 # is echoed back to a client. Matching is by key name so a new secret key is
 # covered automatically.
-_SECRET_KEY_RE = re.compile(r'(password|passwd|secret|token|api_?key|private_?key)', re.I)
+_SECRET_KEY_RE = re.compile(
+    r'(password|passwd|secret|token|api_?key|private_?key|(?:^|_)key$)', re.I
+)
 
 
 def _mask_secrets(node):

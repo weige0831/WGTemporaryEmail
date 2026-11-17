@@ -4,6 +4,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.1] - 2026-11-17
+
+### Security - fixes from the project audit
+
+- **Example placeholder credentials are no longer trusted.** With
+  `setup.initialized: true`, an admin token or integration key still containing
+  `CHANGE_THIS...` stops the API at startup. While the setup wizard is pending,
+  the placeholder admin token is ignored in memory (admin endpoints answer 503)
+  and the integration key is disabled until the panel generates a real one.
+- **`setup.key` is masked** in `GET /admin/config` and dropped from `config.yaml`
+  once the wizard completes; startup clears it on instances initialized by older
+  builds.
+- **MX re-reads `config.yaml` at most once per 2 s** when an unknown recipient
+  domain is rejected, so unauthenticated RCPT loops can no longer cause
+  unbounded config file reads under a global lock.
+- **Message-ID and attachment filenames are sanitized** before being written to
+  the MX log (a decoded filename could contain CR/LF and forge log lines).
+- `config.yaml.example`: the per-IP delivery cap now defaults to 300/hour
+  (was 0 = unlimited) and the API docs default to off.
+- `setup.sh` writes the self-signed private key as mode 640 (owned by the
+  container uid 1000) instead of 644; the setup wizard now requires an
+  operator-supplied admin token to be at least 16 characters.
+
+Tests: 242 Python (including startup credential-policy tests) and the full Go
+suite (including a new throttle test).
+
 ## [1.4.0] - 2026-11-16
 
 ### Changed - the P1 items from the performance review

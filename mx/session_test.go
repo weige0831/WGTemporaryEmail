@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/emersion/go-smtp"
 	"github.com/jhillyerd/enmime"
@@ -420,6 +421,28 @@ func TestSanitizeForLog(t *testing.T) {
 	}
 	if got := sanitizeForLog(strings.Repeat("a", 300)); len(got) != 203 {
 		t.Errorf("long input not truncated: len=%d", len(got))
+	}
+}
+
+func TestRcptConfigReloadIsThrottled(t *testing.T) {
+	rcptConfigReloadMu.Lock()
+	lastRcptConfigReload = time.Time{}
+	rcptConfigReloadMu.Unlock()
+	t.Cleanup(func() {
+		rcptConfigReloadMu.Lock()
+		lastRcptConfigReload = time.Time{}
+		rcptConfigReloadMu.Unlock()
+	})
+
+	base := time.Now()
+	if !allowRcptConfigReload(base) {
+		t.Fatal("first check must be allowed")
+	}
+	if allowRcptConfigReload(base.Add(rcptConfigReloadInterval / 2)) {
+		t.Error("a second check inside the interval must be throttled")
+	}
+	if !allowRcptConfigReload(base.Add(rcptConfigReloadInterval)) {
+		t.Error("a check after the interval must be allowed again")
 	}
 }
 

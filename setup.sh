@@ -428,7 +428,11 @@ if [ "$CERT_TYPE" = "selfsigned" ]; then
         -subj "/C=US/ST=State/L=City/O=Organization/CN=${HOSTNAME}" \
         2>/dev/null
 
-    chmod 644 certs/key.pem  # Docker container needs to read the key
+    # The containers run as uid 1000, so ownership (not world-readable mode)
+    # gives them access. 640 keeps other local users out even if the directory
+    # permissions are ever loosened.
+    chown 1000:0 certs/key.pem certs/cert.pem 2>/dev/null || true
+    chmod 640 certs/key.pem
     chmod 644 certs/cert.pem
 
     echo "✓ Self-signed certificate generated"
@@ -436,7 +440,7 @@ if [ "$CERT_TYPE" = "selfsigned" ]; then
     echo "  Private key: certs/key.pem"
     echo "  Valid for: 365 days"
     echo ""
-    echo "NOTE: Private key is readable (644) to allow Docker container access."
+    echo "NOTE: Private key is readable by the container user (uid 1000) only."
     echo "      Ensure the certs directory is not publicly accessible on the host."
 
 elif [ "$CERT_TYPE" = "letsencrypt" ]; then

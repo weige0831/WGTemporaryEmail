@@ -126,7 +126,7 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 		return fmt.Errorf("failed to insert email: %w", err)
 	}
 
-	log.Printf("Stored email %s with ID %s", email.MessageID, emailID)
+	log.Printf("Stored email %s with ID %s", sanitizeForLog(email.MessageID), emailID)
 
 	// Find address for recipient (must already exist)
 	addressID, addressType, err := db.getAddress(tx, email.ToAddr)
@@ -154,7 +154,7 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 		if err != nil {
 			return fmt.Errorf("failed to insert attachment: %w", err)
 		}
-		log.Printf("Stored attachment: %s (%d bytes)", att.Filename, att.SizeBytes)
+		log.Printf("Stored attachment: %s (%d bytes)", sanitizeForLog(att.Filename), att.SizeBytes)
 	}
 
 	// Commit transaction

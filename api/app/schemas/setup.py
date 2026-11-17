@@ -74,8 +74,8 @@ class SetupCompleteRequest(BaseModel):
     def validate_admin_token(cls, v: Optional[str]) -> Optional[str]:
         if v is not None:
             v = v.strip()
-            if len(v) < 8:
-                raise ValueError('管理令牌至少 8 个字符')
+            if len(v) < 16:
+                raise ValueError('管理令牌至少 16 个字符')
         return v
 
 

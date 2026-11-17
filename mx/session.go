@@ -79,6 +79,30 @@ func smtpError(code int, enhanced [3]int, msg string) *smtp.SMTPError {
 	}
 }
 
+// Re-reading config.yaml on every rejected RCPT is attacker-controlled I/O:
+// RCPT needs no authentication and can be repeated arbitrarily often on one
+// connection, while reloadIfChanged hashes the whole file under a global lock.
+// A domain added seconds ago still gets picked up, just at most once per
+// interval across all sessions.
+const rcptConfigReloadInterval = 2 * time.Second
+
+var (
+	rcptConfigReloadMu   sync.Mutex
+	lastRcptConfigReload time.Time
+)
+
+// allowRcptConfigReload reports whether this rejected RCPT may trigger a config
+// re-read. now is a parameter so tests can exercise the window deterministically.
+func allowRcptConfigReload(now time.Time) bool {
+	rcptConfigReloadMu.Lock()
+	defer rcptConfigReloadMu.Unlock()
+	if !lastRcptConfigReload.IsZero() && now.Sub(lastRcptConfigReload) < rcptConfigReloadInterval {
+		return false
+	}
+	lastRcptConfigReload = now
+	return true
+}
+
 // Mail is called when the client sends MAIL FROM
 func (s *Session) Mail(from string, opts *smtp.MailOptions) error {
 	log.Printf("[%s] MAIL FROM: <%s>", s.remoteAddr, sanitizeForLog(from))
@@ -111,7 +135,7 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	// before answering, because a permanent 550 here bounces the sender's mail
 	// for good (the previous behaviour when an operator added a domain and mail
 	// arrived inside the reload interval).
-	if !s.domains.Contains(domain) {
+	if !s.domains.Contains(domain) && allowRcptConfigReload(time.Now()) {
 		if cfg := reloadIfChanged(configFilePath); cfg != nil {
 			s.cfg = cfg
 			s.domains = cfg.GetDomainSet()

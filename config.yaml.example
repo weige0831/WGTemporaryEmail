@@ -79,14 +79,15 @@ server:
   #   max_mime_parts               - MIME parts per message        (default 100,
   #                                  0 = unlimited)
   max_connections: 200
-  max_messages_per_hour_per_ip: 0
+  max_messages_per_hour_per_ip: 300
   max_mime_parts: 100
   # Mail server hostname (MX record target) - also the SAN of the TLS cert
   hostname: mail.example.com
 
   # Enable FastAPI interactive documentation endpoints (/docs, /redoc,
   # /openapi.json). When false, nginx answers 404 for them instead of proxying.
-  docs_enabled: true
+  # Off by default: the schema lists every endpoint, including the admin API.
+  docs_enabled: false
 
 web:
   # Panel access domain (A record for the web UI). When set and

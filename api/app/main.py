@@ -14,7 +14,7 @@ from app.database import check_db_connection
 from app.routers import addresses_router, emails_router, admin_router, setup_router, permanent_router
 from app.routers.setup import ensure_setup_key
 from app.cleanup import run_cleanup_loop
-from app.runtime_config import read_config, write_web_config
+from app.runtime_config import read_config, write_config, write_web_config
 
 # Configure logging
 logging.basicConfig(
@@ -23,6 +23,50 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
+
+# Values copied from config.yaml.example are public knowledge, not secrets.
+# The example file is a starting point, never a deployable configuration.
+_PLACEHOLDER_MARKERS = ('CHANGE_THIS', 'change_this', 'CHANGE_ME', 'change_me')
+
+
+def _is_placeholder(value: str) -> bool:
+    """Return True when a credential still carries an example value."""
+    return any(marker in (value or '') for marker in _PLACEHOLDER_MARKERS)
+
+
+def _enforce_credential_policy(cfg) -> None:
+    """Reject or disable example credentials before the service serves requests.
+
+    The database password cannot work at all. The admin token would open the
+    panel to anyone who has seen the repository, so it is fatal once the
+    instance is initialized; while the setup wizard is still pending it is
+    ignored in memory (admin endpoints answer 503) and the wizard replaces it.
+    The integration key is disabled in memory either way - the admin panel can
+    generate a real one.
+    """
+    if _is_placeholder(cfg.DATABASE_URL):
+        raise Exception(
+            "Database password is still the example placeholder - set a real one in config.yaml / .env"
+        )
+    if _is_placeholder(cfg.ADMIN_TOKEN):
+        if cfg.SETUP_INITIALIZED:
+            raise Exception(
+                "admin.token is still the example placeholder - run setup.sh or set a real token in config.yaml"
+            )
+        logger.warning(
+            "admin.token is the example placeholder; the admin API stays disabled until the setup wizard completes"
+        )
+        cfg.ADMIN_TOKEN = ''
+    if _is_placeholder(cfg.INTEGRATION_API_KEY):
+        logger.warning(
+            "integration.api_key is the example placeholder; the integration API is disabled until a real key is generated"
+        )
+        cfg.INTEGRATION_API_KEY = ''
+    if cfg.ADMIN_TOKEN and len(cfg.ADMIN_TOKEN) < 16:
+        logger.warning(
+            "admin.token is shorter than 16 characters; generate a stronger token in the admin panel"
+        )
+
 
 # Optional stack dumps: when FAULTHANDLER_SECONDS is set (e.g. 120), Python
 # prints the stack of every thread to stderr at that interval. If the service
@@ -37,7 +81,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.4.0",
+    version="1.4.1",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -63,11 +107,9 @@ async def startup_event():
 
     logger.info("Tempmail Server API starting...")
 
-    # A config copied from the example still carries the placeholder password.
-    if 'CHANGE_THIS' in settings.DATABASE_URL or 'change_this' in settings.DATABASE_URL:
-        raise Exception(
-            "Database password is still the example placeholder - set a real one in config.yaml / .env"
-        )
+    # A config copied from the example still carries placeholder credentials.
+    # Reject or disable them before anything is served.
+    _enforce_credential_policy(settings)
 
     # Check database connection
     if not check_db_connection():
@@ -91,6 +133,17 @@ async def startup_event():
             logger.warning("=" * 62)
         except Exception as e:  # never block startup on this
             logger.error("Could not prepare the setup key: %s", e)
+    elif settings.SETUP_KEY:
+        # Instances initialized before the key was dropped still carry it in
+        # config.yaml. It is no longer useful, so remove it at startup.
+        try:
+            config = read_config()
+            if (config.get('setup') or {}).get('key'):
+                config.setdefault('setup', {})['key'] = ''
+                write_config(config)
+                logger.info("Cleared the one-time setup key from config.yaml")
+        except Exception as e:  # never block startup on this
+            logger.warning("Could not clear the stored setup key: %s", e)
 
     # Publish the handful of settings nginx needs (panel hostname, IP-access
     # policy, TLS/docs switches) into a separate file, so the web container no
