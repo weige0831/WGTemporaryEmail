@@ -181,7 +181,10 @@ def scan(root: str, entries: list) -> list:
                     findings.append((rel, line_no, f'public IP {ip}', line.strip()[:120]))
 
             match = SECRET_RE.search(line)
-            if match and not PLACEHOLDER_RE.search(match.group(2)):
+            # A value followed by "(" is a function call (e.g.
+            # `token = generate_api_token()`), not a hardcoded credential.
+            is_call = bool(match and re.match(r'\s*\(', line[match.end():]))
+            if match and not is_call and not PLACEHOLDER_RE.search(match.group(2)):
                 findings.append((rel, line_no, f'credential-looking {match.group(1)}',
                                  line.strip()[:120]))
 
