@@ -28,7 +28,7 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   image is still built on the server (cached, ~40 s) because Docker is not
   available on the build workstation.
 
-Tests: 263 backend tests, full Go suite, static frontend build, i18n check.
+Tests: 266 backend tests, full Go suite, static frontend build, i18n check.
 
 ## [1.5.1] - 2026-11-18
 

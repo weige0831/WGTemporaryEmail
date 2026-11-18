@@ -85,6 +85,32 @@ class TestCreationIsBlocked:
                           headers={'X-API-Key': settings.INTEGRATION_API_KEY})
         assert res.status_code == 403
 
+    def test_temp_api_key_route_rejected(self, client, disabled_second):
+        res = client.post('/api/v1/api/temp-addresses',
+                          json={'username': 'tempapi', 'domain': disabled_second},
+                          headers={'X-API-Key': settings.INTEGRATION_API_KEY})
+        assert res.status_code == 403
+        assert 'disabled' in res.json()['detail']
+
+    def test_admin_permanent_creation_rejected(self, client, disabled_second):
+        # Full admin access does not override a disabled domain: even the panel
+        # cannot create a permanent mailbox there.
+        res = client.post('/api/v1/admin/permanent-addresses',
+                          json={'username': 'adminuser', 'domain': disabled_second},
+                          headers=admin_headers())
+        assert res.status_code == 403
+        assert 'disabled' in res.json()['detail']
+
+    def test_disabled_beats_private(self, client, disabled_second, monkeypatch):
+        # Disabled is checked before private, so even a valid token cannot
+        # create on a domain that is both disabled and private.
+        monkeypatch.setattr(settings, 'PRIVATE_DOMAINS', [disabled_second])
+        res = client.post('/api/v1/permanent-addresses',
+                          json={'username': 'privateuser', 'domain': disabled_second},
+                          headers={'X-API-Key': settings.INTEGRATION_API_KEY})
+        assert res.status_code == 403
+        assert 'disabled' in res.json()['detail']
+
     def test_enabled_domain_still_works(self, client, disabled_second):
         res = client.post('/api/v1/addresses', json={'domain': 'tempmail.example.com'})
         assert res.status_code == 200
