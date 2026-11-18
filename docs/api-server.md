@@ -128,9 +128,10 @@ curl -X POST https://mail.example.com/api/v1/api/addresses \
   -d '{"username": "project-mailbox", "domain": "team.example.com"}'
 ```
 
-The legacy single `integration.api_key` in `config.yaml` keeps working with both
-scopes for backward compatibility; it is listed in the admin panel as the legacy
-integration key.
+The `integration.api_key` in `config.yaml` is the **global API key**: it can call
+all `/api/v1/admin/*` endpoints (as `Authorization: Bearer` or `X-API-Key`) and
+create both temporary and permanent mailboxes. Project tokens are creation-only
+and cannot access the admin API.
 
 ### Expired Username Reuse
 

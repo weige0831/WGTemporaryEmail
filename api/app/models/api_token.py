@@ -1,8 +1,8 @@
 """Scoped API tokens used by external projects.
 
-Unlike the single legacy integration key in config.yaml, these tokens are
-managed from the admin panel, can be revoked individually, and carry an
-explicit set of create permissions.
+Unlike the single global integration.api_key in config.yaml, these tokens are
+managed from the admin panel, can be revoked individually, carry only an
+explicit set of create permissions, and never grant admin access.
 """
 
 from datetime import datetime

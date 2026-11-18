@@ -187,20 +187,47 @@ _MAX_BATCH_LINES = 500
 _MAX_BATCH_CHECKS = 40
 
 
-def require_admin(authorization: Optional[str] = Header(None)):
-    """Validate the admin bearer token."""
-    expected = settings.ADMIN_TOKEN
-    if not expected:
+def require_admin(
+    authorization: Optional[str] = Header(None),
+    x_api_key: Optional[str] = Header(None),
+):
+    """Validate full-access admin credentials.
+
+    Accepted:
+      - ``Authorization: Bearer <admin.token>``
+      - ``Authorization: Bearer <global API key>`` (integration.api_key)
+      - ``X-API-Key: <global API key>``
+
+    Scoped project tokens (api_tokens) are deliberately rejected here: they
+    only authorize mailbox creation on the public API.
+    """
+    admin_token = settings.ADMIN_TOKEN or ''
+    global_key = settings.INTEGRATION_API_KEY or ''
+    if not admin_token and not global_key:
         raise HTTPException(
             status_code=503,
             detail='Admin token not configured (set admin.token in config.yaml)',
         )
-    if not authorization or not authorization.startswith('Bearer '):
-        raise HTTPException(status_code=401, detail='Unauthorized')
 
-    token = authorization[len('Bearer '):]
-    if not hmac.compare_digest(token.encode('utf-8'), expected.encode('utf-8')):
-        raise HTTPException(status_code=401, detail='Unauthorized')
+    def matches(supplied: str, expected: str) -> bool:
+        return bool(
+            supplied
+            and expected
+            and hmac.compare_digest(supplied.encode('utf-8'), expected.encode('utf-8'))
+        )
+
+    bearer = ''
+    if authorization and authorization.startswith('Bearer '):
+        bearer = authorization[len('Bearer '):]
+
+    if (
+        matches(bearer, admin_token)
+        or matches(bearer, global_key)
+        or matches((x_api_key or '').strip(), global_key)
+    ):
+        return
+
+    raise HTTPException(status_code=401, detail='Unauthorized')
 
 
 # Rate-limit the whole admin surface per IP to blunt brute-force attempts
@@ -1292,12 +1319,12 @@ def run_permanent_retention():
 
 
 # ============================================================================
-# Integration API key (for creating permanent mailboxes via the API)
+# Global API key (full admin access + mailbox creation)
 # ============================================================================
 
 @router.get('/apikey/status')
 def apikey_status():
-    """Return whether an integration API key is configured (masked)."""
+    """Return whether the global API key is configured (masked)."""
     key = settings.INTEGRATION_API_KEY
     # Never echo any part of the live key: the panel only needs to know
     # whether one is configured (regenerate to obtain a new one).
@@ -1306,7 +1333,7 @@ def apikey_status():
 
 @router.post('/apikey/regenerate')
 def apikey_regenerate():
-    """Generate a new integration API key and hot-reload the configuration.
+    """Generate a new global API key and hot-reload the configuration.
 
     The key is returned only once - save it immediately.
     """

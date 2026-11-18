@@ -4,6 +4,23 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.1] - 2026-11-18
+
+### Changed - the integration key is now the global API key
+
+- `integration.api_key` is accepted as `Authorization: Bearer` and `X-API-Key`
+  on every `/api/v1/admin/*` endpoint, so it has the same full access as
+  `admin.token` (settings, domains, cleanup, TLS, ...) in addition to creating
+  temporary and permanent mailboxes. It can also be used to sign in to the admin
+  panel.
+- Scoped project tokens (`api_tokens`) remain **creation-only**. They are
+  rejected by every admin endpoint on both headers.
+- UI and documentation labels updated: "Integration API Key" → "Global API Key"
+  (全局 API Key).
+
+Tests: 263 backend tests (including global-key admin access and project-token
+admin rejection), full Go suite, static frontend build.
+
 ## [1.5.0] - 2026-11-18
 
 ### Added - per-project API tokens and private domains

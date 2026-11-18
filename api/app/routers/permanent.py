@@ -124,8 +124,8 @@ def create_permanent_address_api(
 ):
     """Create a permanent mailbox via the integration API.
 
-    Requires an X-API-Key with the `permanent.create` scope. Both the legacy
-    integration key and tokens created in the admin panel are accepted.
+    Requires an X-API-Key with the `permanent.create` scope. Both the global
+    API key and scoped project tokens are accepted.
     """
     identity = resolve_token(db, x_api_key, required=True)
     require_scope(identity, SCOPE_PERMANENT_CREATE)

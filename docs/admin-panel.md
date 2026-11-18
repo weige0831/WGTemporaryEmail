@@ -26,15 +26,21 @@ tempmail-server 自带一个中文管理面板，与用户前端一起构建、�
 
 ## 登录
 
-管理面板使用 `config.yaml` 中的 `admin.token` 作为登录令牌：
+管理面板接受两种全权凭证：
+
+- `admin.token`：管理面板登录令牌。
+- 全局 API Key（`integration.api_key`）：权限与管理令牌相同，也可放在
+  `X-API-Key` 中供脚本调用。
 
 ```yaml
 admin:
   token: YOUR_ADMIN_TOKEN
+integration:
+  api_key: YOUR_GLOBAL_API_KEY
 ```
 
-令牌只保存在浏览器 localStorage 中，每次请求通过 `Authorization: Bearer <token>` 发送。
-修改 `admin.token` 后热重载立即生效（无需重启）。
+登录后，凭证只保存在浏览器 localStorage 中，每次请求通过 `Authorization: Bearer <token>` 发送
+（全局 API Key 也可用 `X-API-Key`）。修改后热重载立即生效（无需重启）。
 
 ## 功能
 
@@ -85,7 +91,7 @@ admin:
 
 ## 管理 API
 
-所有接口位于 `/api/v1/admin/*`，需要 `Authorization: Bearer <admin.token>` 请求头。
+所有接口位于 `/api/v1/admin/*`，需要 `Authorization: Bearer <admin.token>`（或全局 API Key，放在 Bearer 或 X-API-Key 中）。项目令牌不能访问这些接口。
 无令牌或令牌错误返回 401。接口列表（完整定义见 `/docs`）：
 
 | 方法 | 路径 | 说明 |
@@ -110,9 +116,20 @@ admin:
 | PUT | `/api/v1/admin/config` | 热更新白名单配置 |
 | POST | `/api/v1/admin/cleanup/run` | 立即执行过期地址清理 |
 
+## 全局 API Key
+
+`integration.api_key` 是全局密钥，权限等同管理令牌，并额外可用于创建短效/长效邮箱：
+
+- `Authorization: Bearer <global key>`：可登录管理面板、调用全部管理 API。
+- `X-API-Key: <global key>`：适合脚本/外部系统，同样拥有全部管理权限。
+
+在「系统配置 → 全局 API Key」查看状态或重新生成；旧密钥立即失效。
+项目令牌（下一节）只能创建邮箱，不能访问管理 API。
+
 ## API 令牌（/admin/tokens）
 
-面板可以为不同项目分别签发 API 令牌，取代所有项目共用一个集成密钥：
+面板可以为不同项目分别签发 API 令牌。与管理令牌/全局 API Key 不同，
+项目令牌只能创建邮箱，不能访问管理 API：
 
 - 创建时填写项目名称，并勾选权限：**创建短效邮箱**（`temp.create`）和/或
   **创建长效邮箱**（`permanent.create`）。令牌只能执行被勾选的操作。
@@ -123,8 +140,8 @@ admin:
     `X-API-Key`（用于私密域名）。
   - 长效：`POST /api/v1/api/addresses`，或在 `POST /api/v1/permanent-addresses` 时携带
     `X-API-Key`（用于私密域名）。
-- 旧版 `integration.api_key` 仍然可用，并拥有两个创建权限，在令牌页面下方单独标注；
-  新项目建议使用独立令牌。
+- 全局 API Key（`integration.api_key`）拥有完整管理权限，也可创建短效/长效邮箱；
+  它在令牌页面下方单独标注，可在「系统配置 → 全局 API Key」中重新生成。
 
 ## 长效邮箱
 

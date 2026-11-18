@@ -358,3 +358,48 @@ class TestPrivateDomains:
             headers=_admin_headers(),
         )
         assert res.status_code == 422
+
+
+class TestGlobalKeyIsFullAccess:
+    """The old integration key is the global key: full admin access, unlike
+    project tokens which can only create mailboxes."""
+
+    def test_global_key_works_as_x_api_key(self, client, db_session):
+        res = client.get(
+            "/api/v1/admin/domains",
+            headers={"X-API-Key": settings.INTEGRATION_API_KEY},
+        )
+        assert res.status_code == 200, res.text
+
+    def test_global_key_works_as_bearer(self, client, db_session):
+        res = client.get(
+            "/api/v1/admin/domains",
+            headers={"Authorization": f"Bearer {settings.INTEGRATION_API_KEY}"},
+        )
+        assert res.status_code == 200, res.text
+
+    def test_global_key_can_change_settings(self, client, config_file):
+        res = client.patch(
+            "/api/v1/admin/domains/tempmail.example.com",
+            json={"private": True},
+            headers={"X-API-Key": settings.INTEGRATION_API_KEY},
+        )
+        assert res.status_code == 200, res.text
+        assert res.json()["private"] is True
+
+    def test_project_token_cannot_access_admin_api(self, client, db_session):
+        created = _create_token(client, "creation-only", ("permanent.create", "temp.create"))
+        token = created["token"]
+        for headers in (
+            {"X-API-Key": token},
+            {"Authorization": f"Bearer {token}"},
+        ):
+            res = client.get("/api/v1/admin/domains", headers=headers)
+            assert res.status_code == 401, (headers, res.status_code)
+
+    def test_admin_token_is_not_accepted_as_x_api_key(self, client, db_session):
+        res = client.get(
+            "/api/v1/admin/domains",
+            headers={"X-API-Key": settings.ADMIN_TOKEN},
+        )
+        assert res.status_code == 401

@@ -41,9 +41,10 @@ admin:
   token: CHANGE_THIS_ADMIN_TOKEN
 
 integration:
-  # API key for creating permanent mailboxes via the API
-  # (POST /api/v1/api/addresses with the X-API-Key header). Generate it in
-  # the admin panel (系统配置 → 集成 API 密钥).
+  # Global API key: full access to the admin API (all panel operations,
+  # including configuration changes) and to mailbox creation. Send it as
+  # Authorization: Bearer or X-API-Key. Project tokens are creation-only.
+  # Generate/rotate it in the admin panel (系统配置 → 全局 API Key).
   api_key: CHANGE_THIS_INTEGRATION_API_KEY
 
 database:

@@ -6,7 +6,8 @@
 
 - **认证**：
   - 用户地址访问使用 `secrets.token_urlsafe(48)` 生成的 64 位高熵令牌
-  - 管理面板令牌比较使用 `hmac.compare_digest`（常量时间，防时序侧信道）
+  - 管理面板令牌与全局 API Key 的比较都使用 `hmac.compare_digest`（常量时间，防时序侧信道）
+  - 全局 API Key（`integration.api_key`）拥有与管理令牌相同的全权；项目 API 令牌只能创建邮箱，不能访问管理接口
 - **速率限制**（内存滑动窗口，按 IP）：
   - `POST /api/v1/addresses`：每 IP 每分钟 10 次
   - `/api/v1/admin/*`：每 IP 每分钟 30 次（防令牌暴力破解）
@@ -18,7 +19,7 @@
 - **越权防护**：每条邮件/附件路由都校验 token 与地址的归属关系
 - **开放中继防护**：MX 在 RCPT 阶段校验域名白名单 + 地址存在性
 - **配置安全**：
-  - `GET /admin/config` 对所有密钥类字段脱敏（按字段名匹配 token/api_key/secret/password），包括数据库密码、管理令牌与集成 API 密钥；管理面板展示前还会再过滤一次
+  - `GET /admin/config` 对所有密钥类字段脱敏（按字段名匹配 token/api_key/secret/password），包括数据库密码、管理令牌与全局 API Key；管理面板展示前还会再过滤一次
   - `PUT /admin/config` 仅允许白名单字段；`admin.token` 在白名单内，属于有意的「轮换令牌」能力（调用者必须已知当前令牌，不构成提权），面板退出后请用新令牌登录
 - **最小暴露**：postgres 与 api 不映射宿主端口，仅 mx(25) 与 web(80) 对外
 
@@ -71,7 +72,7 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
 - 邮箱令牌是 URL 路径的一部分（`/api/v1/{token}/...`）。nginx 访问日志通过
   `map` 规则把该段替换为 `<token>`，API 容器则完全关闭了 uvicorn 访问日志，
   避免邮箱凭据落进 `docker logs`。
-- 管理令牌、集成密钥只保存在浏览器 localStorage，请勿在共享设备上登录管理面板。
+- 管理令牌、全局 API Key 只保存在浏览器 localStorage，请勿在共享设备上登录管理面板。
 
 ## 已接受的风险（附理由）
 

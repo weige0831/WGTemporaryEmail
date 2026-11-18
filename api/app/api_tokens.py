@@ -1,8 +1,9 @@
 """Scoped API token authentication.
 
-The legacy ``integration.api_key`` from config.yaml is still accepted (with
-both create scopes), but new projects should get their own row in the
-``api_tokens`` table so they can be revoked and limited independently.
+The global ``integration.api_key`` from config.yaml is still accepted (it has
+both create scopes and full admin access), but projects should get their own
+row in the ``api_tokens`` table so they can be limited to mailbox creation
+and revoked independently.
 """
 
 import hashlib
@@ -66,7 +67,7 @@ def legacy_identity() -> Optional[TokenIdentity]:
     if not key:
         return None
     return TokenIdentity(
-        name='legacy integration key',
+        name='global API key',
         scopes=frozenset(ALL_SCOPES),
         source='legacy',
     )

@@ -101,7 +101,9 @@ class Config:
         self.WEB_HOSTNAME: str = web_config.get('hostname', '')
         self.WEB_ALLOW_IP_ACCESS: bool = web_config.get('allow_ip_access', True)
 
-        # Integration API key (for creating permanent mailboxes via API)
+        # Global API key: accepted as a Bearer token or X-API-Key on every
+        # admin endpoint (full panel access) and on the mailbox-creation
+        # endpoints. Scoped project tokens never get admin access.
         integration_config = config.get('integration', {})
         self.INTEGRATION_API_KEY: str = integration_config.get('api_key', '')
 
