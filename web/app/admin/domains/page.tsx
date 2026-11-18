@@ -154,6 +154,24 @@ export default function AdminDomains() {
     }
   }
 
+  const handleTogglePrivate = async (domain: string, isPrivate: boolean) => {
+    if (isPrivate && !confirm(t("admin.privateDomainConfirm", { domain }))) return
+    setError("")
+    setNotice("")
+    try {
+      await adminApi.setDomainPrivate(domain, isPrivate)
+      setNotice(
+        isPrivate
+          ? t("admin.privateDomainEnabledNotice", { domain })
+          : t("admin.privateDomainDisabledNotice", { domain }),
+      )
+      await fetchDomains()
+    } catch (e) {
+      if (e instanceof ApiError) setError(e.message)
+      else setError(t("admin.toggleFailed"))
+    }
+  }
+
   return (
     <div className="space-y-4">
       <h1 className="text-xl sm:text-2xl font-bold">{t("admin.domainsTitle")}</h1>
@@ -178,6 +196,7 @@ export default function AdminDomains() {
           </div>
           <p className="text-xs text-muted-foreground mt-2">{t("admin.domainDnsHint")}</p>
           <p className="text-xs text-muted-foreground mt-1">{t("admin.wildcardHint")}</p>
+          <p className="text-xs text-muted-foreground mt-1">{t("admin.privateDomainHint")}</p>
         </CardContent>
       </Card>
 
@@ -279,6 +298,7 @@ export default function AdminDomains() {
               <tr className="border-b text-left text-muted-foreground">
                 <th className="p-3 font-medium">{t("admin.domainCol")}</th>
                 <th className="p-3 font-medium">{t("admin.enabledCol")}</th>
+                <th className="p-3 font-medium">{t("admin.privateCol")}</th>
                 <th className="p-3 font-medium">{t("admin.addressCountCol")}</th>
                 <th className="p-3 font-medium">{t("admin.emailCountCol")}</th>
                 <th className="p-3 font-medium">{t("admin.dnsCol")}</th>
@@ -288,7 +308,7 @@ export default function AdminDomains() {
             <tbody className="divide-y">
               {domains.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-6 text-center text-muted-foreground">
+                  <td colSpan={7} className="p-6 text-center text-muted-foreground">
                     {t("admin.noDomainsConfigured")}
                   </td>
                 </tr>
@@ -300,6 +320,13 @@ export default function AdminDomains() {
                     <DomainState
                       enabled={d.enabled}
                       onToggle={(next) => handleToggle(d.domain, next)}
+                      t={t}
+                    />
+                  </td>
+                  <td className="p-3">
+                    <DomainPrivacy
+                      isPrivate={d.private}
+                      onToggle={(next) => handleTogglePrivate(d.domain, next)}
                       t={t}
                     />
                   </td>
@@ -336,8 +363,7 @@ export default function AdminDomains() {
 }
 
 // 域名的启用状态：停用后不能创建新地址，已有地址（未过期）照常收信与查看。
-function DomainState({
-  enabled,
+function DomainState({  enabled,
   onToggle,
   t,
 }: {
@@ -359,6 +385,35 @@ function DomainState({
         onClick={() => onToggle(!enabled)}
       >
         {enabled ? t("admin.domainDisable") : t("admin.domainEnable")}
+      </Button>
+    </div>
+  )
+}
+
+// 私密域名：不出现在公开域名列表，短效/长效邮箱都必须带 API Token 才能创建。
+function DomainPrivacy({
+  isPrivate,
+  onToggle,
+  t,
+}: {
+  isPrivate: boolean
+  onToggle: (next: boolean) => void
+  t: (key: string, vars?: Record<string, string | number>) => string
+}) {
+  return (
+    <div className="flex items-center gap-2">
+      {isPrivate ? (
+        <Badge variant="secondary">{t("admin.domainPrivate")}</Badge>
+      ) : (
+        <Badge variant="outline">{t("admin.domainPublic")}</Badge>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="h-7 text-xs"
+        onClick={() => onToggle(!isPrivate)}
+      >
+        {isPrivate ? t("admin.domainMakePublic") : t("admin.domainMakePrivate")}
       </Button>
     </div>
   )

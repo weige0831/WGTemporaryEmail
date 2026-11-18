@@ -1,7 +1,7 @@
-import type { Dict } from "./en"
+import type { DeepPartial, Dict } from "./en"
 
 // Русский
-export const extraRu: Partial<Dict> = {
+export const extraRu: DeepPartial<Dict> = {
   banner: {
     text: "Сейчас вы заходите через {host}. Рекомендуется использовать официальный домен:",
     goto: "Перейти",
@@ -437,7 +437,7 @@ export const extraRu: Partial<Dict> = {
 }
 
 // العربية
-export const extraAr: Partial<Dict> = {
+export const extraAr: DeepPartial<Dict> = {
   banner: {
     text: "أنت تتصفح حاليًا عبر {host}. يُنصح باستخدام النطاق الرسمي:",
     goto: "انتقال",

@@ -14,7 +14,7 @@ import { useI18n } from "@/lib/i18n"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ""
 
-type Method = "GET" | "POST" | "PUT" | "DELETE"
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE"
 
 interface ParamDef {
   name: string
@@ -42,6 +42,7 @@ const METHOD_STYLES: Record<Method, string> = {
   GET: "bg-green-500/15 text-green-600 dark:text-green-400 border-green-500/30",
   POST: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
   PUT: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
+  PATCH: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
   DELETE: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30",
 }
 
@@ -150,11 +151,22 @@ const USER_ENDPOINTS: Endpoint[] = [
     path: "/api/v1/api/addresses",
     descKey: "api.descCreatePermanentApi",
     params: [
-      { name: "X-API-Key", type: "header", placeholder: "integration API key (admin panel config)" },
+      { name: "X-API-Key", type: "header", placeholder: "scoped API token (permanent.create)" },
       { name: "username", type: "body", placeholder: "username (required)" },
       { name: "domain", type: "body", placeholder: "domain (optional, e.g. team.example.com)" },
     ],
-    curl: 'curl -X POST "BASE/api/v1/api/addresses" -H "X-API-Key: <integration key>"',
+    curl: 'curl -X POST "BASE/api/v1/api/addresses" -H "X-API-Key: <token>"',
+  },
+  {
+    method: "POST",
+    path: "/api/v1/api/temp-addresses",
+    descKey: "api.descCreateTempApi",
+    params: [
+      { name: "X-API-Key", type: "header", placeholder: "scoped API token (temp.create)" },
+      { name: "username", type: "body", placeholder: "username (optional)" },
+      { name: "domain", type: "body", placeholder: "domain (optional; required token also unlocks private domains)" },
+    ],
+    curl: 'curl -X POST "BASE/api/v1/api/temp-addresses" -H "X-API-Key: <token>"',
   },
   {
     method: "GET",
@@ -238,6 +250,21 @@ const ADMIN_ENDPOINTS: Endpoint[] = [
     curl: 'curl -X POST -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/tls/issue"',
   },
   { method: "GET", path: "/api/v1/admin/apikey/status", descKey: "api.descApiKeyStatus", params: [], curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/apikey/status"' },
+  { method: "GET", path: "/api/v1/admin/tokens", descKey: "api.descTokensList", params: [], curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/tokens"' },
+  {
+    method: "POST", path: "/api/v1/admin/tokens", descKey: "api.descTokensCreate",
+    params: [{ name: "body", type: "bodyText", placeholder: '{"name":"shop","scopes":["permanent.create"]}' }],
+    curl: 'curl -X POST "BASE/api/v1/admin/tokens" -H "Authorization: Bearer <admin.token>" -H "Content-Type: application/json" -d \'{"name":"shop","scopes":["permanent.create"]}\'',
+  },
+  {
+    method: "PATCH", path: "/api/v1/admin/tokens/{id}", descKey: "api.descTokensUpdate",
+    params: [
+      { name: "id", type: "path", placeholder: "token id" },
+      { name: "body", type: "bodyText", placeholder: '{"enabled":false}' },
+    ],
+    curl: 'curl -X PATCH "BASE/api/v1/admin/tokens/{id}" -H "Authorization: Bearer <admin.token>" -H "Content-Type: application/json" -d \'{"enabled":false}\'',
+  },
+  { method: "DELETE", path: "/api/v1/admin/tokens/{id}", descKey: "api.descTokensDelete", destructive: true, params: [{ name: "id", type: "path", placeholder: "token id" }], curl: 'curl -X DELETE "BASE/api/v1/admin/tokens/{id}" -H "Authorization: Bearer <admin.token>"' },
   { method: "GET", path: "/api/v1/admin/permanent-addresses", descKey: "api.descAdminPermanentList", params: [
       { name: "page", type: "query", placeholder: "page (default 1)" },
       { name: "per_page", type: "query", placeholder: "per_page (max 100)" },

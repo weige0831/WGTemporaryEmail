@@ -33,9 +33,16 @@ from app.cleanup import (
     get_storage_usage_bytes,
 )
 from app.routers.permanent import _create_permanent_address
+from app.api_tokens import (
+    ALL_SCOPES,
+    generate_api_token,
+    hash_token,
+    normalize_scopes,
+    token_prefix,
+)
 from app.config import reload_settings, settings
 from app.database import check_db_connection, get_db
-from app.models import Address, Attachment, Email, EmailRecipient
+from app.models import Address, ApiToken, Attachment, Email, EmailRecipient
 from app.rate_limit import ip_rate_limit
 from app.runtime_config import (
     RESTART_REQUIRED_KEYS,
@@ -60,6 +67,11 @@ from app.schemas.admin import (
     AdminEmailList,
     AdminPermanentAddressList,
     AdminPermanentStats,
+    ApiTokenCreateRequest,
+    ApiTokenCreated,
+    ApiTokenList,
+    ApiTokenSummary,
+    ApiTokenUpdateRequest,
     CleanupResult,
     DomainAddRequest,
     DomainBatchAddRequest,
@@ -107,6 +119,8 @@ def _compute_dashboard_stats(db) -> dict:
     now = datetime.utcnow()
     return {
         'domains': settings.DOMAINS,
+        'disabled_domains': settings.DISABLED_DOMAINS,
+        'private_domains': settings.PRIVATE_DOMAINS,
         'total_addresses': db.query(func.count(Address.id)).scalar() or 0,
         'active_addresses': db.query(func.count(Address.id)).filter(
             or_(Address.expires_at > now, Address.expires_at.is_(None))
@@ -309,6 +323,7 @@ def get_stats_overview(window: str = Query('7d'), db: Session = Depends(get_db))
     live.update({
         'domains': settings.DOMAINS,
         'disabled_domains': settings.DISABLED_DOMAINS,
+        'private_domains': settings.PRIVATE_DOMAINS,
         'db_ok': check_db_connection(),
         'uptime_seconds': round(time.time() - _START_TIME, 1),
         'max_storage_mb': settings.MAX_STORAGE_MB,
@@ -598,6 +613,7 @@ def delete_email(email_id: UUID, db: Session = Depends(get_db)):
 def list_domains(db: Session = Depends(get_db)):
     """List configured domains with usage counts."""
     disabled = set(settings.DISABLED_DOMAINS or [])
+    private = set(settings.PRIVATE_DOMAINS or [])
     result = []
     for domain in settings.DOMAINS:
         addresses, emails = _entry_counts(db, domain)
@@ -606,6 +622,7 @@ def list_domains(db: Session = Depends(get_db)):
             'address_count': addresses,
             'email_count': emails,
             'enabled': domain not in disabled,
+            'private': domain in private,
         })
     return {'domains': result}
 
@@ -843,12 +860,15 @@ def _split_domain_lines(value) -> list:
 
 
 @router.patch('/domains/{domain}')
-def set_domain_enabled(domain: str, request: DomainToggleRequest):
-    """Enable or disable a domain.
+def update_domain_state(domain: str, request: DomainToggleRequest):
+    """Enable/disable a domain and/or mark it private.
 
     Disabling only blocks *new* addresses: anything already created keeps
     working (and keeps receiving mail) until it expires, so a domain can be
     retired without cutting off its existing users.
+
+    A private domain is hidden from the public picker and accepts new
+    temporary and permanent mailboxes only with a scoped API token.
     """
     domain = _validate_domain_format(domain)
 
@@ -858,23 +878,39 @@ def set_domain_enabled(domain: str, request: DomainToggleRequest):
         raise HTTPException(status_code=404, detail=f'域名不存在: {domain}')
 
     disabled = [d for d in (config.get('disabled_domains') or []) if d in domains]
-    if request.enabled:
-        disabled = [d for d in disabled if d != domain]
-    elif domain not in disabled:
-        disabled.append(domain)
+    private = [d for d in (config.get('private_domains') or []) if d in domains]
+
+    if request.enabled is not None:
+        if request.enabled:
+            disabled = [d for d in disabled if d != domain]
+        elif domain not in disabled:
+            disabled.append(domain)
+
+    if request.private is not None:
+        if request.private:
+            if domain not in private:
+                private.append(domain)
+        else:
+            private = [d for d in private if d != domain]
 
     config['disabled_domains'] = disabled
+    config['private_domains'] = private
     _commit_config(config)
 
-    logger.info('Domain %s %s', domain, 'enabled' if request.enabled else 'disabled')
+    logger.info(
+        'Domain %s state: enabled=%s private=%s',
+        domain, domain not in disabled, domain in private,
+    )
     # Report what was written rather than what settings currently holds: the
     # two only differ if the hot reload failed, and the caller needs the truth
     # about the file either way.
     return {
         'domain': domain,
-        'enabled': request.enabled,
+        'enabled': domain not in disabled,
+        'private': domain in private,
         'domains': config['domains'],
         'disabled_domains': disabled,
+        'private_domains': private,
     }
 
 
@@ -893,6 +929,7 @@ def remove_domain(domain: str, db: Session = Depends(get_db)):
 
     config['domains'] = [d for d in domains if d != domain]
     config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
+    config['private_domains'] = [d for d in (config.get('private_domains') or []) if d != domain]
     _commit_config(config)
 
     affected = _entry_counts(db, domain)[0]
@@ -1207,7 +1244,9 @@ def create_permanent_address_admin(request: PermanentCreateRequest, db: Session 
     which is the only way to read the mailbox later - it is shown once here.
     """
     address = _create_permanent_address(
-        PermanentAddressCreate(username=request.username, domain=request.domain), db
+        PermanentAddressCreate(username=request.username, domain=request.domain),
+        db,
+        allow_private=True,
     )
     return {
         'id': address.id,
@@ -1276,3 +1315,115 @@ def apikey_regenerate():
     config.setdefault('integration', {})['api_key'] = new_key
     _commit_config(config)
     return {'api_key': new_key}
+
+
+# ============================================================================
+# Scoped API tokens (one per project)
+# ============================================================================
+
+_MAX_API_TOKENS = 100
+
+
+def _token_summary(row: ApiToken) -> dict:
+    return {
+        'id': row.id,
+        'name': row.name,
+        'prefix': row.token_prefix,
+        'scopes': list(row.scopes or []),
+        'enabled': bool(row.enabled),
+        'created_at': row.created_at,
+        'last_used_at': row.last_used_at,
+    }
+
+
+@router.get('/tokens', response_model=ApiTokenList)
+def list_api_tokens(db: Session = Depends(get_db)):
+    """List scoped tokens. Plaintext values and hashes are never returned."""
+    rows = db.query(ApiToken).order_by(ApiToken.created_at.desc()).all()
+    return {
+        'tokens': [_token_summary(row) for row in rows],
+        'legacy_configured': bool(settings.INTEGRATION_API_KEY),
+    }
+
+
+@router.post('/tokens', response_model=ApiTokenCreated, status_code=201)
+def create_api_token(request: ApiTokenCreateRequest, db: Session = Depends(get_db)):
+    """Create a token for one project. The plaintext is returned exactly once."""
+    name = (request.name or '').strip()
+    if not name or len(name) > 100:
+        raise HTTPException(status_code=400, detail='令牌名称需为 1-100 个字符')
+
+    unknown = [s for s in (request.scopes or []) if s not in ALL_SCOPES]
+    if unknown:
+        raise HTTPException(status_code=400, detail=f'未知的权限: {", ".join(unknown)}')
+    scopes = normalize_scopes(request.scopes)
+    if not scopes:
+        raise HTTPException(status_code=400, detail='至少需要选择一个权限')
+
+    if db.query(ApiToken).count() >= _MAX_API_TOKENS:
+        raise HTTPException(status_code=400, detail=f'令牌数量已达上限 ({_MAX_API_TOKENS})')
+
+    token = generate_api_token()
+    row = ApiToken(
+        name=name,
+        token_hash=hash_token(token),
+        token_prefix=token_prefix(token),
+        scopes=scopes,
+        enabled=True,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    logger.info('Created API token %s (%s) scopes=%s', row.id, name, scopes)
+    return {**_token_summary(row), 'token': token}
+
+
+@router.patch('/tokens/{token_id}', response_model=ApiTokenSummary)
+def update_api_token(
+    token_id: UUID,
+    request: ApiTokenUpdateRequest,
+    db: Session = Depends(get_db),
+):
+    """Rename, re-scope, enable or disable a token."""
+    if request.name is None and request.scopes is None and request.enabled is None:
+        raise HTTPException(status_code=400, detail='没有需要更新的字段')
+
+    row = db.query(ApiToken).filter(ApiToken.id == token_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail='令牌不存在')
+
+    if request.name is not None:
+        name = (request.name or '').strip()
+        if not name or len(name) > 100:
+            raise HTTPException(status_code=400, detail='令牌名称需为 1-100 个字符')
+        row.name = name
+
+    if request.scopes is not None:
+        unknown = [s for s in request.scopes if s not in ALL_SCOPES]
+        if unknown:
+            raise HTTPException(status_code=400, detail=f'未知的权限: {", ".join(unknown)}')
+        scopes = normalize_scopes(request.scopes)
+        if not scopes:
+            raise HTTPException(status_code=400, detail='至少需要选择一个权限')
+        row.scopes = scopes
+
+    if request.enabled is not None:
+        row.enabled = request.enabled
+
+    db.commit()
+    db.refresh(row)
+    logger.info('Updated API token %s: enabled=%s scopes=%s', row.id, row.enabled, row.scopes)
+    return _token_summary(row)
+
+
+@router.delete('/tokens/{token_id}', status_code=204)
+def delete_api_token(token_id: UUID, db: Session = Depends(get_db)):
+    """Revoke and delete a token. Requests using it start failing immediately."""
+    row = db.query(ApiToken).filter(ApiToken.id == token_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail='令牌不存在')
+    db.delete(row)
+    db.commit()
+    logger.info('Deleted API token %s (%s)', token_id, row.name)
+    return None

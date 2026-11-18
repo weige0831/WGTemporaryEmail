@@ -54,6 +54,9 @@ admin:
   （API 立即生效，MX 收信服务 ≤15 秒生效）。停用只拦截**新建**：该域名不能创建新地址，
   已创建的地址（未过期）照常收信、查看，直到到期，适合渐进下线一个域名。停用的域名会从
   用户端可选的域名列表里消失。
+  还可以把域名设为**私密**：私密域名不会出现在公开域名列表，短效和长效邮箱都必须携带
+  具备对应创建权限的 API 令牌（`X-API-Key`）才能创建；已有地址照常收信。私密与启用/停用
+  互相独立，可同时设置。
 - **系统配置**：查看当前配置（敏感信息脱敏），热更新白名单字段（含邮件服务器主机名、管理令牌）
 - **数据清理**：手动触发清理（过期地址 + 超出存储上限的最旧邮件）
 
@@ -97,16 +100,38 @@ admin:
 | GET | `/api/v1/admin/domains` | 域名列表（含用量统计） |
 | POST | `/api/v1/admin/domains` | 添加域名 |
 | DELETE | `/api/v1/admin/domains/{domain}` | 移除域名 |
-| PATCH | `/api/v1/admin/domains/{domain}` | 启用/停用域名（`{"enabled": false}`） |
+| PATCH | `/api/v1/admin/domains/{domain}` | 启用/停用/私密（`{"enabled": false}`、`{"private": true}`，可同时传） |
 | POST | `/api/v1/admin/domains/batch` | 批量导入（每行一个，可含 `check` 开关） |
+| GET | `/api/v1/admin/tokens` | 列出所有 API 令牌（不含明文与哈希） |
+| POST | `/api/v1/admin/tokens` | 创建令牌（`{"name": "...", "scopes": ["temp.create"]}`，明文仅返回一次） |
+| PATCH | `/api/v1/admin/tokens/{id}` | 重命名/调整权限/启用停用 |
+| DELETE | `/api/v1/admin/tokens/{id}` | 删除令牌（立即失效） |
 | GET | `/api/v1/admin/config` | 查看配置（脱敏） |
 | PUT | `/api/v1/admin/config` | 热更新白名单配置 |
 | POST | `/api/v1/admin/cleanup/run` | 立即执行过期地址清理 |
 
+## API 令牌（/admin/tokens）
+
+面板可以为不同项目分别签发 API 令牌，取代所有项目共用一个集成密钥：
+
+- 创建时填写项目名称，并勾选权限：**创建短效邮箱**（`temp.create`）和/或
+  **创建长效邮箱**（`permanent.create`）。令牌只能执行被勾选的操作。
+- 明文令牌只在创建时显示一次，数据库只保存 SHA-256 哈希；之后无法找回，只能重新创建。
+- 可以随时停用、重新启用或删除某个令牌，使用该令牌的请求会立即返回 401。
+- 调用方式：在 `X-API-Key` 请求头中携带令牌。
+  - 短效：`POST /api/v1/api/temp-addresses`，或在 `POST /api/v1/addresses` 时携带
+    `X-API-Key`（用于私密域名）。
+  - 长效：`POST /api/v1/api/addresses`，或在 `POST /api/v1/permanent-addresses` 时携带
+    `X-API-Key`（用于私密域名）。
+- 旧版 `integration.api_key` 仍然可用，并拥有两个创建权限，在令牌页面下方单独标注；
+  新项目建议使用独立令牌。
+
 ## 长效邮箱
 
-- 用户可在 `/mailbox` 自助创建长效邮箱（无需密钥，按 IP 限流）；外部系统用
+- 用户可在 `/mailbox` 自助创建长效邮箱（公开域名无需密钥，按 IP 限流）；外部系统用
   `POST /api/v1/api/addresses` + `X-API-Key` 创建。
+- 私密域名的长效邮箱必须携带具备 `permanent.create` 权限的令牌；短效邮箱同样必须携带
+  `temp.create` 权限的令牌。
 - 地址永久保留，邮件按「系统配置 → 长效邮箱邮件保留天数」自动清理（默认 30 天，
   配置键 `tempmail.permanent_email_retention_days`，该值可在面板修改）。
 - 地址管理页对长效邮箱显示「长效」徽章与「永不过期」，普通临时地址仍显示剩余有效期。

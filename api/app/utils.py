@@ -68,24 +68,35 @@ def valid_domain_syntax(domain: str) -> bool:
     return bool(domain) and len(domain) <= 253 and bool(_DOMAIN_SYNTAX.match(domain))
 
 
-def enabled_domains() -> List[str]:
+def is_private_domain(entry: str) -> bool:
+    """Whether a configured entry is private (token-only creation)."""
+    return entry in (getattr(settings, 'PRIVATE_DOMAINS', None) or [])
+
+
+def enabled_domains(include_private: bool = False) -> List[str]:
     """Domain entries on which a new address may be created.
 
     Wildcard entries are returned as patterns ("*.jsip.us"): the caller picks
     the concrete sub-domain. A disabled entry still serves its existing
-    addresses, it just cannot be used for new ones.
+    addresses, it just cannot be used for new ones. Private entries are hidden
+    from the public picker unless the caller explicitly asks for them (the
+    creation routes do that only after validating an API token).
     """
     disabled = set(getattr(settings, 'DISABLED_DOMAINS', None) or [])
-    return [d for d in settings.DOMAINS if d not in disabled]
+    private = set(getattr(settings, 'PRIVATE_DOMAINS', None) or [])
+    return [
+        d for d in settings.DOMAINS
+        if d not in disabled and (include_private or d not in private)
+    ]
 
 
-def default_domain() -> str:
+def default_domain(include_private: bool = False) -> str:
     """The domain used when the caller does not pick one.
 
     Exact entries win: a wildcard cannot be used verbatim, so a wildcard-only
     configuration gets a generated sub-domain instead.
     """
-    domains = enabled_domains()
+    domains = enabled_domains(include_private=include_private)
     for entry in domains:
         if not is_wildcard_domain(entry):
             return entry
@@ -93,6 +104,14 @@ def default_domain() -> str:
         chars = string.ascii_lowercase + string.digits
         label = ''.join(secrets.choice(chars) for _ in range(6))
         return f'{label}.{wildcard_base(domains[0])}'
+    if getattr(settings, 'PRIVATE_DOMAINS', None):
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "No public domains are enabled for new addresses; "
+                "an API key is required for private domains"
+            ),
+        )
     raise HTTPException(
         status_code=503,
         detail="No domains are currently enabled for new addresses",
@@ -171,15 +190,21 @@ def validate_username(username: str) -> None:
         )
 
 
-def validate_domain(domain: str) -> None:
+def validate_domain(domain: str, allow_private: bool = False) -> str:
     """
     Validate that domain is in the configured domains list.
 
     Args:
         domain: Domain to validate
+        allow_private: True when the request was authenticated with an API
+            token that may create addresses on private domains
+
+    Returns:
+        The matching configured entry (exact name or wildcard pattern)
 
     Raises:
-        HTTPException: If domain is not configured on server
+        HTTPException: If domain is not configured, disabled, or private and
+            no token was supplied
     """
     if not settings.DOMAINS:
         raise HTTPException(
@@ -206,6 +231,14 @@ def validate_domain(domain: str) -> None:
             status_code=403,
             detail=f"Domain '{entry}' is disabled for new addresses"
         )
+
+    if is_private_domain(entry) and not allow_private:
+        raise HTTPException(
+            status_code=401,
+            detail=f"Domain '{entry}' is private; supply a valid X-API-Key"
+        )
+
+    return entry
 
 
 # ============================================================================

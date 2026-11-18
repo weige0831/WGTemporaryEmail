@@ -64,6 +64,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError(res.status, detail)
   }
 
+  if (res.status === 204) {
+    return undefined as T
+  }
+
   return res.json()
 }
 
@@ -198,6 +202,7 @@ export interface StatsOverview {
     emails_24h: number
     domains: string[]
     disabled_domains: string[]
+    private_domains: string[]
     db_ok: boolean
     uptime_seconds: number
     max_storage_mb: number
@@ -224,6 +229,9 @@ export interface DomainStats {
   // A disabled domain cannot be used for new addresses; existing ones keep
   // working.
   enabled: boolean
+  // A private domain is hidden from the public picker and requires a scoped
+  // API token for new temporary and permanent mailboxes.
+  private: boolean
 }
 
 export interface DomainBatchResult {
@@ -241,6 +249,21 @@ export interface CleanupResult {
   retention_deleted_emails: number
   storage_bytes_before: number
   storage_bytes_after: number
+}
+
+export interface ApiTokenSummary {
+  id: string
+  name: string
+  prefix: string
+  scopes: string[]
+  enabled: boolean
+  created_at: string
+  last_used_at: string | null
+}
+
+export interface ApiTokenCreated extends ApiTokenSummary {
+  // Returned exactly once by the create endpoint.
+  token: string
 }
 
 export interface TlsStatus {
@@ -306,12 +329,28 @@ export const adminApi = {
   setDomainEnabled(domain: string, enabled: boolean): Promise<{
     domain: string
     enabled: boolean
+    private: boolean
     domains: string[]
     disabled_domains: string[]
+    private_domains: string[]
   }> {
     return request(`/api/v1/admin/domains/${encodeURIComponent(domain)}`, {
       method: 'PATCH',
       body: JSON.stringify({ enabled }),
+    })
+  },
+
+  setDomainPrivate(domain: string, isPrivate: boolean): Promise<{
+    domain: string
+    enabled: boolean
+    private: boolean
+    domains: string[]
+    disabled_domains: string[]
+    private_domains: string[]
+  }> {
+    return request(`/api/v1/admin/domains/${encodeURIComponent(domain)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ private: isPrivate }),
     })
   },
 
@@ -404,6 +443,28 @@ export const adminApi = {
 
   regenerateApiKey(): Promise<{ api_key: string }> {
     return request('/api/v1/admin/apikey/regenerate', { method: 'POST' })
+  },
+
+  listTokens(): Promise<{ tokens: ApiTokenSummary[]; legacy_configured: boolean }> {
+    return request('/api/v1/admin/tokens')
+  },
+
+  createToken(name: string, scopes: string[]): Promise<ApiTokenCreated> {
+    return request('/api/v1/admin/tokens', {
+      method: 'POST',
+      body: JSON.stringify({ name, scopes }),
+    })
+  },
+
+  updateToken(id: string, patch: { name?: string; scopes?: string[]; enabled?: boolean }): Promise<ApiTokenSummary> {
+    return request(`/api/v1/admin/tokens/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    })
+  },
+
+  deleteToken(id: string): Promise<void> {
+    return request(`/api/v1/admin/tokens/${id}`, { method: 'DELETE' })
   },
 }
 

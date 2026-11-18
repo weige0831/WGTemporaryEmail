@@ -4,6 +4,39 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-11-18
+
+### Added - per-project API tokens and private domains
+
+- **Multiple scoped API tokens** (admin panel → API Tokens). Each token belongs to
+  one project and allows only `temp.create` and/or `permanent.create`. Tokens are
+  stored as SHA-256 hashes, shown once on creation, and can be disabled or
+  deleted individually; changes take effect on the next request.
+- **Token-authenticated temporary creation**: `POST /api/v1/api/temp-addresses`
+  (`X-API-Key`, `temp.create`). `POST /api/v1/addresses` also accepts
+  `X-API-Key` and requires it on private domains.
+- **Permanent creation tokens**: `POST /api/v1/api/addresses` now accepts any
+  token with `permanent.create`. The legacy `integration.api_key` still works
+  with both scopes and is shown as the legacy integration key.
+- **Private domains**: toggle 私密/公开 in Domain Management. Private domains
+  are excluded from the public `GET /api/v1/domains` list; temporary and
+  permanent creation require a token with the matching scope. Enabled/disabled
+  and private are independent.
+- New admin endpoints: `GET/POST /api/v1/admin/tokens` and
+  `PATCH/DELETE /api/v1/admin/tokens/{id}`.
+- Migration `005_api_tokens.sql` (also in `db/init/schema.sql`).
+
+### Changed
+
+- The admin config page still manages the legacy integration key; new projects
+  should use the API Tokens page.
+- The built-in API documentation includes the new temporary endpoint and token
+  management endpoints.
+- Extra i18n dictionaries use a deep-partial type, so a newly added English key
+  falls back to English in languages that have not translated it yet.
+
+Tests: 258 backend tests, full Go suite, and the static frontend export build.
+
 ## [1.4.1] - 2026-11-17
 
 ### Security - fixes from the project audit

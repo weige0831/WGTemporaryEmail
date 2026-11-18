@@ -29,6 +29,11 @@ class Config:
         # domain safe to retire gradually.
         disabled = [str(d).strip().lower() for d in (config.get('disabled_domains') or [])]
         self.DISABLED_DOMAINS: List[str] = [d for d in disabled if d in self.DOMAINS]
+        # Subset of DOMAINS that is not advertised publicly and only accepts
+        # new addresses when a scoped API token is supplied. Existing addresses
+        # keep receiving mail, like disabled domains.
+        private = [str(d).strip().lower() for d in (config.get('private_domains') or [])]
+        self.PRIVATE_DOMAINS: List[str] = [d for d in private if d in self.DOMAINS]
 
         # Admin
         admin_config = config.get('admin', {})
@@ -199,6 +204,7 @@ def create_test_config() -> Config:
     # Set minimal test values
     config.DOMAINS = ['tempmail.example.com']
     config.DISABLED_DOMAINS = []
+    config.PRIVATE_DOMAINS = []
     config.STATS_CACHE_SECONDS = 0
     config.ADMIN_TOKEN = 'test-admin-token'
     config.SETUP_INITIALIZED = True

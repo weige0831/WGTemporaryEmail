@@ -1,6 +1,6 @@
 """Pydantic schemas for the admin API"""
 
-from pydantic import BaseModel, EmailStr, field_serializer
+from pydantic import BaseModel, EmailStr, field_serializer, model_validator
 from datetime import datetime
 from typing import Optional, List, Union
 from uuid import UUID
@@ -152,10 +152,63 @@ class DomainStats(BaseModel):
     # A disabled domain still serves its existing addresses but cannot be used
     # to create new ones.
     enabled: bool = True
+    # A private domain is hidden from the public picker and requires a scoped
+    # API token for both temporary and permanent creation.
+    private: bool = False
 
 
 class DomainToggleRequest(BaseModel):
+    """Update either the enabled state or the private flag (or both)."""
+
+    enabled: Optional[bool] = None
+    private: Optional[bool] = None
+
+    @model_validator(mode='after')
+    def _at_least_one(self):
+        if self.enabled is None and self.private is None:
+            raise ValueError('enabled or private is required')
+        return self
+
+
+class ApiTokenCreateRequest(BaseModel):
+    """Create a scoped token. The plaintext is returned only once."""
+
+    name: str
+    scopes: List[str]
+
+
+class ApiTokenUpdateRequest(BaseModel):
+    """Rename, re-scope or enable/disable an existing token."""
+
+    name: Optional[str] = None
+    scopes: Optional[List[str]] = None
+    enabled: Optional[bool] = None
+
+
+class ApiTokenSummary(BaseModel):
+    id: UUID
+    name: str
+    prefix: str
+    scopes: List[str]
     enabled: bool
+    created_at: datetime
+    last_used_at: Optional[datetime] = None
+
+    @field_serializer('created_at', 'last_used_at')
+    def serialize_dt(self, dt: datetime, _info):
+        return _serialize_dt(dt, _info) if dt else None
+
+
+class ApiTokenCreated(ApiTokenSummary):
+    # Shown once at creation; never retrievable again.
+    token: str
+
+
+class ApiTokenList(BaseModel):
+    tokens: List[ApiTokenSummary]
+    # The config.yaml integration key still exists for compatibility and has
+    # both create scopes. The panel shows it as a read-only legacy entry.
+    legacy_configured: bool = False
 
 
 class DomainCheckResult(BaseModel):

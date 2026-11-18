@@ -17,11 +17,11 @@ const useIsomorphicLayoutEffect = typeof window !== "undefined" ? useLayoutEffec
 // majority of visitors) ship in the initial bundle. The other fourteen
 // dictionaries are imported on demand: all sixteen together weigh ~210 KB
 // gzipped, which used to be downloaded on every first visit.
-import { en, type Dict } from "./en"
+import { en, type DeepPartial, type Dict } from "./en"
 import { zhCN } from "./zh-CN"
 import { extraZhCN } from "./extra-zh"
 
-function deepMerge(base: Partial<Dict>, extra?: Partial<Dict>): Partial<Dict> {
+function deepMerge(base: Partial<Dict>, extra?: DeepPartial<Dict>): Partial<Dict> {
   const out: Record<string, unknown> = { ...base }
   for (const [k, v] of Object.entries(extra ?? {})) {
     if (v && typeof v === "object" && !Array.isArray(v)) {
@@ -40,7 +40,7 @@ export const DICTS: Record<string, Partial<Dict>> = {
 
 // Languages loaded on demand. Each loader returns the base dictionary and the
 // extra (admin/setup/api) section, both merged when it arrives.
-const LAZY_DICTS: Record<string, () => Promise<[Partial<Dict>, Partial<Dict> | undefined]>> = {
+const LAZY_DICTS: Record<string, () => Promise<[Partial<Dict>, DeepPartial<Dict> | undefined]>> = {
   "zh-TW": () =>
     Promise.all([import("./zh-TW"), import("./extra-zh")]).then(([b, e]) => [b.zhTW, e.extraZhTW]),
   ja: () =>

@@ -219,6 +219,30 @@ CREATE TABLE stats_daily (
 
 COMMENT ON TABLE stats_daily IS 'Per-day activity counters (UTC); survives cleanup deletes';
 
+-- ============================================================================
+-- Table: api_tokens
+-- Scoped tokens for external projects. The single legacy integration key in
+-- config.yaml stays supported, but these can be revoked individually and are
+-- limited to the scopes they were issued for. Only hashes are stored.
+-- ============================================================================
+CREATE TABLE api_tokens (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(100) NOT NULL,
+    token_hash VARCHAR(64) NOT NULL UNIQUE,
+    token_prefix VARCHAR(16) NOT NULL,
+    scopes JSON NOT NULL DEFAULT '[]'::json,
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMP
+);
+
+CREATE INDEX idx_api_tokens_hash ON api_tokens(token_hash);
+CREATE INDEX idx_api_tokens_enabled ON api_tokens(enabled);
+
+COMMENT ON TABLE api_tokens IS 'Scoped API tokens (hashed) for external projects';
+COMMENT ON COLUMN api_tokens.token_hash IS 'SHA-256 of the plaintext token; plaintext is never stored';
+COMMENT ON COLUMN api_tokens.scopes IS 'Allowed operations, e.g. ["temp.create", "permanent.create"]';
+
 -- Stats view for monitoring
 CREATE OR REPLACE VIEW tempmail_stats AS
 SELECT

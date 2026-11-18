@@ -42,6 +42,7 @@ Full API documentation with interactive examples:
 - **Token-based auth** - No user registration required
 - **Custom usernames** - Choose your own email username or use random generation
 - **Multi-domain** - Configure and select from multiple domains
+- **Scoped API tokens** - One token per project, limited to temporary and/or permanent creation; private domains are token-only
 - **Auto-expiration** - Addresses expire after 24h (configurable)
 - **Username reuse** - Expired usernames become available again
 - **Full MIME support** - HTML, plain text, attachments
@@ -94,6 +95,42 @@ curl -X POST http://localhost:8000/api/v1/addresses \
   -H "Content-Type: application/json" \
   -d '{"domain": "mail.example.org"}'
 ```
+
+### Private Domains and Scoped API Tokens
+
+A domain can be marked **private** in the admin panel (域名管理 → 设为私密). Private
+domains are omitted from `GET /api/v1/domains` and cannot be used anonymously: both
+temporary and permanent mailboxes require a scoped API token in the `X-API-Key`
+header.
+
+Create one token per project under **Admin → API Tokens**. Each token gets one or
+both scopes:
+
+| Scope | Allows |
+|---|---|
+| `temp.create` | `POST /api/v1/api/temp-addresses`, and `POST /api/v1/addresses` with `X-API-Key` |
+| `permanent.create` | `POST /api/v1/api/addresses`, and `POST /api/v1/permanent-addresses` with `X-API-Key` |
+
+The plaintext token is shown once at creation; only its SHA-256 hash is stored.
+Disable or delete a token at any time - the next request using it fails with 401.
+
+```bash
+# Temporary address (public or private domain)
+curl -X POST https://mail.example.com/api/v1/api/temp-addresses \
+  -H "X-API-Key: tms_..." \
+  -H "Content-Type: application/json" \
+  -d '{"domain": "team.example.com"}'
+
+# Permanent mailbox
+curl -X POST https://mail.example.com/api/v1/api/addresses \
+  -H "X-API-Key: tms_..." \
+  -H "Content-Type: application/json" \
+  -d '{"username": "project-mailbox", "domain": "team.example.com"}'
+```
+
+The legacy single `integration.api_key` in `config.yaml` keeps working with both
+scopes for backward compatibility; it is listed in the admin panel as the legacy
+integration key.
 
 ### Expired Username Reuse
 

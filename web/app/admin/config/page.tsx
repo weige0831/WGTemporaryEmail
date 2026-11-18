@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Save, RefreshCw, KeyRound, ShieldCheck, Copy } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -479,6 +480,12 @@ export default function AdminConfig() {
                 <KeyRound className="h-4 w-4 mr-2" />
                 {t("admin.apiKeyRegenerate")}
               </Button>
+              <Link
+                href="/admin/tokens"
+                className="block text-xs text-primary hover:underline"
+              >
+                {t("admin.apiTokensManageLink")}
+              </Link>
               {apiKeyNew && (
                 <div className="border rounded-md p-3 space-y-2 bg-primary/5">
                   <p className="text-xs text-destructive">{t("admin.apiKeyNew")}</p>

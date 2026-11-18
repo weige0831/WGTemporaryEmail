@@ -147,7 +147,7 @@ docker compose down -v   # -v deletes all mail data
 
 ```bash
 git pull
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
+docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/005_api_tokens.sql
 docker compose build
 docker compose up -d --force-recreate
 ```

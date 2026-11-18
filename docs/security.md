@@ -49,11 +49,16 @@
 | --- | --- |
 | `POST /api/v1/addresses` | 50 次/分钟/IP（可配置） |
 | `POST /api/v1/permanent-addresses` | 20 次/分钟/IP（可配置） |
-| `POST /api/v1/api/addresses`（需 X-API-Key） | **默认不限制**（可用 `api_create_per_minute` 开启，或依赖 `max_permanent_addresses` 控制总量） |
+| `POST /api/v1/api/addresses`（需 X-API-Key，`permanent.create`） | **默认不限制**（可用 `api_create_per_minute` 开启，或依赖 `max_permanent_addresses` 控制总量） |
+| `POST /api/v1/api/temp-addresses`（需 X-API-Key，`temp.create`） | **默认不限制**（可用 `api_create_per_minute` 开启；地址到期后由清理任务删除） |
 | `POST /api/v1/setup/complete` | 5 次/分钟/IP |
 | `/api/v1/admin/*` | 120 次/分钟/IP（可配置） |
 | `/api/v1/{token}/*`（读取/下载） | 300 次/分钟/IP（可配置） |
 | nginx 边缘限流 | `/api/` 120 次/分钟，`/api/v1/setup/` 与 `/api/v1/admin/` 30 次/分钟 |
+
+API 令牌按项目独立签发（管理面板 → API 令牌），每个令牌只有勾选的创建权限；数据库只保存
+SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在公开域名列表，短效与长效创建都
+必须携带具备对应权限的令牌。令牌可随时停用或删除，下一次请求立即失效。
 
 ## 首次安装的抢注防护
 

@@ -131,7 +131,7 @@ docker compose down -v   # -v 会删除所有邮件数据
 
 ```bash
 git pull
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
+docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/005_api_tokens.sql
 docker compose build
 docker compose up -d --force-recreate
 ```

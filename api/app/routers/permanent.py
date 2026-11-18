@@ -6,17 +6,17 @@ by the background cleanup loop.
 
 - POST /api/v1/permanent-addresses  public creation from the web UI
   (rate-limited, no auth)
-- POST /api/v1/api/addresses         programmatic creation, requires the
-  integration API key in the X-API-Key header
+- POST /api/v1/api/addresses         programmatic creation, requires an API
+  token with the permanent.create scope in the X-API-Key header (the legacy
+  integration.api_key also works)
 """
-
-import hmac
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from sqlalchemy.orm import Session
 from datetime import datetime
 from typing import Optional
 
+from app.api_tokens import SCOPE_PERMANENT_CREATE, require_scope, resolve_token
 from app.database import get_db
 from app.models import Address
 from app.rate_limit import ip_rate_limit
@@ -31,14 +31,17 @@ public_create_rate_limit = ip_rate_limit(limit=20, window_seconds=60, scope='per
 api_create_rate_limit = ip_rate_limit(limit=0, window_seconds=60, scope='permanent_create_api', setting_name='RL_API_CREATE')
 
 
-def _create_permanent_address(request: PermanentAddressCreate, db: Session) -> Address:
+def _create_permanent_address(
+    request: PermanentAddressCreate, db: Session, allow_private: bool = False
+) -> Address:
     """Shared creation logic. Raises HTTPException on conflicts."""
     domain = request.domain
     if domain is None:
-        domain = default_domain()
+        domain = default_domain(include_private=allow_private)
     else:
         # Handles exact domains and wildcard entries ("*.example.com").
-        validate_domain(domain)
+        domain = (domain or '').strip().lower().rstrip('.')
+        validate_domain(domain, allow_private=allow_private)
 
     # Optional cap: without it the public endpoint can create mailboxes (kept
     # forever) without limit. 0 disables the cap.
@@ -97,11 +100,19 @@ def _create_permanent_address(request: PermanentAddressCreate, db: Session) -> A
 @router.post('/permanent-addresses', response_model=PermanentAddressResponse)
 def create_permanent_address_public(
     request: PermanentAddressCreate,
+    x_api_key: Optional[str] = Header(None),
     db: Session = Depends(get_db),
     _: None = Depends(public_create_rate_limit),
 ):
-    """Create a permanent mailbox from the web UI (no auth, rate-limited)."""
-    return _create_permanent_address(request, db)
+    """Create a permanent mailbox from the web UI (no auth, rate-limited).
+
+    Public domains work anonymously. Private domains require an X-API-Key with
+    the `permanent.create` scope.
+    """
+    identity = resolve_token(db, x_api_key)
+    if identity is not None:
+        require_scope(identity, SCOPE_PERMANENT_CREATE)
+    return _create_permanent_address(request, db, allow_private=identity is not None)
 
 
 @router.post('/api/addresses', response_model=PermanentAddressResponse)
@@ -113,16 +124,9 @@ def create_permanent_address_api(
 ):
     """Create a permanent mailbox via the integration API.
 
-    Requires the integration API key (managed in the admin panel) in the
-    X-API-Key header.
+    Requires an X-API-Key with the `permanent.create` scope. Both the legacy
+    integration key and tokens created in the admin panel are accepted.
     """
-    expected = settings.INTEGRATION_API_KEY
-    if not expected:
-        raise HTTPException(
-            status_code=503,
-            detail='Integration API key not configured - generate one in the admin panel',
-        )
-    if not x_api_key or not hmac.compare_digest(x_api_key.encode('utf-8'), expected.encode('utf-8')):
-        raise HTTPException(status_code=401, detail='Invalid X-API-Key')
-
-    return _create_permanent_address(request, db)
+    identity = resolve_token(db, x_api_key, required=True)
+    require_scope(identity, SCOPE_PERMANENT_CREATE)
+    return _create_permanent_address(request, db, allow_private=True)

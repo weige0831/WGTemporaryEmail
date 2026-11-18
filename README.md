@@ -114,13 +114,13 @@ Admin panel → 功能开关 → **允许通过 IP / 其他域名访问用户面
 ```bash
 cd WGTemporaryEmail
 git pull
-docker compose build
-docker compose up -d --fo
-Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`.
-rce-recreate
 # apply database migrations (idempotent; only needed when upgrading an existing install)
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
+docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/005_api_tokens.sql
+docker compose build
+docker compose up -d --force-recreate
 ```
+
+Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`.
 
 ### Uninstall
 
@@ -135,8 +135,11 @@ docker compose down -v   # -v also deletes all mail data
 Besides auto-expiring temporary addresses the service offers **permanent mailboxes**: the address is kept forever, while its emails are deleted after the retention period (`tempmail.permanent_email_retention_days`, default 30 days).
 
 - **Web**: `/mailbox` - pick a username, save the access token, then sign in with that token from any device. The inbox behaves like the temporary one (search, auto-refresh, HTML/plain, attachments, raw download).
-- **API (authenticated)**: `POST /api/v1/api/addresses` with header `X-API-Key: <integration key>` and body `{"username": "...", "domain": "..."}`.
-- **Integration key**: admin panel -> System config -> **Integration API key** (check status / regenerate; shown only once).
+- **API (authenticated)**: create a scoped token under admin panel -> **API Tokens** (`temp.create` / `permanent.create`) and send it as `X-API-Key`.
+  - temporary: `POST /api/v1/api/temp-addresses`
+  - permanent: `POST /api/v1/api/addresses` with body `{"username": "...", "domain": "..."}`
+- **Private domains**: mark a domain private in 域名管理; it disappears from `/api/v1/domains` and both temporary and permanent creation require a token with the matching scope.
+- **Legacy key**: admin panel -> System config -> **Integration API key** keeps working with both create scopes for existing integrations.
 - Creating mailboxes on the website itself needs no key and is rate limited per IP.
 
 ## Backup & restore
@@ -154,8 +157,11 @@ Besides auto-expiring temporary addresses the service offers **permanent mailbox
 Besides auto-expiring temporary addresses the service offers **permanent mailboxes**: the address is kept forever, while its emails are deleted after the retention period (`tempmail.permanent_email_retention_days`, default 30 days).
 
 - **Web**: `/mailbox` - pick a username, save the access token, then sign in with that token from any device. The inbox behaves like the temporary one (search, auto-refresh, HTML/plain, attachments, raw download).
-- **API (authenticated)**: `POST /api/v1/api/addresses` with header `X-API-Key: <integration key>` and body `{"username": "...", "domain": "..."}`.
-- **Integration key**: admin panel -> System config -> **Integration API key** (check status / regenerate; shown only once).
+- **API (authenticated)**: create a scoped token under admin panel -> **API Tokens** (`temp.create` / `permanent.create`) and send it as `X-API-Key`.
+  - temporary: `POST /api/v1/api/temp-addresses`
+  - permanent: `POST /api/v1/api/addresses` with body `{"username": "...", "domain": "..."}`
+- **Private domains**: mark a domain private in 域名管理; it disappears from `/api/v1/domains` and both temporary and permanent creation require a token with the matching scope.
+- **Legacy key**: admin panel -> System config -> **Integration API key** keeps working with both create scopes for existing integrations.
 - Creating mailboxes on the website itself needs no key and is rate limited per IP.
 
 ## Backup & restore

@@ -144,8 +144,10 @@ class TestAdminToggle:
         assert body == {
             'domain': 'second.example.com',
             'enabled': False,
+            'private': False,
             'domains': ['tempmail.example.com', 'second.example.com'],
             'disabled_domains': ['second.example.com'],
+            'private_domains': [],
         }
 
     def test_disabling_twice_does_not_duplicate(self, client, config_file, two_domains):

@@ -1,7 +1,7 @@
-import type { Dict } from "./en"
+import type { DeepPartial, Dict } from "./en"
 
 // हिन्दी
-export const extraHi: Partial<Dict> = {
+export const extraHi: DeepPartial<Dict> = {
   banner: {
     text: "आप अभी {host} से एक्सेस कर रहे हैं। आधिकारिक डोमेन उपयोग करने की सलाह:",
     goto: "जाएँ",
@@ -437,7 +437,7 @@ export const extraHi: Partial<Dict> = {
 }
 
 // Italiano
-export const extraIt: Partial<Dict> = {
+export const extraIt: DeepPartial<Dict> = {
   banner: {
     text: "Stai accedendo tramite {host}. Si consiglia di usare il dominio ufficiale:",
     goto: "Vai",

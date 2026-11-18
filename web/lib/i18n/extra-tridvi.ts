@@ -1,7 +1,7 @@
-import type { Dict } from "./en"
+import type { DeepPartial, Dict } from "./en"
 
 // Türkçe
-export const extraTr: Partial<Dict> = {
+export const extraTr: DeepPartial<Dict> = {
   banner: {
     text: "Şu anda {host} üzerinden erişiyorsunuz. Resmî alan adı önerilir:",
     goto: "Git",
@@ -437,7 +437,7 @@ export const extraTr: Partial<Dict> = {
 }
 
 // Bahasa Indonesia
-export const extraId: Partial<Dict> = {
+export const extraId: DeepPartial<Dict> = {
   banner: {
     text: "Anda sedang mengakses lewat {host}. Disarankan memakai domain resmi:",
     goto: "Buka",
@@ -873,7 +873,7 @@ export const extraId: Partial<Dict> = {
 }
 
 // Tiếng Việt
-export const extraVi: Partial<Dict> = {
+export const extraVi: DeepPartial<Dict> = {
   banner: {
     text: "Bạn đang truy cập qua {host}. Nên dùng tên miền chính thức:",
     goto: "Đến",
