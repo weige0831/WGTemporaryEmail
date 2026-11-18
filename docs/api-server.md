@@ -108,14 +108,14 @@ both scopes:
 
 | Scope | Allows |
 |---|---|
-| `temp.create` | `POST /api/v1/api/temp-addresses`, and `POST /api/v1/addresses` with `X-API-Key` |
+| `temp.create` | `POST /api/v1/api/temp-addresses` (optional on public domains, required for private ones), and `POST /api/v1/addresses` with `X-API-Key` |
 | `permanent.create` | `POST /api/v1/api/addresses`, and `POST /api/v1/permanent-addresses` with `X-API-Key` |
 
 The plaintext token is shown once at creation; only its SHA-256 hash is stored.
 Disable or delete a token at any time - the next request using it fails with 401.
 
 ```bash
-# Temporary address (public or private domain)
+# Temporary address (token required only for private domains)
 curl -X POST https://mail.example.com/api/v1/api/temp-addresses \
   -H "X-API-Key: tms_..." \
   -H "Content-Type: application/json" \

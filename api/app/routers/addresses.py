@@ -160,19 +160,21 @@ def create_temp_address_api(
     db: Session = Depends(get_db),
     _: None = Depends(api_temp_create_rate_limit),
 ):
-    """Create a temporary address with a scoped API token (`temp.create`).
+    """Create a temporary address; the token is optional for public domains.
 
-    Works for public and private domains. This is the programmatic equivalent
-    of POST /api/v1/addresses for projects that need token-only creation.
+    Public domains behave like POST /api/v1/addresses. A scoped token with
+    `temp.create` is required only for private domains (and, when supplied, is
+    validated on public domains too).
     """
-    identity = resolve_token(db, x_api_key, required=True)
-    require_scope(identity, SCOPE_TEMP_CREATE)
+    identity = resolve_token(db, x_api_key)
+    if identity is not None:
+        require_scope(identity, SCOPE_TEMP_CREATE)
 
     domain = request.domain
     if domain is None:
-        domain = default_domain(include_private=True)
+        domain = default_domain(include_private=identity is not None)
     else:
         domain = (domain or '').strip().lower().rstrip('.')
-        validate_domain(domain, allow_private=True)
+        validate_domain(domain, allow_private=identity is not None)
 
     return _create_temp_address(request, db, domain)

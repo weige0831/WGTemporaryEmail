@@ -162,7 +162,7 @@ const USER_ENDPOINTS: Endpoint[] = [
     path: "/api/v1/api/temp-addresses",
     descKey: "api.descCreateTempApi",
     params: [
-      { name: "X-API-Key", type: "header", placeholder: "scoped API token (temp.create)" },
+      { name: "X-API-Key", type: "header", placeholder: "optional; required for private domains (temp.create)" },
       { name: "username", type: "body", placeholder: "username (optional)" },
       { name: "domain", type: "body", placeholder: "domain (optional; required token also unlocks private domains)" },
     ],

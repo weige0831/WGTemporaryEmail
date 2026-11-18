@@ -56,7 +56,7 @@ CYRILLIC = re.compile("[\u0400-\u04ff]")
 # Strings that are identical in several languages by design, not because a
 # block was copied: Spanish and Portuguese share these TLS terms, and
 # "Panel HTTPS: https://{host}" reads the same in en/es/de/tr/id.
-SAME_BY_DESIGN = {"tlsTitle", "tlsIssueBtn", "httpsUrl"}
+SAME_BY_DESIGN = {"tlsTitle", "tlsIssueBtn", "httpsUrl", "scopePermanentCreateHint"}
 
 
 def parse_blocks(path, langs):
@@ -67,7 +67,7 @@ def parse_blocks(path, langs):
     # "export const extra...".
     block = -1 if path.startswith("lib/i18n/extra-") else 0
     for i, line in enumerate(lines):
-        if re.match(r"^export const extra\w+: Partial<Dict> = \{$", line):
+        if re.match(r"^export const extra\w+: (?:Deep)?Partial<Dict> = \{$", line):
             block += 1
             continue
         if not 0 <= block < len(langs):
@@ -93,6 +93,8 @@ def main() -> int:
             for key, value in entries.items():
                 values[key][lang] = (value, path)
                 if key.lower().endswith("placeholder"):
+                    continue
+                if key in SAME_BY_DESIGN:
                     continue
                 if lang == "zh-CN":
                     bad = [c for c in value if c in TRAD_ONLY]

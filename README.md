@@ -122,6 +122,8 @@ docker compose up -d --force-recreate
 
 Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`.
 
+On a small VPS, build the frontend on your workstation (`cd web && npm run build`) and deploy `web/out` with the prebuilt override (`docker-compose.prebuilt.yml`); see [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
+
 ### Uninstall
 
 ```bash

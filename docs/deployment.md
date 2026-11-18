@@ -165,17 +165,21 @@ Build the static export on a workstation instead and ship only the output:
 ```bash
 # workstation
 cd web && npm ci && npm run build          # produces web/out
-tar -czf webprebuilt.tar.gz -C web out Dockerfile.runtime locations.conf entrypoint.sh
+tar -czf webprebuilt.tar.gz -C web out Dockerfile.runtime locations.conf entrypoint.sh placeholder
 scp webprebuilt.tar.gz root@server:/root/
 
 # server
 cd /root/tempmail-server/web && tar -xzf /root/webprebuilt.tar.gz
 cd /root/tempmail-server
 docker compose build api mx                # no npm involved
-mkdir -p /root/webimg && cp -r web/out web/locations.conf web/entrypoint.sh     web/Dockerfile.runtime /root/webimg/
-docker build -f /root/webimg/Dockerfile.runtime -t tempmail-server-web /root/webimg
-docker compose up -d --no-build
+docker compose -f docker-compose.yml -f docker-compose.prebuilt.yml build web
+docker compose -f docker-compose.yml -f docker-compose.prebuilt.yml up -d --no-build
 ```
+
+If Docker is available on the workstation, the API image can also be built
+locally and shipped with `docker save | gzip` / `docker load`. Without local
+Docker, the API image build stays server-side, but it only re-copies the
+application (dependencies are cached) and takes seconds.
 
 There is a compose override for exactly this case:
 

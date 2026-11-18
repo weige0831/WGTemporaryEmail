@@ -4,6 +4,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.2] - 2026-11-18
+
+### Fixed
+
+- `POST /api/v1/api/temp-addresses` no longer requires an API key on public
+  domains. The token is optional there and required only for private domains;
+  when supplied it is still validated against the `temp.create` scope.
+  `POST /api/v1/addresses` already behaved this way.
+
+### Changed
+
+- All 16 languages now contain the full API-token page, private-domain labels
+  and global-key wording; those screens no longer fall back to English.
+- The i18n checker understands `DeepPartial` dictionaries again and skips
+  by-design identical technical strings.
+
+### Deployment
+
+- The frontend is built locally (`npm run build`) and shipped as a prebuilt
+  static bundle; servers use `Dockerfile.runtime` through
+  `docker-compose.prebuilt.yml`, so no Next.js build runs on the VPS. The API
+  image is still built on the server (cached, ~40 s) because Docker is not
+  available on the build workstation.
+
+Tests: 263 backend tests, full Go suite, static frontend build, i18n check.
+
 ## [1.5.1] - 2026-11-18
 
 ### Changed - the integration key is now the global API key

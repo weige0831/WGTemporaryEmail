@@ -632,7 +632,7 @@ export const en = {
     descAddressInfo: "Return the mailbox bound to this token (address, type, created/expiry). Used to sign in to a permanent mailbox with just its token.",
     descCreatePermanent: "Create a permanent mailbox (public, no authentication on public domains). The address never expires; its emails are kept for the configured retention period. Returns the access token - save it. A wildcard domain takes a concrete sub-domain (e.g. team.example.com). Private domains require an X-API-Key with the permanent.create scope.",
     descCreatePermanentApi: "Create a permanent mailbox with a scoped API token (X-API-Key: permanent.create). The global API key also works. Same result as the public route, but authenticated so it can be used by external systems, including on private domains.",
-    descCreateTempApi: "Create a temporary address with a scoped API token (X-API-Key: temp.create). Works for public and private domains; returns the mailbox access token and expiry time.",
+    descCreateTempApi: "Create a temporary address. A scoped API token (X-API-Key: temp.create) is optional on public domains and required on private ones; returns the mailbox access token and expiry time.",
     descTlsStatus: "Certificate status for the mail hostname and the panel: whether files exist, their expiry date and subject.",
     descTlsIssue: "Ask the certbot sidecar to issue/renew a Let's Encrypt certificate (HTTP-01). Requires the hostnames to resolve here and port 80 to be reachable.",
     descApiKeyStatus: "Whether the global API key (integration.api_key) is configured. The key itself is never returned.",

@@ -136,8 +136,8 @@ integration:
 - 明文令牌只在创建时显示一次，数据库只保存 SHA-256 哈希；之后无法找回，只能重新创建。
 - 可以随时停用、重新启用或删除某个令牌，使用该令牌的请求会立即返回 401。
 - 调用方式：在 `X-API-Key` 请求头中携带令牌。
-  - 短效：`POST /api/v1/api/temp-addresses`，或在 `POST /api/v1/addresses` 时携带
-    `X-API-Key`（用于私密域名）。
+  - 短效：`POST /api/v1/api/temp-addresses`；公开域名可不带令牌，私密域名必须携带，
+    也可在 `POST /api/v1/addresses` 时携带 `X-API-Key`。
   - 长效：`POST /api/v1/api/addresses`，或在 `POST /api/v1/permanent-addresses` 时携带
     `X-API-Key`（用于私密域名）。
 - 全局 API Key（`integration.api_key`）拥有完整管理权限，也可创建短效/长效邮箱；

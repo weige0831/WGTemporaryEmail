@@ -167,12 +167,16 @@ class TestScopedCreation:
         )
         assert denied.status_code == 403
 
-    def test_integration_route_requires_a_key(self, client, db_session):
+    def test_temp_api_key_is_optional_on_public_domains(self, client, db_session):
+        # Temporary creation on a public domain must work without a key, on
+        # both the public route and the "/api/" convenience route.
         res = client.post(
             "/api/v1/api/temp-addresses",
             json={"username": _unique("t"), "domain": "tempmail.example.com"},
         )
-        assert res.status_code == 401
+        assert res.status_code == 200, res.text
+
+        # Permanent creation through the integration route stays token-only.
         res = client.post(
             "/api/v1/api/addresses",
             json={"username": _unique("p"), "domain": "tempmail.example.com"},
@@ -248,6 +252,12 @@ class TestPrivateDomains:
             json={"username": _unique("p"), "domain": domain},
         )
         assert anon_perm.status_code == 401
+
+        anon_temp_api = client.post(
+            "/api/v1/api/temp-addresses",
+            json={"username": _unique("t"), "domain": domain},
+        )
+        assert anon_temp_api.status_code == 401
 
         temp_token = _create_token(client, "private-temp", ("temp.create",))["token"]
         with_token = client.post(
