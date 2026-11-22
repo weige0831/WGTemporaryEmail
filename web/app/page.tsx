@@ -116,6 +116,8 @@ export default function Home() {
     if (!address || !autoRefresh) return
 
     const interval = setInterval(() => {
+      // Background tabs do not need to poll; resume on the next visible tick.
+      if (document.hidden) return
       // 到期瞬间主动轮换，不等接口报错
       if (new Date(address.expires_at).getTime() <= Date.now()) {
         handleExpiredAddress()

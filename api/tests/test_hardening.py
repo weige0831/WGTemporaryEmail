@@ -239,6 +239,18 @@ class TestConfigGuards:
         assert res.status_code == 400
         assert "allow_ip_access" in res.text
 
+    def test_pool_budget_cannot_exceed_postgres_capacity(self, client, config_file):
+        # MX uses the same database.pool_size, so 2*pool + overflow must leave
+        # headroom. The old 20/80 setting allowed 120 connections on a
+        # 100-connection PostgreSQL.
+        res = client.put(
+            "/api/v1/admin/config",
+            json={"database": {"max_overflow": 80}},
+            headers=admin_headers(),
+        )
+        assert res.status_code == 400
+        assert "连接池" in res.text
+
     def test_config_write_keeps_a_backup(self, client, config_file):
         client.put(
             "/api/v1/admin/config",

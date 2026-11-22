@@ -4,6 +4,32 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.3] - 2026-11-23
+
+### Performance - P0 items from the wildcard/creation review
+
+- **Connection budget guard**: the API refuses to start when
+  `2*pool_size + max_overflow + 20` exceeds PostgreSQL's `max_connections`
+  (MX uses the same pool_size). The admin config endpoint caps the budget at
+  70. The live 20/80 setting allowed 120 connections on a 100-connection
+  database and produced `FATAL: sorry, too many clients already`.
+- **Login no longer runs wildcard counts**: new `GET /admin/ping` is used for
+  the panel login. Domain counts are loaded from the separate
+  `GET /admin/domains/counts` endpoint after the page renders; the domain page
+  no longer calls the list twice or runs MX lookups for every domain on mount.
+- **Email lists fetch summary columns only** (`load_only`), avoiding
+  raw_message/body detoasting on every 15-second poll (about 30x less work per
+  request on the live data).
+- **Creation path**: no `db.refresh()`, random usernames no longer do a
+  pre-INSERT SELECT (unique violation retries), and the daily counter is
+  written in a background task after the response.
+- **Index cleanup**: dropped duplicate non-unique indexes on
+  `addresses.token`/`addresses.email` (unique indexes remain) and the unused
+  `email_recipients.is_read` index; migration `006_drop_redundant_indexes.sql`.
+- **Polling**: home/mailbox auto-refresh skips ticks while the tab is hidden.
+
+Tests: 269 backend tests, full Go suite, static frontend build.
+
 ## [1.5.2] - 2026-11-18
 
 ### Fixed

@@ -81,7 +81,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.5.2",
+    version="1.5.3",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -95,6 +95,47 @@ app.add_middleware(
     allow_methods=settings.CORS_ALLOW_METHODS,
     allow_headers=settings.CORS_ALLOW_HEADERS,
 )
+
+
+def _validate_connection_budget() -> None:
+    """Refuse to start with more DB connections budgeted than PostgreSQL has.
+
+    The API can open pool_size + max_overflow connections; the MX uses the same
+    database.pool_size for its own pool. Leave 20 slots for admin/autovacuum.
+    With the default max_connections=100 this allows at most
+    2*pool_size + max_overflow <= 80 (the admin panel caps it at 70).
+    """
+    from sqlalchemy import text
+
+    from app.database import SessionLocal
+
+    max_connections = 100
+    db = None
+    try:
+        db = SessionLocal()
+        max_connections = int(db.execute(text('SHOW max_connections')).scalar() or 100)
+    except Exception as exc:  # pragma: no cover - depends on the live database
+        logger.warning("Could not read max_connections (assuming 100): %s", exc)
+    finally:
+        if db is not None:
+            db.close()
+
+    budget = settings.DB_POOL_SIZE * 2 + settings.DB_MAX_OVERFLOW
+    reserve = 20
+    if budget + reserve > max_connections:
+        raise Exception(
+            'Database connection budget is too high: '
+            f'2*pool_size({settings.DB_POOL_SIZE}) + max_overflow({settings.DB_MAX_OVERFLOW}) '
+            f'+ reserve({reserve}) = {budget + reserve} > max_connections({max_connections}). '
+            'Lower database.pool_size / database.max_overflow in config.yaml.'
+        )
+    logger.info(
+        "DB connection budget: API %d + MX %d + reserve %d <= max_connections %d",
+        settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW,
+        settings.DB_POOL_SIZE,
+        reserve,
+        max_connections,
+    )
 
 
 @app.on_event("startup")
@@ -117,6 +158,7 @@ async def startup_event():
         raise Exception("Database connection failed")
 
     logger.info("Database connection successful")
+    _validate_connection_budget()
     logger.info(f"Configured domains: {settings.DOMAINS}")
     logger.info(f"Address lifetime: {settings.ADDRESS_LIFETIME_HOURS}h")
     logger.info(f"CORS allowed origins: {settings.CORS_ALLOW_ORIGINS}")

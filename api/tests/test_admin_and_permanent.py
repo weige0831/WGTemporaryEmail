@@ -304,8 +304,27 @@ class TestSetupWizard:
 
 class TestAdminSurface:
     def test_requires_auth(self, client):
-        for path in ("/api/v1/admin/stats", "/api/v1/admin/addresses", "/api/v1/admin/apikey/status"):
+        for path in ("/api/v1/admin/stats", "/api/v1/admin/addresses", "/api/v1/admin/apikey/status", "/api/v1/admin/ping"):
             assert client.get(path).status_code == 401, path
+
+    def test_ping_is_cheap_and_requires_auth(self, client):
+        assert client.get("/api/v1/admin/ping").status_code == 401
+        res = client.get("/api/v1/admin/ping", headers=_admin_headers())
+        assert res.status_code == 200
+        assert res.json() == {"ok": True}
+
+    def test_domain_counts_can_be_loaded_separately(self, client):
+        listing = client.get(
+            "/api/v1/admin/domains?counts=false", headers=_admin_headers()
+        )
+        assert listing.status_code == 200
+        assert all(d["address_count"] == 0 for d in listing.json()["domains"])
+
+        counts = client.get(
+            "/api/v1/admin/domains/counts", headers=_admin_headers()
+        )
+        assert counts.status_code == 200
+        assert "tempmail.example.com" in counts.json()["counts"]
 
     def test_stats_counts_permanent_mailboxes_as_active(self, client, db_session):
         create_permanent(db_session, "activeperm")

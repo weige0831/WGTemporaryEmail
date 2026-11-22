@@ -250,6 +250,21 @@ def apply_patch(config: dict, patch: dict) -> set:
                     raise ValueError('限流值不能为负数（0 表示关闭该限制）')
                 if k == ('tempmail', 'max_storage_mb') and value < 0:
                     raise ValueError('max_storage_mb 必须 >= 0（0 表示不限制）')
+                if section == 'database' and key in ('pool_size', 'max_overflow'):
+                    pool = value if key == 'pool_size' else int(
+                        config.get('database', {}).get('pool_size', 10)
+                    )
+                    overflow = value if key == 'max_overflow' else int(
+                        config.get('database', {}).get('max_overflow', 20)
+                    )
+                    # The MX uses the same database.pool_size, and 20 slots are
+                    # kept for admin/autovacuum. On the default 100-connection
+                    # PostgreSQL this leaves a safe ceiling of 70.
+                    if 2 * int(pool) + int(overflow) > 70:
+                        raise ValueError(
+                            '数据库连接池预算过大：2 × pool_size + max_overflow 不能超过 70'
+                            '（MX 使用同一 pool_size，需为管理连接留出余量）'
+                        )
             if k in _BOOL_KEYS and not isinstance(value, bool):
                 raise ValueError(f'{section}.{key} 必须是布尔值')
             if k in _LIST_KEYS and (

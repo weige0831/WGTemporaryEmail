@@ -322,8 +322,16 @@ export const adminApi = {
     return request(`/api/v1/admin/emails/${id}`, { method: 'DELETE' })
   },
 
-  listDomains(): Promise<{ domains: DomainStats[] }> {
-    return request('/api/v1/admin/domains')
+  listDomains(includeCounts = true): Promise<{ domains: DomainStats[] }> {
+    return request(`/api/v1/admin/domains${includeCounts ? '' : '?counts=false'}`)
+  },
+
+  getDomainCounts(): Promise<{ counts: Record<string, { address_count: number; email_count: number }> }> {
+    return request('/api/v1/admin/domains/counts')
+  },
+
+  ping(): Promise<{ ok: boolean }> {
+    return request('/api/v1/admin/ping')
   },
 
   setDomainEnabled(domain: string, enabled: boolean): Promise<{

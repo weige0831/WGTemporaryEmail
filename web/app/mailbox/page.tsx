@@ -107,6 +107,7 @@ export default function MailboxPage() {
   useEffect(() => {
     if (!token || !autoRefresh) return
     const interval = setInterval(() => {
+      if (document.hidden) return
       fetchEmails(token, searchQuery, true)
     }, AUTO_REFRESH_INTERVAL)
     return () => clearInterval(interval)

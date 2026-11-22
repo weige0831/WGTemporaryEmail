@@ -31,12 +31,26 @@ export default function AdminDomains() {
   const [bulkCheck, setBulkCheck] = useState(true)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [bulkResult, setBulkResult] = useState<DomainBatchResult | null>(null)
+  // Counts are loaded separately: a wildcard entry can take seconds to count
+  // on a large mailbox, and it must not block rendering the domain list.
+  const [counts, setCounts] = useState<Record<string, { address_count: number; email_count: number }>>({})
+
+  const fetchCounts = async () => {
+    try {
+      const res = await adminApi.getDomainCounts()
+      setCounts(res.counts)
+    } catch {
+      // Counts are informational; the rest of the page stays usable.
+    }
+  }
 
   const fetchDomains = async () => {
     setError("")
     try {
-      const res = await adminApi.listDomains()
+      const res = await adminApi.listDomains(false)
       setDomains(res.domains)
+      // Do not await: the list renders immediately, counts fill in later.
+      fetchCounts()
     } catch (e) {
       if (e instanceof ApiError) setError(e.message)
       else setError(t("admin.loadFailed"))
@@ -44,15 +58,7 @@ export default function AdminDomains() {
   }
 
   useEffect(() => {
-    fetchDomains().then(() => {
-      // 首次加载时顺带检查已配置域名的 MX 记录
-      adminApi
-        .listDomains()
-        .then((res) => res.domains.forEach((d) => runCheck(d.domain)))
-        .catch(() => {
-          // 忽略：DNS 检查失败不影响域名管理
-        })
-    })
+    fetchDomains()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -330,8 +336,8 @@ export default function AdminDomains() {
                       t={t}
                     />
                   </td>
-                  <td className="p-3">{d.address_count}</td>
-                  <td className="p-3">{d.email_count}</td>
+                  <td className="p-3">{counts[d.domain]?.address_count ?? "…"}</td>
+                  <td className="p-3">{counts[d.domain]?.email_count ?? "…"}</td>
                   <td className="p-3">
                     <DnsStatus
                       check={checks[d.domain]}

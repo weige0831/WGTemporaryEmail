@@ -3,7 +3,8 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import stats
@@ -49,73 +50,105 @@ def list_domains():
     return DomainListResponse(domains=enabled_domains())
 
 
-def _create_temp_address(request: AddressCreate, db: Session, domain: str) -> Address:
+def _create_temp_address(
+    request: AddressCreate,
+    db: Session,
+    domain: str,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> dict:
     """Shared temp-address creation. The caller has already resolved `domain`."""
-    # Determine username and construct email
+    now = datetime.utcnow()
+    expires_at = now + timedelta(hours=settings.ADDRESS_LIFETIME_HOURS)
+
     if request.username:
-        # Custom username provided
+        # Custom username: keep the explicit 409 and the expired-name reuse.
         validate_username(request.username)
         email = f"{request.username}@{domain}"
 
-        # Check if email already exists
         existing = db.query(Address).filter(Address.email == email).first()
-
         if existing:
             if existing.is_expired():
-                # Email expired - delete it and create new one
                 db.delete(existing)
                 db.commit()
             else:
-                # Email is active - not available
                 raise HTTPException(
                     status_code=409,
                     detail=f"Email address '{email}' is already taken"
                 )
+
+        address = Address(
+            email=email,
+            token=generate_token(),
+            created_at=now,
+            expires_at=expires_at,
+        )
+        try:
+            db.add(address)
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            raise HTTPException(
+                status_code=409,
+                detail=f"Email address '{email}' is already taken"
+            )
     else:
-        # Random generation
+        # Random generation: insert directly and let the unique index decide.
+        # The old SELECT-then-INSERT wasted a round trip on every creation and
+        # still had a race; a collision (vanishingly rare with 8 random chars)
+        # now just retries with a new name.
         max_attempts = 10
+        address = None
         for attempt in range(max_attempts):
             email = generate_random_email(domain)
-
-            # Check if already exists
-            existing = db.query(Address).filter(Address.email == email).first()
-            if not existing:
+            candidate = Address(
+                email=email,
+                token=generate_token(),
+                created_at=now,
+                expires_at=expires_at,
+            )
+            try:
+                db.add(candidate)
+                db.flush()
+                address = candidate
                 break
+            except IntegrityError:
+                db.rollback()
+                if attempt == max_attempts - 1:
+                    raise HTTPException(
+                        status_code=500,
+                        detail="Failed to generate unique email address"
+                    )
+        if address is None:
+            raise HTTPException(
+                status_code=500,
+                detail="Failed to generate unique email address"
+            )
 
-            if attempt == max_attempts - 1:
-                raise HTTPException(
-                    status_code=500,
-                    detail="Failed to generate unique email address"
-                )
-
-    # Generate token
-    token = generate_token()
-
-    # Calculate timestamps - use same base time to ensure accurate lifetime
-    now = datetime.utcnow()
-    expires_at = now + timedelta(hours=settings.ADDRESS_LIFETIME_HOURS)
-
-    # Create address
-    address = Address(
-        email=email,
-        token=token,
-        created_at=now,
-        expires_at=expires_at
-    )
-
-    db.add(address)
+    # Capture the response fields before commit. Returning a plain dict avoids
+    # the post-commit SELECT that db.refresh()/expired attributes caused.
+    payload = {
+        'id': address.id,
+        'email': address.email,
+        'token': address.token,
+        'created_at': address.created_at,
+        'expires_at': address.expires_at,
+    }
     db.commit()
-    db.refresh(address)
 
-    # Statistics outlive this address (cleanup will delete it in a day or two),
-    # so the creation is counted now. Best effort: see app.stats.bump.
-    stats.bump(addresses_created=1)
+    # Statistics outlive this address (cleanup will delete it in a day or two).
+    # Run it after the response so the creation request does not hold a second
+    # transaction/connection; stats.bump is best-effort by design.
+    if background_tasks is not None:
+        background_tasks.add_task(stats.bump, addresses_created=1)
+    else:
+        stats.bump(addresses_created=1)
 
-    return address
+    return payload
 
 
 @router.post("/addresses", response_model=AddressResponse)
 def create_address(
+    background_tasks: BackgroundTasks,
     request: AddressCreate = AddressCreate(),
     x_api_key: Optional[str] = Header(None),
     db: Session = Depends(get_db),
@@ -150,11 +183,12 @@ def create_address(
         domain = (domain or '').strip().lower().rstrip('.')
         validate_domain(domain, allow_private=identity is not None)
 
-    return _create_temp_address(request, db, domain)
+    return _create_temp_address(request, db, domain, background_tasks)
 
 
 @router.post("/api/temp-addresses", response_model=AddressResponse)
 def create_temp_address_api(
+    background_tasks: BackgroundTasks,
     request: AddressCreate = AddressCreate(),
     x_api_key: Optional[str] = Header(None),
     db: Session = Depends(get_db),
@@ -177,4 +211,4 @@ def create_temp_address_api(
         domain = (domain or '').strip().lower().rstrip('.')
         validate_domain(domain, allow_private=identity is not None)
 
-    return _create_temp_address(request, db, domain)
+    return _create_temp_address(request, db, domain, background_tasks)

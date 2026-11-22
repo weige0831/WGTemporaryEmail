@@ -21,9 +21,7 @@ CREATE TABLE addresses (
     CONSTRAINT addresses_type_check CHECK (address_type IN ('temp', 'permanent'))
 );
 
-CREATE INDEX idx_addresses_token ON addresses(token);
 CREATE INDEX idx_addresses_expires_at ON addresses(expires_at);
-CREATE INDEX idx_addresses_email ON addresses(email);
 CREATE INDEX idx_addresses_type ON addresses(address_type);
 
 -- Trigram indexes: the admin search and the wildcard-domain counters use
@@ -93,7 +91,6 @@ CREATE TABLE email_recipients (
 
 CREATE INDEX idx_email_recipients_email_id ON email_recipients(email_id);
 CREATE INDEX idx_email_recipients_address_id ON email_recipients(address_id);
-CREATE INDEX idx_email_recipients_is_read ON email_recipients(is_read);
 
 COMMENT ON TABLE email_recipients IS 'Links emails to recipient addresses with read status';
 

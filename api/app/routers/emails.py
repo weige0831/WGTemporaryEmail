@@ -3,7 +3,7 @@
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 from sqlalchemy import desc, or_
 from typing import Optional
 from uuid import UUID
@@ -95,6 +95,14 @@ def list_emails(
     query = db.query(
         Email,
         EmailRecipient.is_read
+    ).options(
+        # The summary response never uses the body/raw message. Deferring those
+        # columns avoids detoasting and transferring tens of KB per message on
+        # every 15-second mailbox poll.
+        load_only(
+            Email.id, Email.subject, Email.from_address, Email.to_address,
+            Email.received_at, Email.has_attachments, Email.size_bytes,
+        )
     ).join(
         EmailRecipient, Email.id == EmailRecipient.email_id
     ).filter(

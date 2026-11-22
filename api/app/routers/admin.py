@@ -24,7 +24,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import func, or_
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, load_only, selectinload
 
 from app.cleanup import (
     cleanup_expired_addresses,
@@ -566,7 +566,14 @@ def list_emails(
         query.order_by(Email.received_at.desc())
         .offset((page - 1) * per_page)
         .limit(per_page)
-        .options(selectinload(Email.email_recipients).selectinload(EmailRecipient.address))
+        .options(
+            load_only(
+                Email.id, Email.subject, Email.from_address, Email.to_address,
+                Email.received_at, Email.has_attachments, Email.size_bytes,
+                Email.spf_result, Email.dmarc_result,
+            ),
+            selectinload(Email.email_recipients).selectinload(EmailRecipient.address),
+        )
         .all()
     )
 
@@ -636,14 +643,28 @@ def delete_email(email_id: UUID, db: Session = Depends(get_db)):
 # Domain management (edits config.yaml and hot-reloads)
 # ============================================================================
 
+@router.get('/ping')
+def admin_ping():
+    """Cheap credential check for the panel login (no database access)."""
+    return {'ok': True}
+
+
 @router.get('/domains', response_model=AdminDomainList)
-def list_domains(db: Session = Depends(get_db)):
-    """List configured domains with usage counts."""
+def list_domains(counts: bool = Query(True), db: Session = Depends(get_db)):
+    """List configured domains with usage counts.
+
+    The login/page shell can pass ``counts=false`` to skip the table-wide
+    wildcard counts; the panel loads those separately so the page renders
+    immediately.
+    """
     disabled = set(settings.DISABLED_DOMAINS or [])
     private = set(settings.PRIVATE_DOMAINS or [])
     result = []
     for domain in settings.DOMAINS:
-        addresses, emails = _entry_counts(db, domain)
+        if counts:
+            addresses, emails = _entry_counts(db, domain)
+        else:
+            addresses, emails = 0, 0
         result.append({
             'domain': domain,
             'address_count': addresses,
@@ -652,6 +673,16 @@ def list_domains(db: Session = Depends(get_db)):
             'private': domain in private,
         })
     return {'domains': result}
+
+
+@router.get('/domains/counts')
+def list_domain_counts(db: Session = Depends(get_db)):
+    """Usage counts split out from the domain list (slow on wildcard entries)."""
+    counts = {}
+    for domain in settings.DOMAINS:
+        addresses, emails = _entry_counts(db, domain)
+        counts[domain] = {'address_count': addresses, 'email_count': emails}
+    return {'counts': counts}
 
 
 def check_domain_mx(domain: str) -> dict:
