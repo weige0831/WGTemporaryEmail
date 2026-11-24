@@ -125,11 +125,13 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
 
 ## 数据库连接池与自愈
 
-- API 连接池容量为 `pool_size + max_overflow`（默认 20 + 80 = 100 并发），
+- API 默认 **2 个 uvicorn worker**；每个 worker 的连接池为
+  `pool_size + max_overflow`（默认 10 + 10 = 20），加 MX 的 10 个连接与
+  20 个管理/autovacuum 余量，总计不超过 PostgreSQL 默认的 100 连接。
   `pool_timeout` 为 10 秒：拿不到连接时快速报错，不会长时间挂起。
 - Postgres 设置了 `idle_in_transaction_session_timeout=60s`：任何被挂起请求
   遗留的空闲事务会自动终止，不会永久占住连接槽位。
 - `FAULTHANDLER_SECONDS`（compose 默认 120）会让 API 定期把所有线程栈打进容器
   日志；连接池使用率达到 80% 时看门狗也会告警并转储线程栈，便于定位"卡住"问题。
 - 若需调整池大小：改 `config.yaml` 的 `database.pool_size / max_overflow`，
-  并同步确保 Postgres 的 `max_connections`（默认 100；API/MX 总预算上限 70）足够容纳。
+  并同步确保 Postgres 的 `max_connections`（默认 100；启动时会按 API_WORKERS 校验总预算）足够容纳。

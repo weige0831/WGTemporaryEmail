@@ -203,12 +203,37 @@ def cleanup_permanent_email_retention():
             db.close()
 
 
+def _acquire_cleanup_leader():
+    """Return a held lock handle, or None when another worker owns cleanup.
+
+    Multiple uvicorn workers each start this thread. Without a cross-process
+    lock every worker would run the same large DELETE/retention jobs.
+    """
+    try:
+        import fcntl
+    except ImportError:
+        # Windows development: one process, no cross-process lock needed.
+        return True
+    path = os.getenv('CLEANUP_LOCK_PATH', '/tmp/tempmail-cleanup.lock')
+    try:
+        handle = open(path, 'w')
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except OSError:
+        return None
+
+
 def run_cleanup_loop():
     """
     Run cleanup in an infinite loop.
 
-    This is meant to be run in a separate thread or process.
+    This is meant to be run in a separate thread or process. Only one API
+    worker acquires the cross-process cleanup lock.
     """
+    leader = _acquire_cleanup_leader()
+    if leader is None:
+        logger.info("Cleanup loop already owned by another API worker; skipping")
+        return
     logger.info(f"Starting cleanup loop (interval: {settings.CLEANUP_INTERVAL_HOURS}h)")
 
     while True:

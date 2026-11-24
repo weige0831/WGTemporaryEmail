@@ -52,6 +52,7 @@ services:
     environment:
       CONFIG_PATH: /config/config.yaml
       API_HOST: ${API_HOST:-0.0.0.0}  # Bind to all interfaces in container by default
+      API_WORKERS: ${API_WORKERS:-2}
       PYTHONDONTWRITEBYTECODE: "1"    # root filesystem is read-only
       # Every 5 minutes dump all thread stacks to the log: if the service hangs
       # again, `docker compose logs api` shows where the threads are stuck.
@@ -71,7 +72,7 @@ services:
       postgres:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/api/v1/health').raise_for_status()"]
+      test: ["CMD", "python", "-c", "import requests; requests.get('http://localhost:8000/api/v1/live').raise_for_status()"]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -328,7 +328,7 @@ integration:
 database:
   url: postgresql://tempmail:${DB_PASSWORD}@postgres:5432/tempmail?sslmode=disable
   pool_size: 10
-  max_overflow: 20
+  max_overflow: 10
 
 server:
   api_host: 127.0.0.1

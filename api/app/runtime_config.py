@@ -267,13 +267,16 @@ def apply_patch(config: dict, patch: dict) -> set:
                     overflow = value if key == 'max_overflow' else int(
                         config.get('database', {}).get('max_overflow', 20)
                     )
-                    # The MX uses the same database.pool_size, and 20 slots are
-                    # kept for admin/autovacuum. On the default 100-connection
-                    # PostgreSQL this leaves a safe ceiling of 70.
-                    if 2 * int(pool) + int(overflow) > 70:
+                    # Each API worker has pool_size + max_overflow slots; the
+                    # MX uses the same pool_size. Keep 20 slots for
+                    # admin/autovacuum. Assume PostgreSQL's default limit of
+                    # 100 connections for this validation.
+                    workers = max(1, int(getattr(settings, 'API_WORKERS', 1)))
+                    projected = workers * (int(pool) + int(overflow)) + int(pool) + 20
+                    if projected > 100:
                         raise ValueError(
-                            '数据库连接池预算过大：2 × pool_size + max_overflow 不能超过 70'
-                            '（MX 使用同一 pool_size，需为管理连接留出余量）'
+                            '数据库连接池预算过大：API worker 数 × (pool_size + '
+                            'max_overflow) + MX pool_size + 20 不能超过 100'
                         )
             if k in _BOOL_KEYS and not isinstance(value, bool):
                 raise ValueError(f'{section}.{key} 必须是布尔值')
@@ -410,9 +413,18 @@ def write_web_config() -> None:
     directory = os.path.dirname(WEB_CONFIG_PATH)
     if directory:
         os.makedirs(directory, exist_ok=True)
-    tmp = WEB_CONFIG_PATH + '.tmp'
+    # Unique temp name per worker: two uvicorn workers start simultaneously
+    # and the old shared '.tmp' made one of them fail after the other renamed it.
+    tmp = f'{WEB_CONFIG_PATH}.{os.getpid()}.tmp'
     with open(tmp, 'w') as f:
         f.write(chr(10).join(lines) + chr(10))
         f.flush()
         os.fsync(f.fileno())
-    os.replace(tmp, WEB_CONFIG_PATH)
+    try:
+        os.replace(tmp, WEB_CONFIG_PATH)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass

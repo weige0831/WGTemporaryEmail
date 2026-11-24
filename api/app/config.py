@@ -95,6 +95,10 @@ class Config:
         self.DATABASE_URL: str = db_config.get('url', '')
         self.DB_POOL_SIZE: int = db_config.get('pool_size', 10)
         self.DB_MAX_OVERFLOW: int = db_config.get('max_overflow', 20)
+        try:
+            self.API_WORKERS: int = max(1, int(os.getenv('API_WORKERS', '1')))
+        except ValueError:
+            self.API_WORKERS = 1
 
         # Short-lived cache for the dashboard's table-wide tallies; 0 disables
         # it (tests need every request to see the current rows).
@@ -272,6 +276,7 @@ def create_test_config() -> Config:
     config.DATABASE_URL = 'sqlite:///:memory:'
     config.DB_POOL_SIZE = 5
     config.DB_MAX_OVERFLOW = 10
+    config.API_WORKERS = 1
     config.API_HOST = '127.0.0.1'
     config.API_PORT = 8000
     config.MX_PORT = 25

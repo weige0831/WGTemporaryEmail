@@ -27,6 +27,9 @@ if not settings.DATABASE_URL.startswith('sqlite'):
         # get a connection should surface the error while the client is still
         # waiting, not after it gave up.
         "pool_timeout": 10,
+        # Reuse the most recently used connection first; keeps hot connections
+        # warm and lets idle overflow connections expire naturally.
+        "pool_use_lifo": True,
         # Explicit (this is also the default): a connection goes back to the
         # pool only after a rollback, so nothing is ever handed out dirty.
         "pool_reset_on_return": "rollback",

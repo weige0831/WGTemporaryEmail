@@ -9,7 +9,7 @@ import logging
 import os
 import time
 
-from app.config import settings, enforce_credential_policy
+from app.config import settings, enforce_credential_policy, reload_settings
 from app.database import check_db_connection
 from app import adaptive, stats
 from app.routers import addresses_router, emails_router, admin_router, setup_router, permanent_router
@@ -43,7 +43,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.6.6",
+    version="1.6.7",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -87,7 +87,7 @@ async def adaptive_load_gate(request, call_next):
     """
     path = request.url.path
     if not path.startswith('/api/') or path in (
-            '/api/v1/health', '/api/v1/setup/status') \
+            '/api/v1/health', '/api/v1/live', '/api/v1/setup/status') \
             or path.startswith('/api/v1/admin/'):
         return await call_next(request)
 
@@ -135,17 +135,21 @@ def _validate_connection_budget() -> None:
         if db is not None:
             db.close()
 
-    budget = settings.DB_POOL_SIZE * 2 + settings.DB_MAX_OVERFLOW
+    workers = max(1, int(getattr(settings, 'API_WORKERS', 1)))
+    api_budget = workers * (settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW)
+    budget = api_budget + settings.DB_POOL_SIZE
     reserve = 20
     if budget + reserve > max_connections:
         raise Exception(
             'Database connection budget is too high: '
-            f'2*pool_size({settings.DB_POOL_SIZE}) + max_overflow({settings.DB_MAX_OVERFLOW}) '
+            f'workers({workers}) * (pool_size({settings.DB_POOL_SIZE}) + '
+            f'max_overflow({settings.DB_MAX_OVERFLOW})) + MX pool_size({settings.DB_POOL_SIZE}) '
             f'+ reserve({reserve}) = {budget + reserve} > max_connections({max_connections}). '
-            'Lower database.pool_size / database.max_overflow in config.yaml.'
+            'Lower API_WORKERS, database.pool_size or database.max_overflow.'
         )
     logger.info(
-        "DB connection budget: API %d + MX %d + reserve %d <= max_connections %d",
+        "DB connection budget: API %d worker(s) x %d + MX %d + reserve %d <= max_connections %d",
+        workers,
         settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW,
         settings.DB_POOL_SIZE,
         reserve,
@@ -260,8 +264,36 @@ async def startup_event():
     # at that moment, so the web container would keep serving with the stale
     # flag until the next restart.
     threading.Thread(target=_cert_watch, daemon=True).start()
+    threading.Thread(target=_config_watch, daemon=True).start()
 
     logger.info("Tempmail Server API ready!")
+
+
+def _config_watch(interval_seconds: int = 5) -> None:
+    """Reload config.yaml in every worker after an admin save.
+
+    The admin endpoint reloads only the worker that handled the PUT. With
+    multiple uvicorn workers the other processes need the file watcher to pick
+    up domain/token changes without a restart.
+    """
+    import time as _time
+
+    path = settings.CONFIG_PATH
+    try:
+        last = os.path.getmtime(path)
+    except OSError:
+        last = 0.0
+    while True:
+        _time.sleep(interval_seconds)
+        try:
+            current = os.path.getmtime(path)
+            if current == last:
+                continue
+            reload_settings()
+            last = current
+            logger.info("Configuration file changed - reloaded settings")
+        except Exception as exc:
+            logger.warning("Configuration watcher reload failed: %s", exc)
 
 
 def _cert_watch(interval_seconds: int = 60) -> None:
@@ -323,6 +355,12 @@ async def shutdown_event():
     adaptive.gate.stop()
     stats.flush()
     logger.info("Tempmail Server API shutting down...")
+
+
+@app.get("/api/v1/live")
+async def live_check():
+    """Cheap process liveness without a database round trip."""
+    return {"status": "alive"}
 
 
 # Health check endpoint with rate limiting

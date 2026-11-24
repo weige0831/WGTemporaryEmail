@@ -675,13 +675,13 @@ def delete_email(email_id: UUID, db: Session = Depends(get_db)):
 # ============================================================================
 
 @router.get('/ping')
-def admin_ping():
+async def admin_ping():
     """Cheap credential check for the panel login (no database access)."""
     return {'ok': True}
 
 
 @router.get('/load')
-def adaptive_load():
+async def adaptive_load():
     """Current host CPU and the adaptive global admission policy."""
     return adaptive.gate.snapshot()
 

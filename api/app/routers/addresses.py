@@ -38,7 +38,7 @@ api_temp_create_rate_limit = ip_rate_limit(
 
 
 @router.get("/domains", response_model=DomainListResponse)
-def list_domains():
+async def list_domains():
     """
     List available domains for email address creation.
 

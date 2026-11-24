@@ -9,6 +9,7 @@ further configuration changes go through the authenticated admin panel.
 """
 
 import hmac
+import os
 import secrets
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -28,19 +29,38 @@ def ensure_setup_key(config: dict) -> str:
     """Return the setup key, generating and persisting one when missing.
 
     Called at startup so an uninitialized instance always has a key that only
-    someone with server access (docker logs / setup.sh output) can read.
+    someone with server access (docker logs / setup.sh output) can read. The
+    file lock matters when several uvicorn workers start simultaneously: they
+    must all see the same key.
     """
-    setup_section = config.setdefault('setup', {})
-    key = setup_section.get('key') or ''
-    if not key:
-        key = secrets.token_urlsafe(24)
-        setup_section['key'] = key
-        write_config(config)
-    return key
+    lock = None
+    try:
+        try:
+            import fcntl
+            lock = open('/tmp/tempmail-setup.lock', 'w')
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        except ImportError:
+            lock = None
+
+        # Re-read after acquiring the lock; another worker may have generated
+        # the key while this process was starting.
+        current = read_config()
+        setup_section = current.setdefault('setup', {})
+        key = setup_section.get('key') or ''
+        if not key:
+            key = secrets.token_urlsafe(24)
+            setup_section['key'] = key
+            write_config(current)
+        # Keep the caller's config consistent with what was persisted.
+        config.setdefault('setup', {})['key'] = key
+        return key
+    finally:
+        if lock is not None:
+            lock.close()
 
 
 @router.get('/status', response_model=SetupStatus)
-def setup_status():
+async def setup_status():
     """Return whether the first-run setup wizard has been completed and the
     configured panel access domain (used by the frontend to prompt users
     accessing via the MX hostname or an IP)."""

@@ -54,4 +54,4 @@ USER tempmail
 # API_HOST can be overridden via environment variable (defaults to 0.0.0.0 in container).
 # Access logging is off: mailbox tokens are part of the request path, and nginx
 # already logs every request with that segment redacted.
-CMD ["sh", "-c", "uvicorn app.main:app --host ${API_HOST:-0.0.0.0} --port 8000 --no-access-log"]
+CMD ["sh", "-c", "uvicorn app.main:app --host ${API_HOST:-0.0.0.0} --port 8000 --workers ${API_WORKERS:-1} --no-access-log"]

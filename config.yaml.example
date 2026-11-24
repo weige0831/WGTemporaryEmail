@@ -52,11 +52,12 @@ database:
   # Pool used by the API: pool_size + max_overflow is the maximum number of
   # concurrent database operations; requests beyond that wait (10s) and then
   # fail with a clear error instead of hanging.
-  # The MX uses this same pool_size for its own pool. Keep
-  # 2*pool_size + max_overflow <= 70 so a 100-connection PostgreSQL still has
-  # room for admin sessions and autovacuum; the API refuses to start otherwise.
+  # Each API worker opens pool_size + max_overflow connections; the MX uses
+  # this same pool_size. With the default API_WORKERS=2, keep
+  # 2*(pool_size + max_overflow) + pool_size + 20 <= 100 (PostgreSQL default);
+  # the API refuses to start otherwise.
   pool_size: 10
-  max_overflow: 20
+  max_overflow: 10
 
 # Per-IP request limits, in requests per minute (0 disables a limit).
 # Applied on every request, so the admin panel can change them live. Creation

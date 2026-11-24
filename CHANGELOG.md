@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.7] - 2026-11-24
+
+### Performance
+
+- **Multi-worker API**: compose now starts two uvicorn workers by default
+  (`API_WORKERS`); per-worker DB pools use LIFO reuse and the connection-budget
+  check accounts for worker count, MX and reserve connections.
+- **Single cleanup leader**: a cross-process lock prevents every worker from
+  running the large cleanup/storage jobs.
+- **Cross-worker config reload**: each worker watches config.yaml so an admin
+  change applies everywhere within a few seconds.
+- **Multi-worker safety**: setup-key generation and `web-config.env` writes are
+  cross-process/PID safe; only one worker owns the cleanup loop; the DB pool
+  defaults to pool_size 10 + max_overflow 10 per worker.
+- **Async cheap endpoints**: `/api/v1/live`, `/api/v1/domains` and
+  `/api/v1/setup/status` no longer occupy the sync thread pool; the container
+  healthcheck uses the DB-free `/live` endpoint. Database queries remain sync
+  for now (full async SQLAlchemy migration is a separate, riskier change).
+
 ## [1.6.6] - 2026-11-24
 
 ### Changed
