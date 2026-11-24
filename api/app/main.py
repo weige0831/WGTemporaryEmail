@@ -11,6 +11,7 @@ import time
 
 from app.config import settings
 from app.database import check_db_connection
+from app import stats
 from app.routers import addresses_router, emails_router, admin_router, setup_router, permanent_router
 from app.routers.setup import ensure_setup_key
 from app.cleanup import run_cleanup_loop
@@ -81,7 +82,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.5.3",
+    version="1.6.0",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -95,6 +96,25 @@ app.add_middleware(
     allow_methods=settings.CORS_ALLOW_METHODS,
     allow_headers=settings.CORS_ALLOW_HEADERS,
 )
+
+
+@app.middleware("http")
+async def slow_request_logger(request, call_next):
+    """Log slow requests with the route template (never the raw token path)."""
+    import time as _time
+
+    start = _time.perf_counter()
+    response = await call_next(request)
+    elapsed_ms = (_time.perf_counter() - start) * 1000
+    if elapsed_ms >= 1000:
+        route = request.scope.get("route")
+        # The template keeps mailbox tokens out of the log.
+        path = getattr(route, "path", "<unmatched>")
+        logger.warning(
+            "Slow request: %s %s -> %s in %.0f ms",
+            request.method, path, response.status_code, elapsed_ms,
+        )
+    return response
 
 
 def _validate_connection_budget() -> None:
@@ -159,6 +179,7 @@ async def startup_event():
 
     logger.info("Database connection successful")
     _validate_connection_budget()
+    stats.start_flusher()
     logger.info(f"Configured domains: {settings.DOMAINS}")
     logger.info(f"Address lifetime: {settings.ADDRESS_LIFETIME_HOURS}h")
     logger.info(f"CORS allowed origins: {settings.CORS_ALLOW_ORIGINS}")
@@ -272,6 +293,7 @@ def _pool_watchdog(interval_seconds: int = 30) -> None:
 @app.on_event("shutdown")
 async def shutdown_event():
     """Run on application shutdown"""
+    stats.flush()
     logger.info("Tempmail Server API shutting down...")
 
 

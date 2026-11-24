@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -14,7 +15,18 @@ import (
 // DB wraps the database connection
 type DB struct {
 	conn *sql.DB
+
+	// Daily counters are accumulated in memory and flushed every few seconds;
+	// one transaction per stored message would otherwise touch the same
+	// stats_daily row on every delivery.
+	statsMu     sync.Mutex
+	statsDay    string
+	statsDeltas map[string]int64
+	statsStop   chan struct{}
+	statsWG     sync.WaitGroup
 }
+
+const statsFlushInterval = 5 * time.Second
 
 // EmailData represents an email to be stored
 type EmailData struct {
@@ -59,13 +71,44 @@ func NewDB(databaseURL string, poolSize int) (*DB, error) {
 		return nil, fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	return &DB{conn: conn}, nil
+	db := &DB{
+		conn:        conn,
+		statsDay:    time.Now().UTC().Format("2006-01-02"),
+		statsDeltas: make(map[string]int64),
+		statsStop:   make(chan struct{}),
+	}
+	db.statsWG.Add(1)
+	go db.statsFlusher()
+	return db, nil
 }
 
-// Close closes the database connection
+// Close flushes buffered counters and closes the database connection.
 func (db *DB) Close() error {
 	log.Println("Closing database connection...")
+	close(db.statsStop)
+	db.statsWG.Wait()
+
+	db.statsMu.Lock()
+	db.flushStatsLocked()
+	db.statsMu.Unlock()
+
 	return db.conn.Close()
+}
+
+func (db *DB) statsFlusher() {
+	defer db.statsWG.Done()
+	ticker := time.NewTicker(statsFlushInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			db.statsMu.Lock()
+			db.flushStatsLocked()
+			db.statsMu.Unlock()
+		case <-db.statsStop:
+			return
+		}
+	}
 }
 
 // sanitizeText makes an attacker-controlled string safe for a text column:
@@ -108,10 +151,14 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 	var emailID string
 	err = tx.QueryRow(`
 		INSERT INTO emails (
-			message_id, subject, from_address, to_address, raw_headers,
+			message_id, subject, from_address, to_address, domain, domain_rev, raw_headers,
 			body_plain, body_html, raw_message, size_bytes,
 			dkim_valid, spf_result, dmarc_result, has_attachments, received_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		) VALUES (
+			$1, $2, $3, $4,
+			lower(split_part($4, '@', 2)), reverse(lower(split_part($4, '@', 2))),
+			$5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+		)
 		RETURNING id
 	`,
 		sanitizeText(email.MessageID, 255), sanitizeText(email.Subject, 998),
@@ -231,21 +278,61 @@ func (db *DB) AddressExists(email string) (bool, error) {
 	return exists, nil
 }
 
-// bumpStats adds to today's row of stats_daily (UTC day).
-//
-// Failures are logged and swallowed: the mail is already stored, and the table
-// may legitimately not exist yet on a database created before the migration.
+// bumpStats accumulates counters for the current UTC day. The statsFlusher
+// writes them in one upsert every few seconds; failures keep the deltas for the
+// next attempt and never affect the stored mail.
 func (db *DB) bumpStats(received, permanentHits int, sizeBytes int64) {
+	db.addStats(map[string]int64{
+		"emails_received":           int64(received),
+		"permanent_emails_received": int64(permanentHits),
+		"bytes_received":            sizeBytes,
+	})
+}
+
+func (db *DB) addStats(deltas map[string]int64) {
+	if len(deltas) == 0 {
+		return
+	}
+	day := time.Now().UTC().Format("2006-01-02")
+
+	db.statsMu.Lock()
+	defer db.statsMu.Unlock()
+
+	if db.statsDay != day {
+		db.flushStatsLocked()
+		db.statsDay = day
+	}
+	for name, value := range deltas {
+		if value != 0 {
+			db.statsDeltas[name] += value
+		}
+	}
+}
+
+func (db *DB) flushStatsLocked() {
+	if len(db.statsDeltas) == 0 {
+		return
+	}
+	day := db.statsDay
+	deltas := db.statsDeltas
+	db.statsDeltas = make(map[string]int64)
+
 	_, err := db.conn.Exec(`
-		INSERT INTO stats_daily (day, emails_received, permanent_emails_received, bytes_received)
-		VALUES ($1, $2, $3, $4)
+		INSERT INTO stats_daily
+			(day, emails_received, permanent_emails_received, bytes_received, emails_purged)
+		VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (day) DO UPDATE SET
 			emails_received = stats_daily.emails_received + EXCLUDED.emails_received,
 			permanent_emails_received = stats_daily.permanent_emails_received + EXCLUDED.permanent_emails_received,
-			bytes_received = stats_daily.bytes_received + EXCLUDED.bytes_received
-	`, time.Now().UTC().Format("2006-01-02"), received, permanentHits, sizeBytes)
+			bytes_received = stats_daily.bytes_received + EXCLUDED.bytes_received,
+			emails_purged = stats_daily.emails_purged + EXCLUDED.emails_purged
+	`, day, deltas["emails_received"], deltas["permanent_emails_received"],
+		deltas["bytes_received"], deltas["emails_purged"])
 	if err != nil {
 		log.Printf("Warning: could not update daily statistics: %v", err)
+		for name, value := range deltas {
+			db.statsDeltas[name] += value
+		}
 	}
 }
 
@@ -296,13 +383,7 @@ func (db *DB) EnforceEmailLimit(addressID string) error {
 		log.Printf("Deleted %d old emails for address %s (enforcing limit of %d)", deleted, addressID, maxEmails)
 		// Counted as purged, like the API-side cleanup passes, so the panel's
 		// numbers match what actually happened to the mail.
-		if _, err := db.conn.Exec(`
-			INSERT INTO stats_daily (day, emails_purged) VALUES ($1, $2)
-			ON CONFLICT (day) DO UPDATE SET
-				emails_purged = stats_daily.emails_purged + EXCLUDED.emails_purged
-		`, time.Now().UTC().Format("2006-01-02"), deleted); err != nil {
-			log.Printf("Warning: could not update daily statistics: %v", err)
-		}
+		db.addStats(map[string]int64{"emails_purged": deleted})
 	}
 
 	return nil

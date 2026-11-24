@@ -284,15 +284,22 @@ def _entry_counts(db, entry: str) -> tuple:
 
 def _count_entry(db, entry: str) -> tuple:
     if entry.startswith('*.'):
-        pattern = f'%.{escape_like(entry[2:])}'
+        # domain_rev has a text_pattern_ops index; reversing the suffix lets a
+        # wildcard count use a prefix scan instead of ILIKE '%.base'.
+        prefix = entry[2:][::-1] + '.%'
+        addresses = db.query(func.count(Address.id)).filter(
+            Address.domain_rev.like(prefix)
+        ).scalar() or 0
+        emails = db.query(func.count(Email.id)).filter(
+            Email.domain_rev.like(prefix)
+        ).scalar() or 0
     else:
-        pattern = f'%@{escape_like(entry)}'
-    addresses = db.query(func.count(Address.id)).filter(
-        Address.email.ilike(pattern, escape='\\')
-    ).scalar() or 0
-    emails = db.query(func.count(Email.id)).filter(
-        Email.to_address.ilike(pattern, escape='\\')
-    ).scalar() or 0
+        addresses = db.query(func.count(Address.id)).filter(
+            Address.domain == entry
+        ).scalar() or 0
+        emails = db.query(func.count(Email.id)).filter(
+            Email.domain == entry
+        ).scalar() or 0
     return addresses, emails
 
 

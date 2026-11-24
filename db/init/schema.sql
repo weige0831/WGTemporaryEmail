@@ -12,6 +12,8 @@ CREATE EXTENSION IF NOT EXISTS "pg_trgm";  -- For text search
 CREATE TABLE addresses (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     email VARCHAR(255) NOT NULL UNIQUE,
+    domain VARCHAR(253),
+    domain_rev VARCHAR(253),
     token VARCHAR(64) NOT NULL UNIQUE,
     address_type VARCHAR(10) NOT NULL DEFAULT 'temp',
     created_at TIMESTAMP NOT NULL DEFAULT NOW(),
@@ -23,6 +25,10 @@ CREATE TABLE addresses (
 
 CREATE INDEX idx_addresses_expires_at ON addresses(expires_at);
 CREATE INDEX idx_addresses_type ON addresses(address_type);
+-- Admin domain counters: exact counts use domain, wildcard counts use the
+-- reversed form with a prefix index (no ILIKE '%.base' scans).
+CREATE INDEX idx_addresses_domain ON addresses(domain);
+CREATE INDEX idx_addresses_domain_rev ON addresses(domain_rev text_pattern_ops);
 
 -- Trigram indexes: the admin search and the wildcard-domain counters use
 -- ILIKE '%...%', which a btree cannot serve. pg_trgm is enabled at the top of
@@ -44,6 +50,8 @@ CREATE TABLE emails (
     subject TEXT,
     from_address VARCHAR(255) NOT NULL,
     to_address VARCHAR(255) NOT NULL,
+    domain VARCHAR(253),
+    domain_rev VARCHAR(253),
     raw_headers TEXT NOT NULL,
     body_plain TEXT,
     body_html TEXT,
@@ -67,6 +75,8 @@ CREATE INDEX idx_emails_to ON emails(to_address);
 CREATE INDEX idx_emails_to_trgm ON emails USING gin (to_address gin_trgm_ops);
 CREATE INDEX idx_emails_received_at ON emails(received_at DESC);
 CREATE INDEX idx_emails_subject_trgm ON emails USING gin (subject gin_trgm_ops);
+CREATE INDEX idx_emails_domain ON emails(domain);
+CREATE INDEX idx_emails_domain_rev ON emails(domain_rev text_pattern_ops);
 
 COMMENT ON TABLE emails IS 'Received email messages with full content and validation';
 COMMENT ON COLUMN emails.raw_message IS 'Complete RFC 5322 message as received';
@@ -253,3 +263,17 @@ SELECT
     NOW() AS generated_at;
 
 COMMENT ON VIEW tempmail_stats IS 'System-wide statistics for monitoring';
+
+-- High-churn tables: vacuum/analyze more often than PostgreSQL's defaults.
+ALTER TABLE addresses SET (
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_analyze_scale_factor = 0.01
+);
+ALTER TABLE emails SET (
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_analyze_scale_factor = 0.01
+);
+ALTER TABLE email_recipients SET (
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_analyze_scale_factor = 0.01
+);

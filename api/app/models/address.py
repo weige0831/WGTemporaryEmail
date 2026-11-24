@@ -14,6 +14,10 @@ class Address(Base):
 
     id = Column(GUID, primary_key=True, default=uuid.uuid4)
     email = Column(String(255), unique=True, nullable=False, index=True)
+    # Concrete domain (lowercase) and its reverse. The reverse form lets the
+    # admin wildcard counters use a prefix index instead of ILIKE '%...%'.
+    domain = Column(String(253), nullable=True)
+    domain_rev = Column(String(253), nullable=True)
     token = Column(String(64), unique=True, nullable=False, index=True)
     address_type = Column(String(10), nullable=False, default='temp')  # temp | permanent
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)

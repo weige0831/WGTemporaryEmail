@@ -141,6 +141,7 @@ export const api = {
       per_page?: number
       unread_only?: boolean
       search?: string
+      since?: string
     } = {}
   ): Promise<EmailListResponse> {
     const query = new URLSearchParams()
@@ -148,6 +149,7 @@ export const api = {
     if (params.per_page) query.set('per_page', params.per_page.toString())
     if (params.unread_only) query.set('unread_only', 'true')
     if (params.search) query.set('search', params.search)
+    if (params.since) query.set('since', params.since)
 
     const res = await fetch(`${API_URL}/api/v1/${token}/emails?${query}`)
     if (!res.ok) {

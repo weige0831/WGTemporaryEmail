@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -21,6 +21,14 @@ import { useI18n } from "@/lib/i18n"
 const STORAGE_KEY = "wgtempemail_permanent"
 const AUTO_REFRESH_INTERVAL = 15000
 
+function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[]): EmailSummary[] {
+  const byId = new Map(prev.map((e) => [e.id, e]))
+  for (const e of incoming) byId.set(e.id, e)
+  return [...byId.values()]
+    .sort((a, b) => new Date(b.received_at).getTime() - new Date(a.received_at).getTime())
+    .slice(0, 50)
+}
+
 export default function MailboxPage() {
   const router = useRouter()
   const { t } = useI18n()
@@ -36,6 +44,8 @@ export default function MailboxPage() {
   const [error, setError] = useState("")
   const [copied, setCopied] = useState(false)
   const [emails, setEmails] = useState<EmailSummary[]>([])
+  // Newest displayed timestamp; silent polls only ask for newer messages.
+  const latestReceivedRef = useRef("")
   const [loadingEmails, setLoadingEmails] = useState(false)
   const [detail, setDetail] = useState<EmailDetail | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
@@ -52,12 +62,14 @@ export default function MailboxPage() {
 
   const saveSession = (addr: string, tok: string) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ email: addr, token: tok }))
+    latestReceivedRef.current = ""
     setEmail(addr)
     setToken(tok)
   }
 
   const logout = () => {
     localStorage.removeItem(STORAGE_KEY)
+    latestReceivedRef.current = ""
     setEmail("")
     setToken("")
     setEmails([])
@@ -87,6 +99,7 @@ export default function MailboxPage() {
         try {
           const parsed = JSON.parse(saved)
           setEmail(parsed.email)
+          latestReceivedRef.current = ""
           setToken(parsed.token)
           fetchEmails(parsed.token, "")
         } catch {
@@ -108,19 +121,35 @@ export default function MailboxPage() {
     if (!token || !autoRefresh) return
     const interval = setInterval(() => {
       if (document.hidden) return
-      fetchEmails(token, searchQuery, true)
+      fetchEmails(
+        token,
+        searchQuery,
+        true,
+        searchQuery ? undefined : latestReceivedRef.current || undefined,
+      )
     }, AUTO_REFRESH_INTERVAL)
     return () => clearInterval(interval)
   }, [token, autoRefresh, searchQuery])
 
-  const fetchEmails = async (tok: string, search: string, silent = false) => {
+  const fetchEmails = async (tok: string, search: string, silent = false, since?: string) => {
     if (!silent) setLoadingEmails(true)
     try {
+      const incremental = !search && Boolean(since)
       const data = await api.listEmails(tok, {
         per_page: 50,
         search: search || undefined,
+        since: incremental ? since : undefined,
       })
-      setEmails(data.emails)
+      if (incremental) {
+        setEmails((prev) => mergeEmailLists(prev, data.emails))
+      } else {
+        setEmails(data.emails)
+      }
+      const newest = data.emails.reduce(
+        (latest, e) => (e.received_at > latest ? e.received_at : latest),
+        latestReceivedRef.current,
+      )
+      latestReceivedRef.current = newest
       setLastRefresh(new Date())
     } catch (e: any) {
       if (e.status === 404) {

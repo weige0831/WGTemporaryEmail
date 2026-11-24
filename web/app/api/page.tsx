@@ -87,6 +87,7 @@ const USER_ENDPOINTS: Endpoint[] = [
       { name: "per_page", type: "query", placeholder: "per_page (max 100)" },
       { name: "unread_only", type: "query", placeholder: "unread_only (true/false)" },
       { name: "search", type: "query", placeholder: "search" },
+      { name: "since", type: "query", placeholder: "since (ISO timestamp, for incremental polling)" },
     ],
     curl: 'curl "BASE/api/v1/{token}/emails?page=1&per_page=50&search=invoice"',
   },

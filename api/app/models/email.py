@@ -17,6 +17,9 @@ class Email(Base):
     subject = Column(Text)
     from_address = Column(String(255), nullable=False, index=True)
     to_address = Column(String(255), nullable=False, index=True)
+    # Concrete recipient domain and its reverse (see Address.domain).
+    domain = Column(String(253), nullable=True)
+    domain_rev = Column(String(253), nullable=True)
     raw_headers = Column(Text, nullable=False)
     body_plain = Column(Text)
     body_html = Column(Text)

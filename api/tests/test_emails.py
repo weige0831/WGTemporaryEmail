@@ -102,6 +102,22 @@ class TestEmailListing:
         assert data["total"] == 3
         assert len(data["emails"]) == 3
 
+    def test_list_emails_since_returns_only_newer(self, client, db_session):
+        address = create_test_address(db_session)
+
+        old = create_test_email(db_session, address, subject="Old")
+        old.received_at = datetime.utcnow() - timedelta(hours=1)
+        db_session.commit()
+
+        create_test_email(db_session, address, subject="New")
+        since = (datetime.utcnow() - timedelta(minutes=5)).strftime('%Y-%m-%dT%H:%M:%S')
+
+        response = client.get(f"/api/v1/{address.token}/emails?since={since}")
+
+        assert response.status_code == 200
+        subjects = [e["subject"] for e in response.json()["emails"]]
+        assert subjects == ["New"]
+
     def test_list_emails_structure(self, client, db_session):
         """Test email list response structure"""
         address = create_test_address(db_session)

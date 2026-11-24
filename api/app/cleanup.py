@@ -1,5 +1,6 @@
 """Background cleanup job for expired addresses and storage cap enforcement"""
 
+import os
 import time
 import logging
 from datetime import datetime, timedelta
@@ -12,35 +13,56 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _cleanup_batch_size() -> int:
+    try:
+        return max(1, int(os.getenv('CLEANUP_BATCH_SIZE', '5000')))
+    except ValueError:
+        return 5000
+
+
 def cleanup_expired_addresses():
     """
-    Delete expired addresses and their associated emails.
+    Delete expired addresses and their associated emails in small batches.
 
-    This is run periodically as a background task and can also be triggered
-    manually from the admin API. Returns the number of deleted addresses.
+    A single DELETE of everything that expired during the day can hold locks
+    and create a large WAL/bloat spike; deleting a bounded batch per commit
+    keeps latency smooth. Returns the number of deleted addresses.
     """
     db = None
+    total = 0
+    batch = _cleanup_batch_size()
     try:
         db = SessionLocal()
-        # Call the database function to cleanup
-        result = db.execute(text("SELECT cleanup_expired_addresses()"))
-        deleted_count = result.scalar()
+        while True:
+            result = db.execute(text("""
+                DELETE FROM addresses
+                WHERE id IN (
+                    SELECT id FROM addresses
+                    WHERE expires_at < NOW()
+                    LIMIT :batch
+                )
+            """), {"batch": batch})
+            deleted = result.rowcount or 0
+            db.commit()
+            total += deleted
+            if deleted < batch:
+                break
+            # Give readers/autovacuum a moment between batches.
+            time.sleep(0.05)
 
-        if deleted_count and deleted_count > 0:
-            logger.info(f"Cleanup: Deleted {deleted_count} expired addresses")
+        if total > 0:
+            logger.info("Cleanup: Deleted %d expired addresses", total)
             # The rows are gone now: only the daily counter keeps this visible.
-            stats.bump(addresses_deleted=deleted_count)
+            stats.bump(addresses_deleted=total)
         else:
             logger.debug("Cleanup: No expired addresses to delete")
-
-        db.commit()
-        return deleted_count or 0
+        return total
 
     except Exception as e:
         logger.error(f"Cleanup error: {e}")
         if db:
             db.rollback()
-        return 0
+        return total
 
     finally:
         if db:

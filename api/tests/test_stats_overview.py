@@ -34,7 +34,11 @@ def stats_session():
     cleanup_original = cleanup_module.SessionLocal
     stats_module.SessionLocal = TestingSessionLocal
     cleanup_module.SessionLocal = TestingSessionLocal
+    # Tests in other modules may have left unflushable deltas while the
+    # production session was pointed at a different in-memory database.
+    stats_module.reset_buffer()
     yield
+    stats_module.reset_buffer()
     stats_module.SessionLocal = original
     cleanup_module.SessionLocal = cleanup_original
 
@@ -130,8 +134,7 @@ class TestCountingHooks:
         monkeypatch.setattr(stats, 'bump', lambda **kw: recorded.append(kw))
 
         class _Result:
-            def scalar(self):
-                return 7
+            rowcount = 7
 
         class _Session:
             def execute(self, *a, **kw):

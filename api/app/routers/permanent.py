@@ -82,6 +82,8 @@ def _create_permanent_address(
     token = generate_token()
     address = Address(
         email=email,
+        domain=domain,
+        domain_rev=domain[::-1],
         token=token,
         address_type='permanent',
         created_at=datetime.utcnow(),

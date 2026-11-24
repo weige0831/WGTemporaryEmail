@@ -4,6 +4,33 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.0] - 2026-11-24
+
+### Performance - P1 safe batch (no quota or domain-policy changes)
+
+- **Fast domain counters**: `addresses`/`emails` now store the concrete
+  `domain` and its reverse (`domain_rev`), with btree/prefix indexes
+  (migration 007). Exact counts use `domain =`, wildcard counts use a
+  `domain_rev LIKE 'suffix.%'` prefix scan instead of `ILIKE '%.base'` scans.
+  Existing rows are backfilled; the admin API shapes are unchanged.
+- **Batched daily counters**: API counters are accumulated in memory and
+  flushed every `STATS_BATCH_SECONDS` (default 5) in one upsert; the MX batches
+  `stats_daily` writes the same way and flushes on shutdown. `TESTING=1` and
+  `STATS_BATCH_SECONDS=0` keep the old immediate behaviour.
+- **Batched cleanup**: expired addresses are deleted in `CLEANUP_BATCH_SIZE`
+  chunks (default 5000) instead of one large DELETE; migration 008 tunes
+  autovacuum for the high-churn tables.
+- **Incremental mailbox polling**: `GET /{token}/emails` accepts `since=<ISO>`;
+  the home/mailbox pages merge only new messages during silent refreshes.
+  Full loads and search keep the existing behaviour.
+- **Slow request logging**: requests over 1 second are logged with the route
+  template (mailbox tokens are never written to the log).
+
+No changes to rate limits, quota settings, domain enable/private rules, or API
+token scopes.
+
+Tests: 270 backend tests, full Go suite, static frontend build.
+
 ## [1.5.3] - 2026-11-23
 
 ### Performance - P0 items from the wildcard/creation review

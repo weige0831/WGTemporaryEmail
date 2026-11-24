@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, load_only
 from sqlalchemy import desc, or_
 from typing import Optional
 from uuid import UUID
-from datetime import datetime
+from datetime import datetime, timezone
 
 from app.database import get_db
 from app.models import Email, EmailRecipient, Attachment
@@ -67,6 +67,9 @@ def list_emails(
     per_page: int = Query(50, ge=1, le=100, description="Items per page"),
     unread_only: bool = Query(False, description="Show only unread emails"),
     search: Optional[str] = Query(None, description="Search in subject, from, body"),
+    since: Optional[datetime] = Query(
+        None, description="Only emails received at/after this UTC timestamp"
+    ),
     db: Session = Depends(get_db)
 ):
     """
@@ -122,6 +125,13 @@ def list_emails(
                 Email.body_plain.ilike(search_term, escape="\\")
             )
         )
+
+    if since is not None:
+        # The column is naive UTC. Normalise an aware client timestamp so the
+        # comparison does not depend on the server/session timezone.
+        if since.tzinfo is not None:
+            since = since.astimezone(timezone.utc).replace(tzinfo=None)
+        query = query.filter(Email.received_at >= since)
 
     # Get total count
     total = query.count()

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { useRouter } from "next/navigation"
 import { Mail, Copy, RefreshCw, Search, Trash2, Download, Clock, CheckCircle2, XCircle, AlertCircle, AlertTriangle, Paperclip } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -18,11 +18,25 @@ import Link from "next/link"
 
 const AUTO_REFRESH_INTERVAL = 15000 // 15 seconds
 
+// Merge a poll's new messages into the existing list by id. Keeping the old
+// array preserves local read/delete state while avoiding a full re-render of
+// everything on every 15s tick.
+function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[]): EmailSummary[] {
+  const byId = new Map(prev.map((e) => [e.id, e]))
+  for (const e of incoming) byId.set(e.id, e)
+  return [...byId.values()]
+    .sort((a, b) => new Date(b.received_at).getTime() - new Date(a.received_at).getTime())
+    .slice(0, 50)
+}
+
 export default function Home() {
   const router = useRouter()
   const { t } = useI18n()
   const [address, setAddress] = useState<AddressResponse | null>(null)
   const [emails, setEmails] = useState<EmailSummary[]>(() => [])
+  // Timestamp of the newest message already displayed; silent polls ask only
+  // for messages at/after it instead of refetching the whole page.
+  const latestReceivedRef = useRef("")
   const [selectedEmail, setSelectedEmail] = useState<EmailDetail | null>(null)
   const [loading, setLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
@@ -97,6 +111,7 @@ export default function Home() {
           fetchDomains()
           return
         }
+        latestReceivedRef.current = ""
         setAddress(parsed)
         fetchEmails(parsed.token)
       } catch (e) {
@@ -123,7 +138,7 @@ export default function Home() {
         handleExpiredAddress()
         return
       }
-      fetchEmails(address.token, true)
+      fetchEmails(address.token, true, latestReceivedRef.current || undefined)
     }, AUTO_REFRESH_INTERVAL)
 
     return () => clearInterval(interval)
@@ -164,6 +179,7 @@ export default function Home() {
       }
 
       const data = await api.createAddress(payload)
+      latestReceivedRef.current = ""
       setAddress(data)
       localStorage.setItem("mailbucket_address", JSON.stringify(data))
       setEmails([])
@@ -212,14 +228,25 @@ export default function Home() {
     }
   }
 
-  const fetchEmails = async (token: string, silent = false) => {
+  const fetchEmails = async (token: string, silent = false, since?: string) => {
     if (!silent) setLoading(true)
     try {
+      const incremental = !searchQuery && Boolean(since)
       const data = await api.listEmails(token, {
         per_page: 50,
         search: searchQuery || undefined,
+        since: incremental ? since : undefined,
       })
-      setEmails(data.emails)
+      if (incremental) {
+        setEmails((prev) => mergeEmailLists(prev, data.emails))
+      } else {
+        setEmails(data.emails)
+      }
+      const newest = data.emails.reduce(
+        (latest, e) => (e.received_at > latest ? e.received_at : latest),
+        latestReceivedRef.current,
+      )
+      latestReceivedRef.current = newest
       setLastRefresh(new Date())
     } catch (error: any) {
       console.error("Failed to fetch emails", error)

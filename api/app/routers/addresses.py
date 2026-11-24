@@ -78,6 +78,8 @@ def _create_temp_address(
 
         address = Address(
             email=email,
+            domain=domain,
+            domain_rev=domain[::-1],
             token=generate_token(),
             created_at=now,
             expires_at=expires_at,
@@ -102,6 +104,8 @@ def _create_temp_address(
             email = generate_random_email(domain)
             candidate = Address(
                 email=email,
+                domain=domain,
+                domain_rev=domain[::-1],
                 token=generate_token(),
                 created_at=now,
                 expires_at=expires_at,
