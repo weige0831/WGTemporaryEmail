@@ -43,7 +43,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.6.4",
+    version="1.6.5",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -86,7 +86,8 @@ async def adaptive_load_gate(request, call_next):
     and recover the service while the public surface is shedding load.
     """
     path = request.url.path
-    if not path.startswith('/api/') or path == '/api/v1/health' \
+    if not path.startswith('/api/') or path in (
+            '/api/v1/health', '/api/v1/setup/status') \
             or path.startswith('/api/v1/admin/'):
         return await call_next(request)
 

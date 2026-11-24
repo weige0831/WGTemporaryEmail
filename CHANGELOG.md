@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.5] - 2026-11-24
+
+### Fixed
+
+- **Admin pages redirecting to `/setup` under load**: the admin layout fetched
+  `/api/v1/setup/status`; a 429/5xx response has no `initialized` field and was
+  mistaken for an uninitialized instance. The adaptive gate now exempts this
+  cheap status endpoint, and the layout/setup page only redirect on an explicit
+  `initialized: false/true` response. Transient backend errors no longer eject
+  an authenticated admin session.
+
 ## [1.6.4] - 2026-11-24
 
 ### Added

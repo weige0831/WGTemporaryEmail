@@ -62,10 +62,16 @@ export default function SetupWizard() {
     ;(async () => {
       try {
         const res = await fetch(`${API_URL}/api/v1/setup/status`)
+        if (!res.ok) {
+          throw new Error(`setup status ${res.status}`)
+        }
         const data = await res.json()
-        if (data.initialized) {
+        if (data.initialized === true) {
           router.replace("/")
           return
+        }
+        if (typeof data.initialized !== "boolean") {
+          throw new Error("invalid setup status")
         }
         if (typeof window !== "undefined" && looksLikeIP(window.location.hostname)) {
           setServerIp(window.location.hostname)

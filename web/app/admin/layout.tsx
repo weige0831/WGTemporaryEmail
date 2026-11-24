@@ -35,8 +35,14 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       // 未完成首次初始化时，跳转到 /setup 向导
       try {
         const res = await fetch(`${API_URL}/api/v1/setup/status`)
+        if (!res.ok) {
+          // A 429/5xx here means the backend is busy, not that this instance
+          // is uninitialized. Never redirect an existing admin session to the
+          // setup wizard because of a transient error.
+          throw new Error(`setup status ${res.status}`)
+        }
         const data = await res.json()
-        if (!data.initialized) {
+        if (data.initialized === false) {
           router.replace("/setup")
           return
         }
