@@ -9,10 +9,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security and hardening
 
 - **Emergency edge flood controls**: nginx worker fd/connection ceilings are
-  raised, proxy/keepalive timeouts shortened, creation endpoints have a global
-  2 req/s bucket and the rest of the API a 10 req/s bucket in addition to the
-  per-IP limits. This restores the service during a distributed creation flood;
-  normal creation rate can be raised again once the source is blocked/stopped.
+  raised and proxy/keepalive timeouts shortened. Anonymous creation has a global
+  10 req/s bucket and the rest of the API a 30 req/s bucket in addition to the
+  per-IP limits. A temporary UA filter blocks scripted clients (python-requests/
+  curl/wget/empty) on anonymous creation and token polling; browsers and clients
+  presenting X-API-Key continue to work. Remove the filter once a WAF/challenge
+  is in place.
 - **Credential policy on hot reload**: example `admin.token`/`integration.api_key`
   values are rejected/cleared after every config save, not only at process start.
   Placeholder admin tokens and setup values are rejected by the API and wizard.
