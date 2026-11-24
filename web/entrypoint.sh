@@ -85,32 +85,8 @@ log_format redacted '$remote_addr - $remote_user [$time_local] '
 limit_req_zone $binary_remote_addr zone=api_general:10m rate=120r/m;
 limit_req_zone $binary_remote_addr zone=api_strict:10m  rate=30r/m;
 limit_req_zone $binary_remote_addr zone=api_create:10m  rate=300r/m;
-# Global backstop for anonymous mailbox creation. Per-IP buckets cannot stop a
-# distributed flood (hundreds of Azure IPs at ~50 req/s was enough to exhaust
-# the single API worker and nginx's fd limit); this bucket protects the whole
-# service. 15 req/s is far above normal traffic and still lets the API breathe.
-# All remaining API traffic (email reads/polls) shares this global bucket.
-# It is intentionally above normal polling load but below a distributed flood.
-
 # Temporary anonymous-creation bot filter. Browser clients pass; scripted
 # clients must use the X-API-Key API path. Remove once a WAF/challenge is in place.
-map $http_user_agent $non_browser_creator {
-    default 0;
-    ~*python-requests 1;
-    ~*curl/ 1;
-    ~*wget 1;
-    ~*go-http-client 1;
-    ~^$ 1;
-    "-" 1;
-}
-map $http_x_api_key $has_api_key {
-    default 1;
-    "" 0;
-}
-map "$non_browser_creator:$has_api_key" $block_anon_create {
-    default 0;
-    "1:0" 1;
-}
 limit_conn_zone $binary_remote_addr zone=api_conn:10m;
 
 server_tokens off;

@@ -20,20 +20,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Changed
 
 - Removed the fixed nginx global creation bucket; the dynamic API gate now
-  owns load-based global limiting. The temporary scripted-client UA filter and
-  per-IP limits remain as anti-bot/basic-abuse controls.
+  owns load-based global limiting. The temporary scripted-client UA filter was
+  also removed: batch clients using `python-requests`/curl and browser clients
+  are all allowed through to the API, which decides based on current CPU load.
+  Per-IP limits remain as basic anti-abuse controls.
 
 ## [1.6.2] - 2026-11-24
 
 ### Security and hardening
 
 - **Emergency edge flood controls**: nginx worker fd/connection ceilings are
-  raised and proxy/keepalive timeouts shortened. Anonymous creation has a global
-  10 req/s bucket and the rest of the API a 30 req/s bucket in addition to the
-  per-IP limits. A temporary UA filter blocks scripted clients (python-requests/
-  curl/wget/empty) on anonymous creation and token polling; browsers and clients
-  presenting X-API-Key continue to work. Remove the filter once a WAF/challenge
-  is in place.
+  raised and proxy/keepalive timeouts shortened; temporary fixed global caps
+  and a scripted-client UA filter were introduced during the incident. They
+  were superseded in 1.6.3 by the CPU-driven adaptive gate.
 - **Credential policy on hot reload**: example `admin.token`/`integration.api_key`
   values are rejected/cleared after every config save, not only at process start.
   Placeholder admin tokens and setup values are rejected by the API and wizard.

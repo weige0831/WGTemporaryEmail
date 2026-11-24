@@ -114,13 +114,11 @@ class AdaptiveLoadGate:
         self._bucket = _TokenBucket()
         self._last_total: Optional[int] = None
         self._last_idle: Optional[int] = None
-        # One-second CPU readings are noisy on a 2-core host. Average a short
-        # window and evaluate levels only every few seconds so a transient
-        # compile/cleanup spike cannot flap the policy.
+        # One-second CPU readings are noisy on a 2-core host. Keep a short
+        # average for display, but require consecutive samples and a minimum
+        # dwell time before changing the active level.
         self._samples: list[float] = []
         self._window = 5
-        self._eval_every = 5.0
-        self._last_eval = 0.0
         self._last_change = 0.0
 
     # ---- sampling -----------------------------------------------------
@@ -209,18 +207,15 @@ class AdaptiveLoadGate:
         if cpu is None:
             self._load1 = self._read_load1()
             return
-        now = time.monotonic()
         with self._state_lock:
             self._samples.append(cpu)
             if len(self._samples) > self._window:
                 del self._samples[:-self._window]
-            avg = sum(self._samples) / len(self._samples)
-            self._cpu = avg
-            ready = len(self._samples) >= self._window and now - self._last_eval >= self._eval_every
-            if ready:
-                self._last_eval = now
-        if ready:
-            self._apply_cpu(avg)
+            # Display the short average, but evaluate the live sample so a
+            # sustained >90% load is acted on within two seconds instead of
+            # waiting for a long averaging window.
+            self._cpu = sum(self._samples) / len(self._samples)
+        self._apply_cpu(cpu)
         self._load1 = self._read_load1()
 
     def _loop(self) -> None:
@@ -292,7 +287,6 @@ class AdaptiveLoadGate:
             self._load1 = 0.0
             self._active = 0
             self._samples.clear()
-            self._last_eval = 0.0
             self._last_change = 0.0
         self._bucket.reset()
 
