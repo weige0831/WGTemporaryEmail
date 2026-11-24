@@ -234,8 +234,8 @@ export default function AdminDashboard() {
               <Row
                 label={t("admin.adaptivePolicy")}
                 value={usage
-                  ? usage.adaptive.policy.rate_per_second > 0
-                    ? `${usage.adaptive.policy.rate_per_second} req/s · ${usage.adaptive.policy.max_active} ${t("admin.adaptiveActive")}`
+                  ? usage.adaptive.browser_policy.rate_per_second > 0
+                    ? `Web ${usage.adaptive.browser_policy.rate_per_second} / API ${usage.adaptive.policy.rate_per_second} req/s`
                     : t("admin.adaptiveNormal")
                   : "—"}
               />

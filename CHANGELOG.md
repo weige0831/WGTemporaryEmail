@@ -4,6 +4,17 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.6] - 2026-11-24
+
+### Changed
+
+- **Browser-first adaptive lanes**: browser User-Agent requests now have a
+  separate, much larger reservation than batch/script clients. At critical CPU
+  the batch lane remains 2 req/s / 8 in flight, while browsers get 15 req/s /
+  20 in flight; at high load browsers get 40 req/s. Token buckets start with
+  their burst available, so opening a mailbox does not immediately 429 while a
+  batch job is pushing the host to the threshold.
+
 ## [1.6.5] - 2026-11-24
 
 ### Fixed

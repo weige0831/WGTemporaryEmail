@@ -253,6 +253,13 @@ export interface SystemUsage {
       burst: number
       max_active: number
     }
+    browser_policy: {
+      rate_per_second: number
+      burst: number
+      max_active: number
+    }
+    active_browser?: number
+    active_other?: number
   }
   service: {
     api: {

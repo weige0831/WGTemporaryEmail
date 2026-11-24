@@ -42,12 +42,29 @@ class Policy:
     max_active: int         # 0 = no global concurrency limit
 
 
+# Batch/script clients get the strict lane.
 POLICIES = {
     NORMAL: Policy(NORMAL, 0.0, 0, 0),
     ELEVATED: Policy(ELEVATED, 50.0, 100, 80),
     HIGH: Policy(HIGH, 15.0, 30, 30),
     CRITICAL: Policy(CRITICAL, 2.0, 5, 8),
 }
+
+# Browser traffic gets a reserved, much larger lane so a batch job cannot make
+# the web UI unusable. It is still bounded to protect the two-core host.
+BROWSER_POLICIES = {
+    NORMAL: Policy(NORMAL, 0.0, 0, 0),
+    ELEVATED: Policy(ELEVATED, 100.0, 200, 100),
+    HIGH: Policy(HIGH, 40.0, 80, 40),
+    CRITICAL: Policy(CRITICAL, 15.0, 30, 20),
+}
+
+_BROWSER_MARKERS = ('mozilla/', 'chrome/', 'safari/', 'firefox/', 'edg/', 'opr/')
+
+
+def is_browser(user_agent: str) -> bool:
+    ua = (user_agent or '').lower()
+    return bool(ua) and any(marker in ua for marker in _BROWSER_MARKERS)
 
 
 def classify(cpu_percent: float) -> str:
@@ -76,6 +93,7 @@ class _TokenBucket:
     def __init__(self) -> None:
         self._tokens = 0.0
         self._last = time.monotonic()
+        self._initialized = False
         self._lock = threading.Lock()
 
     def take(self, rate: float, burst: int) -> bool:
@@ -83,7 +101,14 @@ class _TokenBucket:
             return True
         now = time.monotonic()
         with self._lock:
-            self._tokens = min(float(burst), self._tokens + (now - self._last) * rate)
+            if not self._initialized:
+                # Start with a full burst: a browser opening a mailbox at the
+                # moment a batch load pushes the server into critical must not
+                # get an immediate 429 before the bucket has had time to fill.
+                self._tokens = float(burst)
+                self._initialized = True
+            else:
+                self._tokens = min(float(burst), self._tokens + (now - self._last) * rate)
             self._last = now
             if self._tokens < 1.0:
                 return False
@@ -93,6 +118,7 @@ class _TokenBucket:
     def reset(self) -> None:
         with self._lock:
             self._tokens = 0.0
+            self._initialized = False
             self._last = time.monotonic()
 
 
@@ -111,7 +137,9 @@ class AdaptiveLoadGate:
         self._pending_level = NORMAL
         self._pending_count = 0
         self._active = 0
+        self._active_browser = 0
         self._bucket = _TokenBucket()
+        self._browser_bucket = _TokenBucket()
         self._last_total: Optional[int] = None
         self._last_idle: Optional[int] = None
         # One-second CPU readings are noisy on a 2-core host. Keep a short
@@ -238,43 +266,61 @@ class AdaptiveLoadGate:
         self._stop.set()
 
     # ---- admission ----------------------------------------------------
-    def admit(self) -> Optional[tuple]:
+    def admit(self, browser: bool = False) -> Optional[tuple]:
         """Return (status_code, retry_after_seconds) when a request is refused."""
         with self._state_lock:
-            policy = POLICIES[self._level]
-            if policy.max_active and self._active >= policy.max_active:
+            policy = (BROWSER_POLICIES if browser else POLICIES)[self._level]
+            active = self._active_browser if browser else self._active
+            if policy.max_active and active >= policy.max_active:
                 return 503, 2
             # The token bucket has its own lock; take it after releasing the
             # state lock so sampling never waits behind a burst.
-        if policy.rate_per_second > 0 and not self._bucket.take(
+        bucket = self._browser_bucket if browser else self._bucket
+        if policy.rate_per_second > 0 and not bucket.take(
                 policy.rate_per_second, policy.burst):
             return 429, 1
         with self._state_lock:
             # Re-check after the bucket wait: another thread may have filled
             # the concurrency budget in the meantime.
-            policy = POLICIES[self._level]
-            if policy.max_active and self._active >= policy.max_active:
-                return 503, 2
-            self._active += 1
+            policy = (BROWSER_POLICIES if browser else POLICIES)[self._level]
+            if browser:
+                if policy.max_active and self._active_browser >= policy.max_active:
+                    return 503, 2
+                self._active_browser += 1
+            else:
+                if policy.max_active and self._active >= policy.max_active:
+                    return 503, 2
+                self._active += 1
         return None
 
-    def release(self) -> None:
+    def release(self, browser: bool = False) -> None:
         with self._state_lock:
-            if self._active > 0:
+            if browser:
+                if self._active_browser > 0:
+                    self._active_browser -= 1
+            elif self._active > 0:
                 self._active -= 1
 
     def snapshot(self) -> dict:
         with self._state_lock:
             policy = POLICIES[self._level]
+            browser_policy = BROWSER_POLICIES[self._level]
             return {
                 'cpu_percent': round(self._cpu, 1),
                 'load1': round(self._load1, 2),
                 'level': self._level,
-                'active_requests': self._active,
+                'active_requests': self._active + self._active_browser,
+                'active_browser': self._active_browser,
+                'active_other': self._active,
                 'policy': {
                     'rate_per_second': policy.rate_per_second,
                     'burst': policy.burst,
                     'max_active': policy.max_active,
+                },
+                'browser_policy': {
+                    'rate_per_second': browser_policy.rate_per_second,
+                    'burst': browser_policy.burst,
+                    'max_active': browser_policy.max_active,
                 },
             }
 
@@ -286,9 +332,11 @@ class AdaptiveLoadGate:
             self._cpu = 0.0
             self._load1 = 0.0
             self._active = 0
+            self._active_browser = 0
             self._samples.clear()
             self._last_change = 0.0
         self._bucket.reset()
+        self._browser_bucket.reset()
 
 
 gate = AdaptiveLoadGate()
