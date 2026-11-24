@@ -170,6 +170,10 @@ services:
       timeout: 3s
       retries: 3
       start_period: 10s
+    ulimits:
+      nofile:
+        soft: 65535
+        hard: 65535
     mem_limit: 192m
     pids_limit: 256
     security_opt:

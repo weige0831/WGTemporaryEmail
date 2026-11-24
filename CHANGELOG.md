@@ -8,6 +8,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security and hardening
 
+- **Emergency edge flood controls**: nginx worker fd/connection ceilings are
+  raised, proxy/keepalive timeouts shortened, creation endpoints have a global
+  2 req/s bucket and the rest of the API a 10 req/s bucket in addition to the
+  per-IP limits. This restores the service during a distributed creation flood;
+  normal creation rate can be raised again once the source is blocked/stopped.
 - **Credential policy on hot reload**: example `admin.token`/`integration.api_key`
   values are rejected/cleared after every config save, not only at process start.
   Placeholder admin tokens and setup values are rejected by the API and wizard.

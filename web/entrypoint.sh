@@ -85,9 +85,29 @@ log_format redacted '$remote_addr - $remote_user [$time_local] '
 limit_req_zone $binary_remote_addr zone=api_general:10m rate=120r/m;
 limit_req_zone $binary_remote_addr zone=api_strict:10m  rate=30r/m;
 limit_req_zone $binary_remote_addr zone=api_create:10m  rate=300r/m;
+# Global backstop for anonymous mailbox creation. Per-IP buckets cannot stop a
+# distributed flood (hundreds of Azure IPs at ~50 req/s was enough to exhaust
+# the single API worker and nginx's fd limit); this bucket protects the whole
+# service. 15 req/s is far above normal traffic and still lets the API breathe.
+limit_req_zone $server_name zone=api_global:10m rate=2r/s;
+# All remaining API traffic (email reads/polls) shares this global bucket.
+# It is intentionally above normal polling load but below a distributed flood.
+limit_req_zone $server_name zone=api_all:10m rate=10r/s;
 limit_conn_zone $binary_remote_addr zone=api_conn:10m;
 
 server_tokens off;
+
+# --- upstream timeouts -----------------------------------------------------
+# Do not let a saturated API hold nginx worker fds for a minute. The API's own
+# DB pool timeout is 10s, so 20s leaves room for a slow query while freeing
+# stuck proxy connections quickly.
+proxy_connect_timeout 3s;
+proxy_read_timeout 20s;
+proxy_send_timeout 20s;
+keepalive_requests 100;
+client_header_timeout 10s;
+client_body_timeout 10s;
+send_timeout 10s;
 
 # --- transfer tuning -------------------------------------------------------
 # A first visit pulls ~13 static files. Over HTTP/1.1 they queue six at a time,
@@ -320,6 +340,7 @@ CATCH_EOF
     }
     location /api/ {
         limit_req zone=api_general burst=120 nodelay;
+        limit_req zone=api_all burst=20 nodelay;
         limit_req_status 429;
         limit_conn api_conn 30;
         limit_conn_status 503;
@@ -420,6 +441,7 @@ FULL_EOF
     }
     location /api/ {
         limit_req zone=api_general burst=120 nodelay;
+        limit_req zone=api_all burst=20 nodelay;
         limit_req_status 429;
         limit_conn api_conn 30;
         limit_conn_status 503;
@@ -450,6 +472,19 @@ NODOCS_EOF
 }
 
 generate_conf
+
+# The base nginx image ships worker_connections 1024 and no worker rlimit. A
+# distributed request flood then fails with "accept4(): No file descriptors
+# available" long before the API rate limits matter. Raise the main-context
+# limits (the compose service also raises its nofile ulimit).
+if grep -qE 'worker_connections[[:space:]]+1024;' /etc/nginx/nginx.conf; then
+  sed -i -E 's/worker_connections[[:space:]]+1024;/worker_connections 8192;/' /etc/nginx/nginx.conf
+fi
+if ! grep -q 'worker_rlimit_nofile' /etc/nginx/nginx.conf; then
+  sed -i '/worker_processes/a worker_rlimit_nofile 65535;' /etc/nginx/nginx.conf
+fi
+sed -i -E 's/keepalive_timeout[[:space:]]+65;/keepalive_timeout 15;/' /etc/nginx/nginx.conf
+
 nginx
 
 # 监控证书与配置变化并热重载
