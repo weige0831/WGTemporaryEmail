@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.1] - 2026-11-24
+
+### Fixed
+
+- **MX delivery regression from 1.6.0**: the new email INSERT reused the
+  recipient placeholder for the `domain`/`domain_rev` expressions without a
+  cast. PostgreSQL rejected every message with
+  `inconsistent types deduced for parameter $4`, so mail was accepted over SMTP
+  but not stored. The placeholder is now explicitly `text`; delivery and the
+  new domain columns were verified live.
+- **Migration 007 cold counts**: it now runs `VACUUM (ANALYZE)` after creating
+  the prefix indexes. Without visibility-map bits PostgreSQL may choose a
+  sequential scan for the first wildcard count even though the index is usable.
+
 ## [1.6.0] - 2026-11-24
 
 ### Performance - P1 safe batch (no quota or domain-policy changes)

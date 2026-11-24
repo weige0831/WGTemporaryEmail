@@ -155,8 +155,12 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 			body_plain, body_html, raw_message, size_bytes,
 			dkim_valid, spf_result, dmarc_result, has_attachments, received_at
 		) VALUES (
-			$1, $2, $3, $4,
-			lower(split_part($4, '@', 2)), reverse(lower(split_part($4, '@', 2))),
+			-- The ::text casts keep the inferred type of $4 consistent. Bare
+			-- $4 is varchar (the to_address column) while split_part() takes
+			-- text; without the casts PostgreSQL rejects the statement with
+			-- "inconsistent types deduced for parameter $4".
+			$1, $2, $3, $4::text,
+			lower(split_part($4::text, '@', 2)), reverse(lower(split_part($4::text, '@', 2))),
 			$5, $6, $7, $8, $9, $10, $11, $12, $13, $14
 		)
 		RETURNING id

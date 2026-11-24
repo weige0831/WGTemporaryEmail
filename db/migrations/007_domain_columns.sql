@@ -38,3 +38,10 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_emails_domain_rev
 
 ANALYZE addresses;
 ANALYZE emails;
+
+-- A freshly built index has no visibility-map bits, so the planner prices an
+-- index-only count as if every row needs a heap fetch and may prefer a full
+-- sequential scan. Vacuuming sets those bits and lets the wildcard counters use
+-- the prefix indexes immediately instead of waiting for autovacuum.
+VACUUM (ANALYZE) addresses;
+VACUUM (ANALYZE) emails;
