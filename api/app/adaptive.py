@@ -99,8 +99,9 @@ class _TokenBucket:
 class AdaptiveLoadGate:
     """Samples host CPU and decides whether a gated API request may proceed."""
 
-    def __init__(self, interval: float = 1.0) -> None:
+    def __init__(self, interval: float = 1.0, min_dwell: float = 10.0) -> None:
         self.interval = interval
+        self._min_dwell = min_dwell
         self._state_lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
@@ -113,6 +114,14 @@ class AdaptiveLoadGate:
         self._bucket = _TokenBucket()
         self._last_total: Optional[int] = None
         self._last_idle: Optional[int] = None
+        # One-second CPU readings are noisy on a 2-core host. Average a short
+        # window and evaluate levels only every few seconds so a transient
+        # compile/cleanup spike cannot flap the policy.
+        self._samples: list[float] = []
+        self._window = 5
+        self._eval_every = 5.0
+        self._last_eval = 0.0
+        self._last_change = 0.0
 
     # ---- sampling -----------------------------------------------------
     @staticmethod
@@ -160,37 +169,58 @@ class AdaptiveLoadGate:
             return 0.0
 
     def _apply_cpu(self, cpu: float) -> None:
-        proposed = classify(cpu)
         with self._state_lock:
             self._cpu = cpu
+            proposed = classify(cpu)
             current_rank = _ORDER[self._level]
             proposed_rank = _ORDER[proposed]
             if proposed_rank > current_rank:
-                # React upward immediately; overload is the dangerous case.
-                self._level = proposed
-                self._pending_level = proposed
-                self._pending_count = 0
-                logger.warning('Adaptive load level -> %s (CPU %.1f%%)', proposed, cpu)
+                target = proposed
+                needed = 2  # two 3-second averages above a threshold
             elif proposed_rank < current_rank:
-                down = _down_target(cpu)
-                if down == self._level:
-                    self._pending_count = 0
-                elif down == self._pending_level:
-                    self._pending_count += 1
-                    if self._pending_count >= 3:
-                        self._level = down
-                        self._pending_count = 0
-                        logger.warning('Adaptive load level -> %s (CPU %.1f%%)', down, cpu)
-                else:
-                    self._pending_level = down
-                    self._pending_count = 1
+                # Require a lower band and more confirmation before recovering.
+                target = _down_target(cpu)
+                needed = 3
             else:
+                self._pending_level = self._level
                 self._pending_count = 0
+                return
+
+            if target == self._level:
+                self._pending_count = 0
+                return
+            if target == self._pending_level:
+                self._pending_count += 1
+            else:
+                self._pending_level = target
+                self._pending_count = 1
+            if self._pending_count >= needed:
+                now = time.monotonic()
+                # A minimum dwell time prevents a noisy 2-core host from
+                # oscillating between normal and critical every few seconds.
+                if self._min_dwell <= 0 or now - self._last_change >= self._min_dwell:
+                    self._level = target
+                    self._last_change = now
+                    self._pending_count = 0
+                    logger.warning('Adaptive load level -> %s (CPU %.1f%%)', target, cpu)
 
     def sample_now(self) -> None:
         cpu = self._sample_cpu()
-        if cpu is not None:
-            self._apply_cpu(cpu)
+        if cpu is None:
+            self._load1 = self._read_load1()
+            return
+        now = time.monotonic()
+        with self._state_lock:
+            self._samples.append(cpu)
+            if len(self._samples) > self._window:
+                del self._samples[:-self._window]
+            avg = sum(self._samples) / len(self._samples)
+            self._cpu = avg
+            ready = len(self._samples) >= self._window and now - self._last_eval >= self._eval_every
+            if ready:
+                self._last_eval = now
+        if ready:
+            self._apply_cpu(avg)
         self._load1 = self._read_load1()
 
     def _loop(self) -> None:
@@ -261,6 +291,9 @@ class AdaptiveLoadGate:
             self._cpu = 0.0
             self._load1 = 0.0
             self._active = 0
+            self._samples.clear()
+            self._last_eval = 0.0
+            self._last_change = 0.0
         self._bucket.reset()
 
 

@@ -13,7 +13,7 @@ def test_classify_thresholds():
 
 
 def test_normal_level_has_no_global_limit():
-    gate = adaptive.AdaptiveLoadGate()
+    gate = adaptive.AdaptiveLoadGate(min_dwell=0)
     gate.reset_for_tests()
     gate._apply_cpu(10)
     admissions = [gate.admit() for _ in range(500)]
@@ -25,8 +25,10 @@ def test_normal_level_has_no_global_limit():
 
 
 def test_upward_transition_is_immediate_and_downward_has_hysteresis():
-    gate = adaptive.AdaptiveLoadGate()
+    gate = adaptive.AdaptiveLoadGate(min_dwell=0)
     gate.reset_for_tests()
+    gate._apply_cpu(95)
+    assert gate.snapshot()['level'] == adaptive.NORMAL
     gate._apply_cpu(95)
     assert gate.snapshot()['level'] == adaptive.CRITICAL
 
@@ -47,15 +49,16 @@ def test_upward_transition_is_immediate_and_downward_has_hysteresis():
 
 
 def test_critical_rate_and_concurrency_are_strict():
-    gate = adaptive.AdaptiveLoadGate()
+    gate = adaptive.AdaptiveLoadGate(min_dwell=0)
     gate.reset_for_tests()
+    gate._apply_cpu(95)
     gate._apply_cpu(95)
     # A fresh bucket has no tokens; the first request must be shed.
     assert gate.admit() is not None
 
 
 def test_snapshot_fields():
-    gate = adaptive.AdaptiveLoadGate()
+    gate = adaptive.AdaptiveLoadGate(min_dwell=0)
     gate.reset_for_tests()
     snapshot = gate.snapshot()
     assert snapshot['level'] == adaptive.NORMAL
