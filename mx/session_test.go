@@ -472,3 +472,35 @@ func TestDomainSetNormalizesEntries(t *testing.T) {
 		t.Error("blank entries should be dropped")
 	}
 }
+
+func TestDataWithoutRecipientsIsRejected(t *testing.T) {
+	cfg := &Config{}
+	cfg.Server.MaxMsgSizeMB = 1
+	s := NewSession("127.0.0.1:12345", "client.example.com", cfg, &mockSessionDB{}, nil, nil)
+
+	err := s.Data(strings.NewReader("Subject: x\r\n\r\nbody\r\n"))
+	if err == nil {
+		t.Fatal("DATA without a recipient must not be acknowledged")
+	}
+	se, ok := err.(*smtp.SMTPError)
+	if !ok || se.Code != 503 {
+		t.Fatalf("want 503 SMTPError, got %#v", err)
+	}
+}
+
+func TestZeroMIMEPartsLimitMeansUnlimited(t *testing.T) {
+	zero := 0
+	cfg := &Config{}
+	cfg.Server.MaxMsgSizeMB = 1
+	cfg.Server.MaxMIMEParts = &zero
+	s := NewSession("127.0.0.1:12345", "client.example.com", cfg, &mockSessionDB{}, nil, nil)
+	s.from = "sender@example.com"
+	s.to = []string{"test@example.com"}
+
+	// The prefilter counts boundary-like lines; a zero setting must disable it,
+	// not reject every message containing "--".
+	err := s.Data(strings.NewReader("Subject: x\r\n\r\nhello\r\n-- \r\nsignature\r\n"))
+	if err != nil {
+		t.Fatalf("zero max_mime_parts must mean unlimited, got %v", err)
+	}
+}

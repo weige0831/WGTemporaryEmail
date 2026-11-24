@@ -199,10 +199,20 @@ def get_email(
     # Verify token
     address = get_address_by_token(token, db)
 
-    # Get email and recipient record
+    # Get email and recipient record. The detail response never uses
+    # raw_message; deferring it avoids loading a multi-MB blob just to show the
+    # body/headers.
     result = db.query(
         Email,
         EmailRecipient
+    ).options(
+        load_only(
+            Email.id, Email.message_id, Email.subject, Email.from_address,
+            Email.to_address, Email.raw_headers, Email.body_plain,
+            Email.body_html, Email.size_bytes, Email.dkim_valid,
+            Email.spf_result, Email.dmarc_result, Email.has_attachments,
+            Email.received_at,
+        )
     ).join(
         EmailRecipient, Email.id == EmailRecipient.email_id
     ).filter(
@@ -221,8 +231,11 @@ def get_email(
         recipient.read_at = datetime.utcnow()
         db.commit()
 
-    # Get attachments
-    attachments = db.query(Attachment).filter(Attachment.email_id == email.id).all()
+    # Metadata only: attachment.data is a LargeBinary blob and is not needed
+    # for the detail view (downloads have their own route).
+    attachments = db.query(
+        Attachment.id, Attachment.filename, Attachment.content_type, Attachment.size_bytes
+    ).filter(Attachment.email_id == email.id).all()
 
     attachment_list = [
         AttachmentInfo(

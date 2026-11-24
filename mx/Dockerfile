@@ -1,5 +1,5 @@
 # Build stage
-FROM golang:1.24-alpine AS builder
+FROM golang:1.26.11-alpine AS builder
 
 # Go module proxy is configurable: proxy.golang.org is not reachable from some
 # networks (e.g. mainland China), where https://goproxy.cn is used instead.
@@ -22,7 +22,7 @@ COPY *.go ./
 RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -ldflags="-w -s" -o mx .
 
 # Runtime stage
-FROM alpine:3.21
+FROM alpine:3.23
 
 # Install ca-certificates for TLS/SSL and timezone data
 RUN apk --no-cache add ca-certificates tzdata

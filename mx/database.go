@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -12,9 +13,20 @@ import (
 	"unicode/utf8"
 )
 
+// ErrStorageFull tells the SMTP session to reject with a transient 4xx instead
+// of accepting mail that cannot be persisted under the configured cap.
+var ErrStorageFull = errors.New("mail storage limit reached")
+
 // DB wraps the database connection
 type DB struct {
 	conn *sql.DB
+
+	// Cached total email size for the inline storage-cap gate. The API cleanup
+	// loop still enforces the cap hourly; this check stops a single flood from
+	// filling the disk between cleanup runs.
+	storageMu      sync.Mutex
+	storageChecked time.Time
+	storageBytes   int64
 
 	// Daily counters are accumulated in memory and flushed every few seconds;
 	// one transaction per stored message would otherwise touch the same
@@ -139,8 +151,41 @@ func truncateRunes(value string, maxBytes int) string {
 	return value[:cut]
 }
 
+// storageFull checks the global email-size cap before an insert. The last
+// total is cached for 30 seconds so a flood does not turn every delivery into
+// a full-table SUM; a failed check fails open (availability over the cap).
+func (db *DB) storageFull(incoming int64) bool {
+	cfg := GetCurrentConfig()
+	if cfg == nil || cfg.Tempmail.MaxStorageMB <= 0 {
+		return false
+	}
+	limit := int64(cfg.Tempmail.MaxStorageMB) * 1024 * 1024
+
+	db.storageMu.Lock()
+	if time.Since(db.storageChecked) < 30*time.Second {
+		used := db.storageBytes
+		db.storageMu.Unlock()
+		return used+incoming > limit
+	}
+	db.storageMu.Unlock()
+
+	var used int64
+	if err := db.conn.QueryRow(`SELECT COALESCE(SUM(size_bytes), 0) FROM emails`).Scan(&used); err != nil {
+		log.Printf("Warning: storage cap check failed (allowing delivery): %v", err)
+		return false
+	}
+	db.storageMu.Lock()
+	db.storageBytes = used
+	db.storageChecked = time.Now()
+	db.storageMu.Unlock()
+	return used+incoming > limit
+}
+
 // StoreEmail stores an email and its attachments in the database
 func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
+	if db.storageFull(email.SizeBytes) {
+		return ErrStorageFull
+	}
 	tx, err := db.conn.Begin()
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
@@ -321,6 +366,21 @@ func (db *DB) flushStatsLocked() {
 	deltas := db.statsDeltas
 	db.statsDeltas = make(map[string]int64)
 
+	// Do not hold statsMu across the database round trip: every delivery calls
+	// addStats, and a slow/unreachable database must not block all sessions.
+	// The lock is reacquired before returning because callers hold it.
+	db.statsMu.Unlock()
+	err := db.writeStats(day, deltas)
+	db.statsMu.Lock()
+	if err != nil {
+		log.Printf("Warning: could not update daily statistics: %v", err)
+		for name, value := range deltas {
+			db.statsDeltas[name] += value
+		}
+	}
+}
+
+func (db *DB) writeStats(day string, deltas map[string]int64) error {
 	_, err := db.conn.Exec(`
 		INSERT INTO stats_daily
 			(day, emails_received, permanent_emails_received, bytes_received, emails_purged)
@@ -332,12 +392,7 @@ func (db *DB) flushStatsLocked() {
 			emails_purged = stats_daily.emails_purged + EXCLUDED.emails_purged
 	`, day, deltas["emails_received"], deltas["permanent_emails_received"],
 		deltas["bytes_received"], deltas["emails_purged"])
-	if err != nil {
-		log.Printf("Warning: could not update daily statistics: %v", err)
-		for name, value := range deltas {
-			db.statsDeltas[name] += value
-		}
-	}
+	return err
 }
 
 // CheckDomainAllowed checks if a domain is in the allowed list

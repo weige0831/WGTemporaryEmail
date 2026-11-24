@@ -1,5 +1,5 @@
 # Multi-stage build: Next.js static export, served by nginx
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
@@ -10,7 +10,7 @@ COPY . .
 ENV NEXT_PUBLIC_API_URL=""
 RUN npm run build
 
-FROM nginx:1.27-alpine
+FROM nginx:1.29-alpine
 # The self-signed placeholder certificate ships in the image, so the build needs
 # no package download (the public Alpine CDN is slow on some networks).
 COPY placeholder/ /usr/share/nginx/placeholder/

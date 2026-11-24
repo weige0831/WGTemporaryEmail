@@ -5,6 +5,8 @@ from typing import List, Optional
 
 from pydantic import BaseModel, field_validator
 
+from app.config import is_placeholder
+
 _DOMAIN_RE = re.compile(
     r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 )
@@ -49,7 +51,12 @@ class SetupCompleteRequest(BaseModel):
     def validate_domains(cls, v: List[str]) -> List[str]:
         if not v:
             raise ValueError('至少需要配置一个域名')
-        return [_normalize_domain_entry(d) for d in v]
+        if len(v) > 100:
+            raise ValueError('域名数量不能超过 100 个')
+        normalized = [_normalize_domain_entry(d) for d in v]
+        if any(len(d) > 253 for d in normalized):
+            raise ValueError('域名长度不能超过 253 个字符')
+        return normalized
 
     @field_validator('hostname')
     @classmethod
@@ -76,6 +83,10 @@ class SetupCompleteRequest(BaseModel):
             v = v.strip()
             if len(v) < 16:
                 raise ValueError('管理令牌至少 16 个字符')
+            if len(v) > 128:
+                raise ValueError('管理令牌不能超过 128 个字符')
+            if is_placeholder(v):
+                raise ValueError('管理令牌不能使用示例占位符')
         return v
 
 

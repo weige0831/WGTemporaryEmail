@@ -164,12 +164,12 @@ func TestNewSMTPServerConfig(t *testing.T) {
 		t.Errorf("SMTP server MaxRecipients = %v, want 50", server.server.MaxRecipients)
 	}
 
-	if !server.server.AuthDisabled {
-		t.Error("SMTP server should have AuthDisabled = true")
-	}
-
 	if server.server.AllowInsecureAuth {
 		t.Error("SMTP server should have AllowInsecureAuth = false")
+	}
+
+	if err := (&Session{}).AuthPlain("user", "password"); err == nil {
+		t.Error("MX session must not accept SMTP AUTH")
 	}
 }
 

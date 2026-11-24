@@ -130,7 +130,7 @@ export default function Home() {
   useEffect(() => {
     if (!address || !autoRefresh) return
 
-    const interval = setInterval(() => {
+    const tick = () => {
       // Background tabs do not need to poll; resume on the next visible tick.
       if (document.hidden) return
       // 到期瞬间主动轮换，不等接口报错
@@ -139,10 +139,21 @@ export default function Home() {
         return
       }
       fetchEmails(address.token, true, latestReceivedRef.current || undefined)
-    }, AUTO_REFRESH_INTERVAL)
+    }
 
-    return () => clearInterval(interval)
-  }, [address, autoRefresh])
+    const interval = setInterval(tick, AUTO_REFRESH_INTERVAL)
+    // A hidden tab's timers are throttled; refresh immediately when it becomes
+    // visible instead of waiting for the next 15s tick.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [address, autoRefresh, searchQuery])
 
   const fetchDomains = async () => {
     try {
@@ -545,7 +556,7 @@ export default function Home() {
                         <Button
                           variant="outline"
                           size="icon"
-                          onClick={() => window.open(api.getRawEmailUrl(address.token, selectedEmail.id), "_blank")}
+                          onClick={() => window.open(api.getRawEmailUrl(address.token, selectedEmail.id), "_blank", "noopener,noreferrer")}
                           className="h-9 w-9 sm:h-10 sm:w-10"
                         >
                           <Download className="h-4 w-4" />
@@ -641,6 +652,7 @@ export default function Home() {
                             srcDoc={sanitizeHtml(selectedEmail.body_html)}
                             className="w-full min-h-[400px] border-0 bg-white dark:bg-gray-900"
                             sandbox=""
+                            referrerPolicy="no-referrer"
                             title="Email content"
                           />
                         ) : selectedEmail.body_plain ? (

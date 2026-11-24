@@ -9,7 +9,7 @@ import logging
 import os
 import time
 
-from app.config import settings
+from app.config import settings, enforce_credential_policy
 from app.database import check_db_connection
 from app import stats
 from app.routers import addresses_router, emails_router, admin_router, setup_router, permanent_router
@@ -25,48 +25,9 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
-# Values copied from config.yaml.example are public knowledge, not secrets.
-# The example file is a starting point, never a deployable configuration.
-_PLACEHOLDER_MARKERS = ('CHANGE_THIS', 'change_this', 'CHANGE_ME', 'change_me')
-
-
-def _is_placeholder(value: str) -> bool:
-    """Return True when a credential still carries an example value."""
-    return any(marker in (value or '') for marker in _PLACEHOLDER_MARKERS)
-
-
 def _enforce_credential_policy(cfg) -> None:
-    """Reject or disable example credentials before the service serves requests.
-
-    The database password cannot work at all. The admin token would open the
-    panel to anyone who has seen the repository, so it is fatal once the
-    instance is initialized; while the setup wizard is still pending it is
-    ignored in memory (admin endpoints answer 503) and the wizard replaces it.
-    The integration key is disabled in memory either way - the admin panel can
-    generate a real one.
-    """
-    if _is_placeholder(cfg.DATABASE_URL):
-        raise Exception(
-            "Database password is still the example placeholder - set a real one in config.yaml / .env"
-        )
-    if _is_placeholder(cfg.ADMIN_TOKEN):
-        if cfg.SETUP_INITIALIZED:
-            raise Exception(
-                "admin.token is still the example placeholder - run setup.sh or set a real token in config.yaml"
-            )
-        logger.warning(
-            "admin.token is the example placeholder; the admin API stays disabled until the setup wizard completes"
-        )
-        cfg.ADMIN_TOKEN = ''
-    if _is_placeholder(cfg.INTEGRATION_API_KEY):
-        logger.warning(
-            "integration.api_key is the example placeholder; the integration API is disabled until a real key is generated"
-        )
-        cfg.INTEGRATION_API_KEY = ''
-    if cfg.ADMIN_TOKEN and len(cfg.ADMIN_TOKEN) < 16:
-        logger.warning(
-            "admin.token is shorter than 16 characters; generate a stronger token in the admin panel"
-        )
+    """Compatibility wrapper; the policy also runs on every config reload."""
+    enforce_credential_policy(cfg)
 
 
 # Optional stack dumps: when FAULTHANDLER_SECONDS is set (e.g. 120), Python
@@ -82,7 +43,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.6.1",
+    version="1.6.2",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -158,6 +119,33 @@ def _validate_connection_budget() -> None:
     )
 
 
+def _validate_schema() -> None:
+    """Fail fast with an actionable message when an upgrade migration is missing.
+
+    The 1.6.x MX/API write domain/domain_rev on every insert. Without migration
+    007 an upgraded instance accepts mail over SMTP but every delivery bounces
+    with "column domain does not exist", which is hard to diagnose from logs.
+    """
+    from sqlalchemy import text
+
+    from app.database import SessionLocal
+
+    db = None
+    try:
+        db = SessionLocal()
+        db.execute(text('SELECT domain, domain_rev FROM addresses LIMIT 1'))
+        db.execute(text('SELECT domain, domain_rev FROM emails LIMIT 1'))
+    except Exception as exc:
+        raise Exception(
+            'Database schema is missing the domain/domain_rev columns: '
+            f'{exc}. Apply db/migrations/006_*.sql, 007_*.sql and 008_*.sql '
+            'in order (psql -f, not inside a transaction) and restart the API/MX.'
+        ) from exc
+    finally:
+        if db is not None:
+            db.close()
+
+
 @app.on_event("startup")
 async def startup_event():
     """Run on application startup"""
@@ -178,6 +166,7 @@ async def startup_event():
         raise Exception("Database connection failed")
 
     logger.info("Database connection successful")
+    _validate_schema()
     _validate_connection_budget()
     stats.start_flusher()
     logger.info(f"Configured domains: {settings.DOMAINS}")
@@ -190,6 +179,9 @@ async def startup_event():
     if not settings.SETUP_INITIALIZED:
         try:
             key = ensure_setup_key(read_config())
+            # ensure_setup_key writes the file directly; keep the in-memory
+            # singleton in sync so /setup/status reports setup_key_required.
+            settings.SETUP_KEY = key
             logger.warning("=" * 62)
             logger.warning("First-run setup is pending. Setup key: %s", key)
             logger.warning("Enter it in the setup wizard (/setup) to finish initialization.")

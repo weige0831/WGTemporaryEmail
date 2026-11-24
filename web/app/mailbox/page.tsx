@@ -77,6 +77,17 @@ export default function MailboxPage() {
     setCreated(null)
   }
 
+  // A 404 can mean "this email was deleted/purged" rather than "the mailbox
+  // token is invalid". Ask /info before wiping the saved credential.
+  const confirmAddressGone = async (tok: string): Promise<boolean> => {
+    try {
+      await api.getAddressInfo(tok)
+      return false
+    } catch (e: any) {
+      return e?.status === 404
+    }
+  }
+
   // 初始化：恢复会话 + 拉域名
   useEffect(() => {
     setMounted(true)
@@ -119,7 +130,7 @@ export default function MailboxPage() {
   // 自动刷新
   useEffect(() => {
     if (!token || !autoRefresh) return
-    const interval = setInterval(() => {
+    const tick = () => {
       if (document.hidden) return
       fetchEmails(
         token,
@@ -127,8 +138,16 @@ export default function MailboxPage() {
         true,
         searchQuery ? undefined : latestReceivedRef.current || undefined,
       )
-    }, AUTO_REFRESH_INTERVAL)
-    return () => clearInterval(interval)
+    }
+    const interval = setInterval(tick, AUTO_REFRESH_INTERVAL)
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick()
+    }
+    document.addEventListener("visibilitychange", onVisible)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
   }, [token, autoRefresh, searchQuery])
 
   const fetchEmails = async (tok: string, search: string, silent = false, since?: string) => {
@@ -153,8 +172,14 @@ export default function MailboxPage() {
       setLastRefresh(new Date())
     } catch (e: any) {
       if (e.status === 404) {
-        setError(t("mailbox.failedLogin"))
-        logout()
+        if (await confirmAddressGone(tok)) {
+          setError(t("mailbox.failedLogin"))
+          logout()
+        } else {
+          setError(t("home.failedToLoad"))
+        }
+      } else if (!silent) {
+        setError(t("home.failedToLoad"))
       }
     } finally {
       if (!silent) setLoadingEmails(false)
@@ -222,8 +247,9 @@ export default function MailboxPage() {
       setEmails(emails.map((x) => (x.id === e.id ? { ...x, is_read: true } : x)))
     } catch (err: any) {
       if (err.status === 404) {
-        setError(t("mailbox.failedLogin"))
-        logout()
+        // The message may have been purged by retention while the page was
+        // open; that does not invalidate the mailbox token.
+        setError(t("home.failedToLoad"))
       } else {
         setError(t("home.failedToLoad"))
       }
@@ -238,8 +264,11 @@ export default function MailboxPage() {
       if (detail?.id === id) setDetail(null)
     } catch (err: any) {
       if (err.status === 404) {
-        setError(t("mailbox.failedLogin"))
-        logout()
+        // Already gone (retention/purge); keep the session and remove the
+        // stale row from the local list.
+        setEmails((prev) => prev.filter((e) => e.id !== id))
+        if (detail?.id === id) setDetail(null)
+        setError(t("home.failedToDelete"))
       } else {
         setError(t("home.failedToDelete"))
       }
@@ -483,7 +512,7 @@ export default function MailboxPage() {
                           <Button
                             variant="outline"
                             size="icon"
-                            onClick={() => window.open(api.getRawEmailUrl(token, detail.id), "_blank")}
+                            onClick={() => window.open(api.getRawEmailUrl(token, detail.id), "_blank", "noopener,noreferrer")}
                             className="h-9 w-9 sm:h-10 sm:w-10"
                           >
                             <Download className="h-4 w-4" />
@@ -575,6 +604,7 @@ export default function MailboxPage() {
                               srcDoc={sanitizeHtml(detail.body_html)}
                               className="w-full min-h-[400px] border-0 bg-white dark:bg-gray-900"
                               sandbox=""
+                              referrerPolicy="no-referrer"
                               title="Email content"
                             />
                           ) : detail.body_plain ? (

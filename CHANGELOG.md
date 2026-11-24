@@ -4,6 +4,43 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.2] - 2026-11-24
+
+### Security and hardening
+
+- **Credential policy on hot reload**: example `admin.token`/`integration.api_key`
+  values are rejected/cleared after every config save, not only at process start.
+  Placeholder admin tokens and setup values are rejected by the API and wizard.
+- **Dependency updates**: FastAPI/Starlette/pydantic/uvicorn/python-multipart/
+  requests/dnspython, Next.js 16.4.6, DOMPurify 3.5.0, PostCSS 8.5.33 and the
+  Go SMTP stack (`go-smtp` 0.25.1, `x/net` 0.62.0, Go 1.26.11) contain the
+  current 2026 security fixes. `npm audit`, `pip-audit` and `govulncheck` are clean.
+- **MX DoS limits**: concurrent MIME parsing is bounded; storage-cap and
+  per-IP caches are bounded; oversized/zero-limit MIME settings no longer
+  reject legitimate mail; DATA without recipients is rejected instead of
+  silently acknowledged.
+- **API memory limits**: detail endpoints defer `raw_message` and load only
+  attachment metadata; storage accounting includes attachment bytes; cleanup
+  never deletes permanent addresses.
+- **Nginx**: redacted access log on every server block (including plain HTTP
+  redirects), bare-token redaction, web-config parsed as data instead of
+  sourced, stricter API-create/connection limits, and security headers on the
+  docs/API static locations.
+- **Frontend**: form controls stripped from email HTML; permanent-mailbox 404s
+  no longer delete the saved token; stale-search polling fixed; admin 401
+  leaves stale pages; polling resumes on tab return; admin token/API-create
+  rate limiting order corrected.
+- **Input validation**: local parts reject leading/trailing/consecutive dots
+  (previously committed a row, then failed response validation); admin token
+  and setup field bounds enforced.
+
+### Fixed
+
+- Schema startup check rejects missing `domain`/`domain_rev` columns with an
+  actionable migration message.
+- Migration/update instructions now include 006–008 and warn against
+  `psql -1` for concurrent indexes.
+
 ## [1.6.1] - 2026-11-24
 
 ### Fixed

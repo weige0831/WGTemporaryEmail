@@ -214,8 +214,11 @@ services:
         max-size: "10m"
         max-file: "3"
     restart: unless-stopped
+    # ACME only needs outbound internet and the shared volumes. Keeping it off
+    # the backend network removes a root container's direct reach to PostgreSQL
+    # and the private API.
     networks:
-      - backend
+      - egress
 
 volumes:
   postgres_data:
@@ -228,9 +231,11 @@ volumes:
     driver: local
 
 # Two networks so a compromised nginx (frontend) cannot reach PostgreSQL:
-# only the API bridges both.
+# only the API bridges both. certbot gets a separate egress-only bridge.
 networks:
   frontend:
     driver: bridge
   backend:
+    driver: bridge
+  egress:
     driver: bridge

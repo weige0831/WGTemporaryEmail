@@ -8,7 +8,10 @@ export function cn(...inputs: ClassValue[]) {
 }
 
 // Sanitize untrusted email HTML before rendering it inside an iframe.
-// DOMPurify strips scripts, event handlers, and other active content.
+// DOMPurify strips scripts, event handlers, and other active content. The
+// iframe also uses sandbox="" so this is defense in depth, not the only layer.
+// Forms and form controls are removed: a rendered email must not be able to
+// present a convincing credential form inside the trusted site frame.
 export function sanitizeHtml(html: string): string {
   if (!html) return ""
   if (typeof window === "undefined") {
@@ -18,7 +21,11 @@ export function sanitizeHtml(html: string): string {
     return ""
   }
   try {
-    return DOMPurify.sanitize(html, { USE_PROFILES: { html: true } })
+    return DOMPurify.sanitize(html, {
+      USE_PROFILES: { html: true },
+      FORBID_TAGS: ["form", "input", "button", "select", "option", "textarea", "base", "link", "meta"],
+      FORBID_ATTR: ["formaction"],
+    })
   } catch (e) {
     console.warn("Failed to sanitize email HTML", e)
     return ""

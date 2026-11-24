@@ -10,6 +10,10 @@ from app.config import settings
 # Create database engine with appropriate settings for the database type
 engine_kwargs = {
     "echo": False,  # Set to True for SQL debugging
+    # SQLAlchemy appends "[parameters: ...]" to DBAPI errors. Those can contain
+    # mailbox tokens, search terms, or email addresses, and the 500 handler logs
+    # the exception. Keep parameters out of logs.
+    "hide_parameters": True,
 }
 
 # SQLite (used in tests) doesn't support pool settings

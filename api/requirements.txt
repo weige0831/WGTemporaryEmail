@@ -2,10 +2,14 @@
 # Python 3.11+
 
 # Web Framework
-fastapi==0.115.6
-uvicorn[standard]==0.34.0
-python-multipart==0.0.20
-requests==2.32.3
+fastapi==0.165.0
+# Explicit pin: this is the ASGI layer FastAPI runs on and the audited version
+# that contains the 2026 request-parsing/security fixes. FastAPI 0.165 supports
+# the Starlette 1.x line.
+starlette==1.10.0
+uvicorn[standard]==0.54.0
+python-multipart==0.0.31
+requests==2.33.0
 
 # Database
 sqlalchemy==2.0.36
@@ -13,7 +17,7 @@ psycopg2-binary==2.9.10
 
 # Configuration
 pyyaml==6.0.2
-pydantic==2.10.4
+pydantic==2.14.4
 pydantic-settings==2.7.1
 email-validator==2.2.0
 
@@ -21,7 +25,7 @@ email-validator==2.2.0
 python-dateutil==2.9.0.post0
 # MX lookups for the admin panel's domain check (system resolver,
 # with the host's own DNS configuration)
-dnspython==2.7.0
+dnspython==2.9.2
 
 # Logging
 structlog==25.1.0

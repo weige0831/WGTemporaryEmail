@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -31,7 +32,16 @@ type Session struct {
 	db         SessionDB
 	validator  *Validator
 	domains    *DomainSet
+	rcptTries  int
 }
+
+// maxConcurrentDataParses bounds the peak memory of simultaneous DATA
+// handling. enmime keeps the raw message, decoded bodies and attachments in
+// memory; with 10 MB messages, a handful of concurrent parses can exhaust the
+// MX container before any per-IP message limit is reached.
+const maxConcurrentDataParses = 2
+
+var dataParseSlots = make(chan struct{}, maxConcurrentDataParses)
 
 // NewSession creates a new SMTP session
 func NewSession(remoteAddr, hostname string, cfg *Config, db SessionDB, validator *Validator, domains *DomainSet) *Session {
@@ -115,6 +125,15 @@ func (s *Session) Mail(from string, opts *smtp.MailOptions) error {
 func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	log.Printf("[%s] RCPT TO: <%s>", s.remoteAddr, sanitizeForLog(to))
 
+	// RCPT needs no authentication and every accepted-looking address costs a
+	// DB query. Cap the attempts per transaction so one connection cannot sit
+	// on the shared database pool indefinitely.
+	s.rcptTries++
+	if s.rcptTries > 200 {
+		log.Printf("[%s] REJECTED: too many RCPT attempts", s.remoteAddr)
+		return smtpError(452, [3]int{4, 7, 0}, "too many recipients, start a new transaction")
+	}
+
 	// Validate recipient address format
 	addr, err := mail.ParseAddress(to)
 	if err != nil {
@@ -125,7 +144,7 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	// Extract domain
 	parts := strings.Split(addr.Address, "@")
 	if len(parts) != 2 {
-		log.Printf("[%s] REJECTED: Invalid email format: %s", s.remoteAddr, addr.Address)
+		log.Printf("[%s] REJECTED: Invalid email format: %s", s.remoteAddr, sanitizeForLog(addr.Address))
 		return smtpError(550, [3]int{5, 1, 3}, "invalid email format")
 	}
 	domain := strings.ToLower(parts[1])
@@ -145,7 +164,7 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 		}
 	}
 	if !s.domains.Contains(domain) {
-		log.Printf("[%s] REJECTED: Domain not accepted: %s (allowed: %v)", s.remoteAddr, domain, s.cfg.Domains)
+		log.Printf("[%s] REJECTED: Domain not accepted: %s (allowed: %v)", s.remoteAddr, sanitizeForLog(domain), s.cfg.Domains)
 		return smtpError(550, [3]int{5, 7, 1}, "relay access denied")
 	}
 
@@ -155,12 +174,12 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	// Check if address exists in database
 	exists, err := s.db.AddressExists(normalizedEmail)
 	if err != nil {
-		log.Printf("[%s] ERROR: Failed to check address existence for %s: %v", s.remoteAddr, normalizedEmail, err)
+		log.Printf("[%s] ERROR: Failed to check address existence for %s: %v", s.remoteAddr, sanitizeForLog(normalizedEmail), err)
 		return smtpError(451, [3]int{4, 3, 0}, "temporary server error")
 	}
 
 	if !exists {
-		log.Printf("[%s] REJECTED: Address does not exist: %s", s.remoteAddr, normalizedEmail)
+		log.Printf("[%s] REJECTED: Address does not exist: %s", s.remoteAddr, sanitizeForLog(normalizedEmail))
 		return smtpError(550, [3]int{5, 1, 1}, "mailbox unavailable")
 	}
 
@@ -174,13 +193,36 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 		}
 	}
 	s.to = append(s.to, normalizedEmail)
-	log.Printf("[%s] ACCEPTED: <%s> -> normalized as <%s> (total recipients: %d)", s.remoteAddr, addr.Address, normalizedEmail, len(s.to))
+	log.Printf("[%s] ACCEPTED: <%s> -> normalized as <%s> (total recipients: %d)", s.remoteAddr, sanitizeForLog(addr.Address), sanitizeForLog(normalizedEmail), len(s.to))
 	return nil
 }
 
 // Data is called when the client sends DATA
 func (s *Session) Data(r io.Reader) error {
-	log.Printf("[%s] DATA: %s -> %v", s.remoteAddr, s.from, s.to)
+	log.Printf("[%s] DATA: %s -> %d recipients", s.remoteAddr, sanitizeForLog(s.from), len(s.to))
+
+	// A repeated MAIL/EHLO can leave the library's recipient list populated
+	// while this Session's list is empty. Acknowledging DATA here would report
+	// success without storing anything.
+	if len(s.to) == 0 {
+		log.Printf("[%s] REJECTED: DATA without accepted recipients", s.remoteAddr)
+		return smtpError(503, [3]int{5, 5, 1}, "no valid recipients")
+	}
+
+	// Bound concurrent MIME parsing: the raw message, decoded bodies and
+	// attachments all live in memory until StoreEmail returns.
+	select {
+	case dataParseSlots <- struct{}{}:
+		defer func() { <-dataParseSlots }()
+	default:
+		log.Printf("[%s] REJECTED: too many concurrent DATA operations", s.remoteAddr)
+		return smtpError(451, [3]int{4, 7, 0}, "server busy, try again later")
+	}
+	defer func() {
+		s.from = ""
+		s.to = nil
+		s.rcptTries = 0
+	}()
 
 	// Read the message
 	buf := new(bytes.Buffer)
@@ -204,9 +246,11 @@ func (s *Session) Data(r io.Reader) error {
 		log.Printf("[%s] REJECTED: per-IP message rate limit exceeded", s.remoteAddr)
 		return smtpError(451, [3]int{4, 7, 0}, "too many messages from your address, try again later")
 	}
-	if parts := countMIMEParts(rawMessage); parts > s.cfg.GetMaxMIMEParts() {
-		log.Printf("[%s] REJECTED: too many MIME parts (%d > %d)", s.remoteAddr, parts, s.cfg.GetMaxMIMEParts())
-		return smtpError(552, [3]int{5, 3, 4}, "message has too many MIME parts")
+	if limit := s.cfg.GetMaxMIMEParts(); limit > 0 {
+		if parts := countMIMEParts(rawMessage); parts > limit {
+			log.Printf("[%s] REJECTED: too many MIME parts (%d > %d)", s.remoteAddr, parts, limit)
+			return smtpError(552, [3]int{5, 3, 4}, "message has too many MIME parts")
+		}
 	}
 
 	// Parse the email with MIME support
@@ -243,7 +287,11 @@ func (s *Session) Data(r io.Reader) error {
 		emailData.ToAddr = recipient
 
 		if err := s.db.StoreEmail(emailData, attachments); err != nil {
-			log.Printf("[%s] ERROR: Failed to store email for %s: %v", s.remoteAddr, recipient, err)
+			if errors.Is(err, ErrStorageFull) {
+				log.Printf("[%s] REJECTED: global storage limit reached", s.remoteAddr)
+				return smtpError(452, [3]int{4, 2, 2}, "mailbox storage limit reached, try again later")
+			}
+			log.Printf("[%s] ERROR: Failed to store email for %s: %v", s.remoteAddr, sanitizeForLog(recipient), err)
 			return smtpError(451, [3]int{4, 3, 0}, "error storing message")
 		}
 
@@ -259,6 +307,7 @@ func (s *Session) Reset() {
 	log.Printf("[%s] RSET: Transaction reset", s.remoteAddr)
 	s.from = ""
 	s.to = nil
+	s.rcptTries = 0
 }
 
 // Logout is called when the client disconnects
@@ -315,7 +364,7 @@ func (s *Session) extractEmailData(envelope *enmime.Envelope, rawMessage []byte,
 		BodyHTML:   bodyHTML,
 		RawMessage: rawMessage,
 		SizeBytes:  size,
-		ReceivedAt: time.Now(),
+		ReceivedAt: time.Now().UTC(),
 	}
 }
 
@@ -395,6 +444,13 @@ func allowMessageFrom(ip string, limit int) bool {
 				delete(ipWindows, key)
 			}
 		}
+	}
+	// A distributed source can fill the map faster than one-hour expiry. Keep
+	// memory bounded; resetting the windows is preferable to exhausting the
+	// 256 MB container.
+	if len(ipWindows) >= 8192 {
+		log.Printf("Per-IP rate-limit table reached 8192 entries; resetting windows")
+		ipWindows = make(map[string]*ipWindow)
 	}
 
 	w, ok := ipWindows[ip]

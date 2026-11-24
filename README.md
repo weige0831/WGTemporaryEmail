@@ -114,13 +114,18 @@ Admin panel → 功能开关 → **允许通过 IP / 其他域名访问用户面
 ```bash
 cd WGTemporaryEmail
 git pull
-# apply database migrations (idempotent; only needed when upgrading an existing install)
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/005_api_tokens.sql
+# apply every migration newer than your installed version, in order
+# (idempotent; 007 uses CREATE INDEX CONCURRENTLY/VACUUM, so do NOT use psql -1)
+for f in db/migrations/006_drop_redundant_indexes.sql \
+         db/migrations/007_domain_columns.sql \
+         db/migrations/008_autovacuum_tuning.sql; do
+  docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
+done
 docker compose build
 docker compose up -d --force-recreate
 ```
 
-Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`.
+Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start if the 1.6 `domain`/`domain_rev` columns are missing, instead of accepting mail that cannot be stored.
 
 On a small VPS, build the frontend on your workstation (`cd web && npm run build`) and deploy `web/out` with the prebuilt override (`docker-compose.prebuilt.yml`); see [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 

@@ -69,7 +69,7 @@ export default function AdminMailboxes() {
     fetchStats()
     fetchList()
     adminApi
-      .listDomains()
+      .listDomains(false)
       .then((d) => {
         const names = (d.domains || []).map((x) => x.domain)
         setDomains(names)

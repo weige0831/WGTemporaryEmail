@@ -238,7 +238,10 @@ admin_rate_limit = ip_rate_limit(limit=120, window_seconds=60, scope="admin", se
 router = APIRouter(
     prefix='/api/v1/admin',
     tags=['admin'],
-    dependencies=[Depends(require_admin), Depends(admin_rate_limit)],
+    # Rate limiting must run before authentication: FastAPI stops at the first
+    # dependency that raises, so the old order let invalid tokens bypass the
+    # brute-force counter entirely.
+    dependencies=[Depends(admin_rate_limit), Depends(require_admin)],
 )
 
 
@@ -476,6 +479,13 @@ def get_address(address_id: UUID, db: Session = Depends(get_db)):
         db.query(Email)
         .join(EmailRecipient, EmailRecipient.email_id == Email.id)
         .filter(EmailRecipient.address_id == address_id)
+        .options(
+            load_only(
+                Email.id, Email.subject, Email.from_address, Email.to_address,
+                Email.received_at, Email.has_attachments, Email.size_bytes,
+                Email.spf_result, Email.dmarc_result,
+            )
+        )
         .order_by(Email.received_at.desc())
         .all()
     )
@@ -599,11 +609,24 @@ def get_email(email_id: UUID, db: Session = Depends(get_db)):
     email = (
         db.query(Email)
         .filter(Email.id == email_id)
-        .options(selectinload(Email.email_recipients).selectinload(EmailRecipient.address))
+        .options(
+            load_only(
+                Email.id, Email.message_id, Email.subject, Email.from_address,
+                Email.to_address, Email.raw_headers, Email.body_plain,
+                Email.body_html, Email.size_bytes, Email.dkim_valid,
+                Email.spf_result, Email.dmarc_result, Email.has_attachments,
+                Email.received_at,
+            ),
+            selectinload(Email.email_recipients).selectinload(EmailRecipient.address),
+        )
         .first()
     )
     if not email:
         raise HTTPException(status_code=404, detail='邮件不存在')
+
+    attachment_rows = db.query(
+        Attachment.id, Attachment.filename, Attachment.content_type, Attachment.size_bytes
+    ).filter(Attachment.email_id == email.id).all()
 
     return {
         'id': str(email.id),
@@ -629,7 +652,7 @@ def get_email(email_id: UUID, db: Session = Depends(get_db)):
                 'content_type': a.content_type,
                 'size_bytes': a.size_bytes,
             }
-            for a in email.attachments
+            for a in attachment_rows
         ],
     }
 

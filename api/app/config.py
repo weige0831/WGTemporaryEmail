@@ -1,8 +1,55 @@
 """Configuration management using YAML file"""
 
+import logging
 import os
 from typing import List
 import yaml
+
+logger = logging.getLogger(__name__)
+
+# Values copied from config.yaml.example / docs are public knowledge, not
+# secrets. The reload path must apply the same policy as startup: otherwise a
+# public placeholder becomes a live full-admin integration key after any save.
+_PLACEHOLDER_MARKERS = (
+    'CHANGE_THIS', 'change_this', 'CHANGE_ME', 'change_me',
+    'REPLACE_ME', 'replace_me', 'YOUR_', 'your_',
+    'EXAMPLE', 'example', 'PLACEHOLDER', 'placeholder',
+    'SAMPLE', 'sample', 'DUMMY', 'dummy',
+)
+
+
+def is_placeholder(value: str) -> bool:
+    return any(marker in (value or '') for marker in _PLACEHOLDER_MARKERS)
+
+
+def enforce_credential_policy(cfg) -> None:
+    """Reject/disable example credentials in memory.
+
+    Called by Config._apply so it also runs after every hot reload, not only at
+    process start.
+    """
+    if is_placeholder(getattr(cfg, 'DATABASE_URL', '')):
+        raise Exception(
+            "Database password is still the example placeholder - set a real one in config.yaml / .env"
+        )
+    if is_placeholder(getattr(cfg, 'ADMIN_TOKEN', '')):
+        if getattr(cfg, 'SETUP_INITIALIZED', False):
+            raise Exception(
+                "admin.token is still the example placeholder - run setup.sh or set a real token in config.yaml"
+            )
+        logger.warning(
+            "admin.token is the example placeholder; the admin API stays disabled until the setup wizard completes"
+        )
+        cfg.ADMIN_TOKEN = ''
+    if is_placeholder(getattr(cfg, 'INTEGRATION_API_KEY', '')):
+        logger.warning(
+            "integration.api_key is the example placeholder; the integration API is disabled until a real key is generated"
+        )
+        cfg.INTEGRATION_API_KEY = ''
+    if getattr(cfg, 'ADMIN_TOKEN', '') and len(cfg.ADMIN_TOKEN) < 16:
+        logger.warning(
+            "admin.token is shorter than 16 characters; generate a stronger token in the admin panel"
+        )
 
 
 class Config:
@@ -63,7 +110,7 @@ class Config:
         self.MX_PORT: int = server_config.get('mx_port', 25)
         self.MAX_MESSAGE_SIZE_MB: int = server_config.get('max_message_size_mb', 10)
         self.HOSTNAME: str = server_config.get('hostname', 'mail.tempmail.local')
-        self.DOCS_ENABLED: bool = server_config.get('docs_enabled', True)
+        self.DOCS_ENABLED: bool = server_config.get('docs_enabled', False)
 
         # Tempmail settings
         tempmail_config = config.get('tempmail', {})
@@ -111,7 +158,7 @@ class Config:
         self.PERMANENT_EMAIL_RETENTION_DAYS: int = tempmail_config.get('permanent_email_retention_days', 30)
         # Cap on how many permanent mailboxes may exist (0 = unlimited). Keeps
         # the public creation endpoint from filling the database forever.
-        self.MAX_PERMANENT_ADDRESSES: int = tempmail_config.get('max_permanent_addresses', 0)
+        self.MAX_PERMANENT_ADDRESSES: int = tempmail_config.get('max_permanent_addresses', 1000)
 
         # Logging
         logging_config = config.get('logging', {})
@@ -142,12 +189,17 @@ class Config:
         rl = config.get('rate_limits', {})
         self.RL_ADDRESS_CREATE: int = rl.get('address_create_per_minute', 50)
         self.RL_PERMANENT_CREATE: int = rl.get('permanent_create_per_minute', 20)
-        # 0 = no limit: the API key is itself the credential, and total growth is
-        # bounded by tempmail.max_permanent_addresses.
+        # 0 = no API-side limit: the API key is the credential and the nginx
+        # `api_create` edge bucket (300 r/min per IP) remains the backstop.
         self.RL_API_CREATE: int = rl.get('api_create_per_minute', 0)
         self.RL_SETUP: int = rl.get('setup_per_minute', 5)
         self.RL_ADMIN: int = rl.get('admin_per_minute', 120)
         self.RL_EMAIL_READ: int = rl.get('email_read_per_minute', 300)
+
+        # Apply on every construction/reload, not only in main.py's startup
+        # hook. A hot reload otherwise turns a public example key back into a
+        # live full-admin credential.
+        enforce_credential_policy(self)
 
 
 def load_config() -> Config:

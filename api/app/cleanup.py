@@ -39,6 +39,7 @@ def cleanup_expired_addresses():
                 WHERE id IN (
                     SELECT id FROM addresses
                     WHERE expires_at < NOW()
+                      AND (address_type IS NULL OR address_type <> 'permanent')
                     LIMIT :batch
                 )
             """), {"batch": batch})
@@ -70,8 +71,17 @@ def cleanup_expired_addresses():
 
 
 def get_storage_usage_bytes(db) -> int:
-    """Return total size of all stored emails (raw message incl. attachments)."""
-    result = db.execute(text("SELECT COALESCE(SUM(size_bytes), 0) FROM emails"))
+    """Return actual stored email+attachment bytes.
+
+    emails.size_bytes is the wire message (which already contains the MIME
+    attachment bytes); attachments.data stores decoded attachment payloads in
+    a second table. Counting both reflects the real disk usage instead of
+    undercounting every attachment.
+    """
+    result = db.execute(text("""
+        SELECT COALESCE((SELECT SUM(size_bytes) FROM emails), 0)
+             + COALESCE((SELECT SUM(size_bytes) FROM attachments), 0)
+    """))
     return int(result.scalar() or 0)
 
 
@@ -99,12 +109,20 @@ def enforce_storage_limit():
         # delete everything older. Cumulative sum runs from newest to oldest,
         # so emails with cum > limit are the oldest tail to remove.
         result = db.execute(text("""
-            WITH ranked AS (
-                SELECT id,
-                       SUM(size_bytes) OVER (
-                           ORDER BY received_at DESC, id DESC
+            WITH sizes AS (
+                SELECT e.id,
+                       e.size_bytes + COALESCE(SUM(a.size_bytes), 0) AS total
+                FROM emails e
+                LEFT JOIN attachments a ON a.email_id = e.id
+                GROUP BY e.id
+            ),
+            ranked AS (
+                SELECT sizes.id,
+                       SUM(total) OVER (
+                           ORDER BY emails.received_at DESC, sizes.id DESC
                        ) AS cum
-                FROM emails
+                FROM sizes
+                JOIN emails ON emails.id = sizes.id
             )
             DELETE FROM emails
             WHERE id IN (SELECT id FROM ranked WHERE cum > :limit_bytes)

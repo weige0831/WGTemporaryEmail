@@ -163,7 +163,7 @@ tempmail:
 
   # Maximum number of permanent mailboxes that may exist (0 = unlimited).
   # Caps how much the public creation endpoint can grow the database.
-  max_permanent_addresses: 0
+  max_permanent_addresses: 1000
 
   # Global storage cap in MB (total size of all stored emails incl. attachments).
   # When exceeded, the cleanup job deletes the oldest emails until under this cap.

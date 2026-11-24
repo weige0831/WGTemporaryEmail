@@ -75,7 +75,9 @@ def complete_setup(
     supplied_key = (request.setup_key or '').strip()
     if not expected_key:
         expected_key = ensure_setup_key(config)
-    if not supplied_key or not hmac.compare_digest(supplied_key, expected_key):
+    if not supplied_key or not hmac.compare_digest(
+        supplied_key.encode('utf-8'), expected_key.encode('utf-8')
+    ):
         raise HTTPException(
             status_code=403,
             detail='Invalid or missing setup key (see the api container log or setup.sh output)',

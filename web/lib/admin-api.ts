@@ -42,6 +42,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   if (res.status === 401) {
     clearAdminToken()
+    if (typeof window !== "undefined") {
+      // The layout listens for this and leaves any stale admin page, so an
+      // expired token cannot keep already-fetched mailbox data on screen.
+      window.dispatchEvent(new Event("tempmail-admin-unauthorized"))
+    }
     throw new ApiError(401, translate('admin.sessionExpired'))
   }
 

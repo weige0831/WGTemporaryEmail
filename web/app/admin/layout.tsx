@@ -57,6 +57,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     })()
   }, [pathname, isLoginPage, router])
 
+  useEffect(() => {
+    const onUnauthorized = () => router.replace("/admin")
+    window.addEventListener("tempmail-admin-unauthorized", onUnauthorized)
+    return () => window.removeEventListener("tempmail-admin-unauthorized", onUnauthorized)
+  }, [router])
+
   if (!ready) {
     return <div className="min-h-screen bg-background" />
   }

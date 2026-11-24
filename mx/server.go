@@ -87,7 +87,9 @@ func NewSMTPServer(cfg *Config, db *DB) (*SMTPServer, error) {
 	s.MaxMessageBytes = cfg.GetMaxMessageSize()
 	s.MaxRecipients = 50 // Reasonable limit for tempmail
 	s.AllowInsecureAuth = false
-	s.AuthDisabled = true // MX servers don't require authentication
+	// go-smtp v0.25 removed the AuthDisabled switch: AUTH is only advertised
+	// when the session implements an auth mechanism. Session.AuthPlain returns
+	// an error, so this remains a receive-only MX with no usable login.
 
 	// Configure TLS if enabled. The certificate is loaded lazily on every
 	// STARTTLS handshake (tls.Config.GetCertificate), so renewals apply

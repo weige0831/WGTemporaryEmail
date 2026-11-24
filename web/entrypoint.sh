@@ -69,8 +69,10 @@ cat > /etc/nginx/conf.d/00-http.conf <<'HTTP_EOF'
 # Request paths look like /api/v1/<token>/emails/<id>; the token segment is a
 # mailbox credential, so it never reaches the log file unchanged.
 map $request_uri $redacted_uri {
-    "~^(/api/v1/)([A-Za-z0-9_-]{20,})(/.*)$"  $1<token>$3;
-    default                                 $request_uri;
+    # Tokens are 64 chars today; the optional tail also covers bare
+    # /api/v1/<token> and request_uri query strings.
+    "~^(/api/v1/)([A-Za-z0-9_-]{20,})(/.*)?$"  $1<token>$3;
+    default                                   $request_uri;
 }
 log_format redacted '$remote_addr - $remote_user [$time_local] '
                     '"$request_method $redacted_uri $server_protocol" $status '
@@ -82,6 +84,8 @@ log_format redacted '$remote_addr - $remote_user [$time_local] '
 # --- edge rate limiting ----------------------------------------------------
 limit_req_zone $binary_remote_addr zone=api_general:10m rate=120r/m;
 limit_req_zone $binary_remote_addr zone=api_strict:10m  rate=30r/m;
+limit_req_zone $binary_remote_addr zone=api_create:10m  rate=300r/m;
+limit_conn_zone $binary_remote_addr zone=api_conn:10m;
 
 server_tokens off;
 
@@ -118,12 +122,28 @@ read_web_config() {
   ALLOW_IP="true"
   TLS_ENABLED="false"
   TLS_SELF_SIGNED=""
-  DOCS_ENABLED="true"
+  # Fail closed for the docs surface when the generated config is missing:
+  # the volume can briefly be unwritable on first boot. IP access stays
+  # enabled so the setup wizard remains reachable.
+  DOCS_ENABLED="false"
 
-  # Preferred source: the generated KEY=value file (no secrets).
+  # Preferred source: the generated KEY=value file (no secrets). Parse it as
+  # data, never source it: the API/certbot containers can write this volume,
+  # and `. file` would turn any write compromise into root code execution in
+  # the nginx container.
   if [ -f "$WEB_CONFIG_FILE" ]; then
-    # shellcheck disable=SC1090
-    . "$WEB_CONFIG_FILE"
+    while IFS='=' read -r key value; do
+      value=$(printf '%s' "$value" | tr -d '\r')
+      case "$key" in
+        WEB_HOSTNAME) WEB_HOSTNAME="$value" ;;
+        ALLOW_IP) ALLOW_IP="$value" ;;
+        TLS_ENABLED) TLS_ENABLED="$value" ;;
+        TLS_SELF_SIGNED) TLS_SELF_SIGNED="$value" ;;
+        DOCS_ENABLED) DOCS_ENABLED="$value" ;;
+        ''|'#'*) : ;;
+        *) echo "Ignoring unknown key in web-config.env: $key" >&2 ;;
+      esac
+    done < "$WEB_CONFIG_FILE"
   elif [ -f "$CONFIG" ]; then
     WEB_HOSTNAME=$(sed -n '/^web:/,/^[a-zA-Z]/p' "$CONFIG" | grep -E '^[[:space:]]+hostname:' | head -1 | awk '{print $2}' | tr -d '"' | tr -d "'")
     ALLOW_IP=$(sed -n '/^web:/,/^[a-zA-Z]/p' "$CONFIG" | grep -E '^[[:space:]]+allow_ip_access:' | head -1 | awk '{print $2}' | tr -d '"' | tr -d "'")
@@ -227,6 +247,10 @@ server {
     gzip on;
     gzip_types text/plain text/css application/javascript application/json image/svg+xml;
 MAIN_EOF
+  # The port-80 server must set the redacted log too. Without this it inherits
+  # the base image's unredacted access log, so mailbox tokens reach the log on
+  # every plain-HTTP request (including the redirect-only vhost).
+  write_security_headers
   if ! write_http_redirect; then
     cat >> /etc/nginx/conf.d/default.conf <<'MAINPLAIN_EOF'
     include /etc/nginx/locations.conf;
@@ -281,8 +305,10 @@ CATCH_EOF
         root /var/www/certbot;
         default_type text/plain;
     }
-    # API-key creation path: no edge limit (same reasoning as locations.conf).
+    # Programmatic creation uses the roomy api_create bucket (see locations.conf).
     location ^~ /api/v1/api/ {
+        limit_req zone=api_create burst=100 nodelay;
+        limit_req_status 429;
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-store" always;
         proxy_pass http://api:8000;
@@ -295,6 +321,10 @@ CATCH_EOF
     location /api/ {
         limit_req zone=api_general burst=120 nodelay;
         limit_req_status 429;
+        limit_conn api_conn 30;
+        limit_conn_status 503;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
         proxy_pass http://api:8000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
@@ -302,10 +332,27 @@ CATCH_EOF
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
-    location = /api { try_files /api.html =404; }
-    location = /api/ { return 301 /api; }
-    location ^~ /admin { try_files $uri $uri.html $uri/index.html =404; }
-    location = /setup { try_files /setup.html =404; }
+    location = /api {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files /api.html =404;
+    }
+    location = /api/ {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        return 301 /api;
+    }
+    location ^~ /admin {
+        include /etc/nginx/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "no-store" always;
+        try_files $uri $uri.html $uri/index.html =404;
+    }
+    location = /setup {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files /setup.html =404;
+    }
     location /_next/static/ {
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "public, max-age=31536000, immutable" always;
@@ -317,18 +364,24 @@ LIMIT_EOF
     if [ "$DOCS_ENABLED" = "true" ]; then
       cat >> /etc/nginx/conf.d/default.conf <<'LIMITDOCS_EOF'
     location /docs {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
         proxy_pass http://api:8000/docs;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /redoc {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
         proxy_pass http://api:8000/redoc;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location = /openapi.json {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
         proxy_pass http://api:8000/openapi.json;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -352,8 +405,10 @@ FULL_EOF
     }
     location = /api { try_files /api.html =404; }
     location = /api/ { return 301 /api; }
-    # API-key creation path: no edge limit (same reasoning as locations.conf).
+    # Programmatic creation uses the roomy api_create bucket (see locations.conf).
     location ^~ /api/v1/api/ {
+        limit_req zone=api_create burst=100 nodelay;
+        limit_req_status 429;
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-store" always;
         proxy_pass http://api:8000;
@@ -366,6 +421,8 @@ FULL_EOF
     location /api/ {
         limit_req zone=api_general burst=120 nodelay;
         limit_req_status 429;
+        limit_conn api_conn 30;
+        limit_conn_status 503;
         proxy_pass http://api:8000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;

@@ -320,7 +320,9 @@ admin:
   token: ${ADMIN_TOKEN}
 
 integration:
-  # API key for creating permanent mailboxes via API (X-API-Key header)
+  # Global API key: FULL admin access when sent as X-API-Key/Bearer, in
+  # addition to mailbox creation. Treat it like the admin token; scoped
+  # project tokens are the creation-only credentials.
   api_key: ${INTEGRATION_API_KEY}
 
 database:
@@ -354,6 +356,7 @@ tempmail:
   address_lifetime_hours: ${ADDRESS_LIFETIME}
   max_emails_per_address: ${MAX_EMAILS}
   max_storage_mb: 1024
+  max_permanent_addresses: 1000
   cleanup_interval_hours: 1
   address_format: random
   allow_custom_usernames: true

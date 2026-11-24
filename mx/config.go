@@ -71,6 +71,7 @@ type Config struct {
 	Tempmail struct {
 		AddressLifetimeHours int    `yaml:"address_lifetime_hours"`
 		MaxEmailsPerAddress  int    `yaml:"max_emails_per_address"`
+		MaxStorageMB         int    `yaml:"max_storage_mb"`
 		CleanupIntervalHours int    `yaml:"cleanup_interval_hours"`
 		AddressFormat        string `yaml:"address_format"`
 	} `yaml:"tempmail"`

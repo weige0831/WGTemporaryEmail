@@ -6,6 +6,11 @@ from datetime import datetime
 from uuid import UUID
 import re
 
+# A local part is a dot-separated sequence of non-empty labels. The old
+# character-class check accepted ".abc", "abc." and "a..b"; those pass this
+# schema but fail EmailStr in the response, after the row was already committed.
+_LOCAL_PART_RE = re.compile(r'^[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$')
+
 
 class AddressCreate(BaseModel):
     """Schema for creating a new address (API request)"""
@@ -36,8 +41,8 @@ class AddressCreate(BaseModel):
             raise ValueError(f'Username must be at most {max_len} characters')
 
         # Check format: alphanumeric, dots, hyphens, underscores
-        if not re.match(r'^[a-zA-Z0-9._-]+$', v):
-            raise ValueError('Username can only contain letters, numbers, dots, hyphens, and underscores')
+        if not _LOCAL_PART_RE.match(v):
+            raise ValueError('Username can only contain letters, numbers, dots, hyphens, and underscores (no leading/trailing or consecutive dots)')
 
         # Convert to lowercase
         v = v.lower()
@@ -111,8 +116,8 @@ class PermanentAddressCreate(BaseModel):
             raise ValueError('Username must be at least 3 characters')
         if len(v) > 64:
             raise ValueError('Username must be at most 64 characters')
-        if not re.match(r'^[a-zA-Z0-9._-]+$', v):
-            raise ValueError('Username can only contain letters, numbers, dots, hyphens, and underscores')
+        if not _LOCAL_PART_RE.match(v):
+            raise ValueError('Username can only contain letters, numbers, dots, hyphens, and underscores (no leading/trailing or consecutive dots)')
         return v
 
     @field_validator('domain')

@@ -17,7 +17,7 @@ import threading
 
 import yaml
 
-from app.config import settings
+from app.config import is_placeholder, settings
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +34,9 @@ RESTART_REQUIRED_KEYS = {
     ('cors', 'allow_methods'), ('cors', 'allow_headers'),
     ('database', 'pool_size'), ('database', 'max_overflow'),
     ('server', 'max_message_size_mb'),
+    # The API exposes/withholds docs URLs at import time; nginx's generated
+    # config updates immediately, but the API needs a restart to match it.
+    ('server', 'docs_enabled'),
     # The MX reads its TLS configuration once at start: a certificate is
     # reloaded per handshake, but switching STARTTLS on/off needs a restart.
     # Leaving this out silently kept an MX plaintext while the panel said TLS
@@ -188,11 +191,18 @@ def write_config(config: dict) -> None:
     """
     with _CONFIG_LOCK:
         path = settings.CONFIG_PATH
+        backup = path + '.bak'
         try:
             if os.path.exists(path) and os.path.getsize(path) > 0:
-                shutil.copyfile(path, path + '.bak')
-        except OSError:
-            pass
+                shutil.copyfile(path, backup)
+                # The backup contains the admin token, DB password and API
+                # keys. Refuse to leave it world-readable on non-Docker installs.
+                os.chmod(backup, 0o600)
+        except OSError as exc:
+            # In the compose deployment /config is read-only apart from the
+            # single mounted file, so this is expected there. Log it instead of
+            # silently pretending a recovery copy exists.
+            logger.warning("Could not write config backup %s: %s", backup, exc)
         with open(path, 'w') as f:
             yaml.safe_dump(config, f, sort_keys=False, default_flow_style=False)
             f.flush()
@@ -281,9 +291,11 @@ def apply_patch(config: dict, patch: dict) -> set:
             ):
                 raise ValueError('web.hostname 必须是合法主机名，或留空表示不单独配置面板域名')
             if k == ('admin', 'token') and (
-                not isinstance(value, str) or not 8 <= len(value.strip()) <= 128
+                not isinstance(value, str) or not 16 <= len(value.strip()) <= 128
             ):
-                raise ValueError('admin.token 必须是 8-128 字符的字符串')
+                raise ValueError('admin.token 必须是 16-128 字符的字符串')
+            if k == ('admin', 'token') and is_placeholder(value):
+                raise ValueError('admin.token 不能使用示例占位符')
 
             # Consistency: username length bounds
             if k == ('tempmail', 'min_username_length') and value > config.get('tempmail', {}).get('max_username_length', 64):

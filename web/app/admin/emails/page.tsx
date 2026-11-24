@@ -256,6 +256,7 @@ export default function AdminEmails() {
                   srcDoc={sanitizeHtml(detail.body_html)}
                   className="w-full min-h-[300px] border bg-white dark:bg-gray-900 rounded-md"
                   sandbox=""
+                  referrerPolicy="no-referrer"
                   title="Email content"
                 />
               ) : (
