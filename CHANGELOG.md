@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.3] - 2026-11-24
+
+### Added
+
+- **CPU-driven adaptive admission**: a background sampler reads host CPU from
+  `/proc/stat` and applies a global budget only when the server is loaded.
+  Normal (<65%) has no global limit; elevated (65-80%) allows 50 req/s / 80 in
+  flight; high (80-90%) 15 req/s / 30; critical (>=90%) 2 req/s / 8. Recovery
+  uses lower thresholds and three consecutive samples to avoid flapping.
+  Health and admin routes are exempt; per-IP anti-abuse rules remain.
+- `GET /api/v1/admin/load` exposes the current CPU, level, policy and active
+  request count.
+
+### Changed
+
+- Removed the fixed nginx global creation bucket; the dynamic API gate now
+  owns load-based global limiting. The temporary scripted-client UA filter and
+  per-IP limits remain as anti-bot/basic-abuse controls.
+
 ## [1.6.2] - 2026-11-24
 
 ### Security and hardening

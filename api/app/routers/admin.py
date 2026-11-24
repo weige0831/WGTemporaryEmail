@@ -52,7 +52,7 @@ from app.runtime_config import (
     write_config,
     write_web_config,
 )
-from app import stats
+from app import adaptive, stats
 from app.utils import escape_like
 
 logger = logging.getLogger(__name__)
@@ -677,6 +677,12 @@ def delete_email(email_id: UUID, db: Session = Depends(get_db)):
 def admin_ping():
     """Cheap credential check for the panel login (no database access)."""
     return {'ok': True}
+
+
+@router.get('/load')
+def adaptive_load():
+    """Current host CPU and the adaptive global admission policy."""
+    return adaptive.gate.snapshot()
 
 
 @router.get('/domains', response_model=AdminDomainList)

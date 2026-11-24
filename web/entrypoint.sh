@@ -89,10 +89,8 @@ limit_req_zone $binary_remote_addr zone=api_create:10m  rate=300r/m;
 # distributed flood (hundreds of Azure IPs at ~50 req/s was enough to exhaust
 # the single API worker and nginx's fd limit); this bucket protects the whole
 # service. 15 req/s is far above normal traffic and still lets the API breathe.
-limit_req_zone $server_name zone=api_global:10m rate=10r/s;
 # All remaining API traffic (email reads/polls) shares this global bucket.
 # It is intentionally above normal polling load but below a distributed flood.
-limit_req_zone $server_name zone=api_all:10m rate=30r/s;
 
 # Temporary anonymous-creation bot filter. Browser clients pass; scripted
 # clients must use the X-API-Key API path. Remove once a WAF/challenge is in place.

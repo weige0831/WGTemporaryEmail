@@ -11,7 +11,7 @@ import time
 
 from app.config import settings, enforce_credential_policy
 from app.database import check_db_connection
-from app import stats
+from app import adaptive, stats
 from app.routers import addresses_router, emails_router, admin_router, setup_router, permanent_router
 from app.routers.setup import ensure_setup_key
 from app.cleanup import run_cleanup_loop
@@ -43,7 +43,7 @@ if _faulthandler_seconds > 0:
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.6.2",
+    version="1.6.3",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -76,6 +76,38 @@ async def slow_request_logger(request, call_next):
             request.method, path, response.status_code, elapsed_ms,
         )
     return response
+
+
+@app.middleware("http")
+async def adaptive_load_gate(request, call_next):
+    """Apply the host-CPU-driven global budget to user API routes.
+
+    Health and admin routes are exempt: the operator must be able to observe
+    and recover the service while the public surface is shedding load.
+    """
+    path = request.url.path
+    if not path.startswith('/api/') or path == '/api/v1/health' \
+            or path.startswith('/api/v1/admin/'):
+        return await call_next(request)
+
+    refusal = adaptive.gate.admit()
+    if refusal is not None:
+        status, retry_after = refusal
+        return JSONResponse(
+            status_code=status,
+            content={
+                'detail': (
+                    'Server is under high load; retry shortly'
+                    if status == 503 else
+                    'Too many requests; server is under high load'
+                )
+            },
+            headers={'Retry-After': str(retry_after)},
+        )
+    try:
+        return await call_next(request)
+    finally:
+        adaptive.gate.release()
 
 
 def _validate_connection_budget() -> None:
@@ -169,6 +201,7 @@ async def startup_event():
     _validate_schema()
     _validate_connection_budget()
     stats.start_flusher()
+    adaptive.gate.start()
     logger.info(f"Configured domains: {settings.DOMAINS}")
     logger.info(f"Address lifetime: {settings.ADDRESS_LIFETIME_HOURS}h")
     logger.info(f"CORS allowed origins: {settings.CORS_ALLOW_ORIGINS}")
@@ -285,6 +318,7 @@ def _pool_watchdog(interval_seconds: int = 30) -> None:
 @app.on_event("shutdown")
 async def shutdown_event():
     """Run on application shutdown"""
+    adaptive.gate.stop()
     stats.flush()
     logger.info("Tempmail Server API shutting down...")
 
