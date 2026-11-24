@@ -103,6 +103,7 @@ map $http_user_agent $non_browser_creator {
     ~*wget 1;
     ~*go-http-client 1;
     ~^$ 1;
+    "-" 1;
 }
 map $http_x_api_key $has_api_key {
     default 1;
@@ -359,7 +360,6 @@ CATCH_EOF
     }
     location /api/ {
         limit_req zone=api_general burst=120 nodelay;
-        limit_req zone=api_all burst=20 nodelay;
         limit_req_status 429;
         limit_conn api_conn 30;
         limit_conn_status 503;
@@ -460,7 +460,6 @@ FULL_EOF
     }
     location /api/ {
         limit_req zone=api_general burst=120 nodelay;
-        limit_req zone=api_all burst=20 nodelay;
         limit_req_status 429;
         limit_conn api_conn 30;
         limit_conn_status 503;
