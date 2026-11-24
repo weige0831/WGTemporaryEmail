@@ -53,6 +53,7 @@ from app.runtime_config import (
     write_web_config,
 )
 from app import adaptive, stats
+from app import system_metrics
 from app.utils import escape_like
 
 logger = logging.getLogger(__name__)
@@ -683,6 +684,12 @@ def admin_ping():
 def adaptive_load():
     """Current host CPU and the adaptive global admission policy."""
     return adaptive.gate.snapshot()
+
+
+@router.get('/system')
+def system_usage(db: Session = Depends(get_db)):
+    """Host usage plus API/DB/application occupancy for the overview page."""
+    return system_metrics.snapshot(db)
 
 
 @router.get('/domains', response_model=AdminDomainList)

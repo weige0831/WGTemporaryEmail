@@ -4,6 +4,16 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.4] - 2026-11-24
+
+### Added
+
+- **Admin overview usage panel**: the dashboard now shows live host CPU,
+  memory, disk and load, the adaptive admission level, API process CPU/RSS/
+  threads/uptime, database size/connections, and current mailbox/email/
+  attachment/storage usage. The panel refreshes every 15 seconds.
+- `GET /api/v1/admin/system` returns the same data for monitoring.
+
 ## [1.6.3] - 2026-11-24
 
 ### Added

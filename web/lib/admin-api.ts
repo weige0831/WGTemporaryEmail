@@ -219,6 +219,58 @@ export interface StatsOverview {
   }
 }
 
+export interface SystemUsage {
+  server: {
+    cpu_percent: number
+    cpu_count: number
+    load1: number
+    load5: number
+    load15: number
+    uptime_seconds: number
+    memory: {
+      total_bytes: number
+      used_bytes: number
+      available_bytes: number
+      percent: number
+      swap_total_bytes: number
+      swap_used_bytes: number
+      swap_percent: number
+    }
+    disk: {
+      total_bytes: number
+      used_bytes: number
+      free_bytes: number
+      percent: number
+    }
+  }
+  adaptive: {
+    cpu_percent: number
+    load1: number
+    level: string
+    active_requests: number
+    policy: {
+      rate_per_second: number
+      burst: number
+      max_active: number
+    }
+  }
+  service: {
+    api: {
+      pid: number
+      cpu_percent: number | null
+      rss_bytes: number | null
+      virtual_bytes: number | null
+      threads: number | null
+      uptime_seconds: number
+    }
+    database: {
+      size_bytes: number | null
+      connections: number | null
+      active_connections: number | null
+    }
+  }
+}
+
 export interface DomainCheck {
   domain: string
   expected: string
@@ -293,6 +345,10 @@ export const adminApi = {
 
   getStatsOverview(window: StatsWindow = '7d'): Promise<StatsOverview> {
     return request(`/api/v1/admin/stats/overview?window=${window}`)
+  },
+
+  getSystemUsage(): Promise<SystemUsage> {
+    return request('/api/v1/admin/system')
   },
 
   listAddresses(params: { page?: number; per_page?: number; search?: string } = {}): Promise<AdminAddressList> {

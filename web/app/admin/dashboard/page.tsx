@@ -22,6 +22,7 @@ import {
   type StatsOverview,
   type StatsSeriesPoint,
   type StatsWindow,
+  type SystemUsage,
   formatBytesZh,
   formatUptime,
 } from "@/lib/admin-api"
@@ -41,6 +42,8 @@ export default function AdminDashboard() {
   const { t } = useI18n()
   const [selected, setSelected] = useState<StatsWindow>("7d")
   const [data, setData] = useState<StatsOverview | null>(null)
+  const [usage, setUsage] = useState<SystemUsage | null>(null)
+  const [usageError, setUsageError] = useState("")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
 
@@ -63,6 +66,42 @@ export default function AdminDashboard() {
   useEffect(() => {
     load(selected)
   }, [load, selected])
+
+  useEffect(() => {
+    let cancelled = false
+    const fetchUsage = async () => {
+      try {
+        const result = await adminApi.getSystemUsage()
+        if (!cancelled) {
+          setUsage(result)
+          setUsageError("")
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setUsageError(e instanceof ApiError ? e.message : t("admin.loadFailed"))
+        }
+      }
+    }
+    fetchUsage()
+    const timer = setInterval(fetchUsage, 15000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [t])
+
+  const levelLabel = usage
+    ? t(`admin.adaptive${usage.adaptive.level.charAt(0).toUpperCase()}${usage.adaptive.level.slice(1)}`)
+    : "—"
+  const levelVariant = !usage
+    ? "secondary"
+    : usage.adaptive.level === "critical"
+      ? "destructive"
+      : usage.adaptive.level === "high"
+        ? "outline"
+        : usage.adaptive.level === "elevated"
+          ? "secondary"
+          : "success"
 
   const kpis = data
     ? [
@@ -149,6 +188,145 @@ export default function AdminDashboard() {
             </CardContent>
           </Card>
         ))}
+      </div>
+
+      {/* 服务器与各项服务占用 */}
+      <div className="space-y-2">
+        <div>
+          <h2 className="text-base sm:text-lg font-semibold">{t("admin.systemSectionTitle")}</h2>
+          <p className="text-xs text-muted-foreground">{t("admin.systemSectionSub")}</p>
+        </div>
+        {usageError && <p className="text-sm text-destructive">{usageError}</p>}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <HardDrive className="h-4 w-4" />
+                  {t("admin.serverResources")}
+                </span>
+                <Badge variant={levelVariant}>{levelLabel}</Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <UsageBar
+                label={t("admin.cpuUsage")}
+                value={usage ? `${usage.server.cpu_percent.toFixed(1)}%` : "—"}
+                percent={usage?.server.cpu_percent ?? 0}
+              />
+              <UsageBar
+                label={t("admin.memoryUsage")}
+                value={usage ? `${formatBytesZh(usage.server.memory.used_bytes)} / ${formatBytesZh(usage.server.memory.total_bytes)}` : "—"}
+                detail={usage ? `${usage.server.memory.percent.toFixed(1)}%` : undefined}
+                percent={usage?.server.memory.percent ?? 0}
+              />
+              <UsageBar
+                label={t("admin.diskUsage")}
+                value={usage ? `${formatBytesZh(usage.server.disk.used_bytes)} / ${formatBytesZh(usage.server.disk.total_bytes)}` : "—"}
+                detail={usage ? `${usage.server.disk.percent.toFixed(1)}%` : undefined}
+                percent={usage?.server.disk.percent ?? 0}
+              />
+              <Row
+                label={t("admin.loadAverage")}
+                value={usage ? `${usage.server.load1} / ${usage.server.load5} / ${usage.server.load15}` : "—"}
+                hint={usage ? `${usage.server.cpu_count} CPU` : undefined}
+              />
+              <Row
+                label={t("admin.adaptivePolicy")}
+                value={usage
+                  ? usage.adaptive.policy.rate_per_second > 0
+                    ? `${usage.adaptive.policy.rate_per_second} req/s · ${usage.adaptive.policy.max_active} ${t("admin.adaptiveActive")}`
+                    : t("admin.adaptiveNormal")
+                  : "—"}
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Activity className="h-4 w-4" />
+                {t("admin.apiProcess")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <UsageBar
+                label={t("admin.processCpu")}
+                value={usage?.service.api.cpu_percent != null ? `${usage.service.api.cpu_percent.toFixed(1)}%` : "—"}
+                percent={usage?.service.api.cpu_percent ?? 0}
+              />
+              <Row
+                label={t("admin.processMemory")}
+                value={usage?.service.api.rss_bytes != null ? formatBytesZh(usage.service.api.rss_bytes) : "—"}
+                hint={usage?.service.api.threads != null ? `${usage.service.api.threads} ${t("admin.threads")}` : undefined}
+              />
+              <Row
+                label={t("admin.processUptime")}
+                value={usage ? formatUptime(usage.service.api.uptime_seconds) : "—"}
+              />
+              <Row
+                label={t("admin.adaptiveActive")}
+                value={usage ? String(usage.adaptive.active_requests) : "—"}
+                hint={usage ? `${t("admin.adaptiveLevel")}: ${levelLabel}` : undefined}
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Database className="h-4 w-4" />
+                {t("admin.databaseResources")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Row
+                label={t("admin.databaseSize")}
+                value={usage?.service.database.size_bytes != null ? formatBytesZh(usage.service.database.size_bytes) : "—"}
+              />
+              <Row
+                label={t("admin.databaseConnections")}
+                value={usage?.service.database.connections != null ? String(usage.service.database.connections) : "—"}
+                hint={usage?.service.database.active_connections != null
+                  ? `${usage.service.database.active_connections} ${t("admin.databaseActive")}`
+                  : undefined}
+              />
+              <Row
+                label={t("admin.storageUsed")}
+                value={data ? formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes) : "—"}
+                hint={data ? `${t("admin.emailsStoredShort")}: ${data.live.emails_stored}` : undefined}
+              />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <Inbox className="h-4 w-4" />
+                {t("admin.serviceData")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <Row
+                label={t("admin.mailboxesActive")}
+                value={data ? `${data.live.addresses_active} / ${data.live.addresses_total}` : "—"}
+                hint={data ? `${t("admin.permanentMailboxesShort")}: ${data.live.addresses_permanent}` : undefined}
+              />
+              <Row
+                label={t("admin.emailsStoredShort")}
+                value={data ? String(data.live.emails_stored) : "—"}
+              />
+              <Row
+                label={t("admin.attachmentsShort")}
+                value={data ? String(data.live.attachments) : "—"}
+              />
+              <Row
+                label={t("admin.storageUsed")}
+                value={data ? formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes) : "—"}
+              />
+            </CardContent>
+          </Card>
+        </div>
       </div>
 
       {/* 收件与新建分开两张图：量级差得太多，同一比例尺下短的那根看不清 */}
@@ -467,6 +645,35 @@ function ChartTooltip({
           </span>
         </div>
       )}
+    </div>
+  )
+}
+
+function UsageBar({
+  label,
+  value,
+  detail,
+  percent,
+}: {
+  label: string
+  value: string
+  detail?: string
+  percent: number
+}) {
+  const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
+  const tone = safe >= 90 ? "bg-destructive" : safe >= 75 ? "bg-amber-500" : "bg-primary"
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-mono text-xs text-right">
+          {value}
+          {detail && <span className="ml-1 text-muted-foreground">({detail})</span>}
+        </span>
+      </div>
+      <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+        <div className={`h-full rounded-full transition-all ${tone}`} style={{ width: `${safe}%` }} />
+      </div>
     </div>
   )
 }
