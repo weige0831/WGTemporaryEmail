@@ -147,12 +147,18 @@ docker compose down -v   # -v deletes all mail data
 
 ```bash
 git pull
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/005_api_tokens.sql
+# apply all migrations newer than the installed version, in order
+# (007 uses CREATE INDEX CONCURRENTLY/VACUUM: never run it with psql -1)
+for f in db/migrations/006_drop_redundant_indexes.sql \
+         db/migrations/007_domain_columns.sql \
+         db/migrations/008_autovacuum_tuning.sql; do
+  docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
+done
 docker compose build
 docker compose up -d --force-recreate
 ```
 
-Migrations live in `db/migrations/` and are idempotent. Run them when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`.
+Migrations live in `db/migrations/` and are idempotent. Run them when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start when the 1.6 `domain`/`domain_rev` columns are missing, rather than accepting mail that cannot be stored.
 
 ## Low-disk deployments (prebuilt frontend)
 

@@ -121,7 +121,9 @@ services:
       timeout: 3s
       retries: 3
       start_period: 5s
-    mem_limit: 256m
+    # Bound concurrent MIME parsing in the MX; 6 large messages can peak near
+    # this cap, while normal mail uses only a few MB.
+    mem_limit: 320m
     pids_limit: 256
     read_only: true
     tmpfs:

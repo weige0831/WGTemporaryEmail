@@ -9,8 +9,8 @@
   - 管理面板令牌与全局 API Key 的比较都使用 `hmac.compare_digest`（常量时间，防时序侧信道）
   - 全局 API Key（`integration.api_key`）拥有与管理令牌相同的全权；项目 API 令牌只能创建邮箱，不能访问管理接口
 - **速率限制**（内存滑动窗口，按 IP）：
-  - `POST /api/v1/addresses`：每 IP 每分钟 10 次
-  - `/api/v1/admin/*`：每 IP 每分钟 30 次（防令牌暴力破解）
+  - `POST /api/v1/addresses`：每 IP 每分钟 50 次（可配置）
+  - `/api/v1/admin/*`：API 120 次/分钟，nginx 边缘 30 次/分钟（防令牌暴力破解）
 - **SQL 注入防护**：全部数据库访问走 SQLAlchemy ORM 参数化查询；LIKE 搜索对
   `%` / `_` / `\` 做了通配符转义
 - **XSS 防护**：邮件 HTML 正文渲染前经 DOMPurify 消毒，iframe 使用空 `sandbox`
@@ -23,9 +23,9 @@
   - `PUT /admin/config` 仅允许白名单字段；`admin.token` 在白名单内，属于有意的「轮换令牌」能力（调用者必须已知当前令牌，不构成提权），面板退出后请用新令牌登录
 - **最小暴露**：postgres 与 api 不映射宿主端口，仅 mx(25) 与 web(80) 对外
 
-## 容器以非 root 运行
+## 容器用户与权限
 
-`api`、`mx`、`postgres` 以非 root 用户运行（api 与 mx 为 uid 1000；`web`(nginx) 与`certbot` 需要绑定 80/443 与写入证书目录，仍以 root 运行，已通过只读根文件系统、`cap_drop`、`no-new-privileges` 与网络隔离收敛权限）。以下描述以 api 为例（api 为 uid 1000 的
+`api`、`mx`、`postgres` 以非 root 用户运行（api 与 mx 为 uid 1000）。`web`(nginx) 与 `certbot` 仍以 root 运行以绑定 80/443 和写证书目录，目前仅启用 `no-new-privileges` 与网络隔离；只读根文件系统和更细的 capability 收敛仍是待完成的加固项。以下描述以 api 为例（api 为 uid 1000 的
 `tempmail` 用户）。为使管理面板热更新能写回挂载的 `config.yaml`，`setup.sh`
 会将该文件属主设为 uid 1000（或回退为 `chmod 666`）。
 
@@ -50,12 +50,12 @@
 | --- | --- |
 | `POST /api/v1/addresses` | 50 次/分钟/IP（可配置） |
 | `POST /api/v1/permanent-addresses` | 20 次/分钟/IP（可配置） |
-| `POST /api/v1/api/addresses`（需 X-API-Key，`permanent.create`） | **默认不限制**（可用 `api_create_per_minute` 开启，或依赖 `max_permanent_addresses` 控制总量） |
-| `POST /api/v1/api/temp-addresses`（公开域名可匿名；私密域名需 X-API-Key/`temp.create`） | **默认不限制**（可用 `api_create_per_minute` 开启；地址到期后由清理任务删除） |
+| `POST /api/v1/api/addresses`（需 X-API-Key，`permanent.create`） | 默认 API 进程不限；nginx 边缘 300 次/分钟/IP；`max_permanent_addresses` 控制总量（新安装默认 1000） |
+| `POST /api/v1/api/temp-addresses`（公开域名可匿名；私密域名需 X-API-Key/`temp.create`） | 默认 API 进程不限；nginx 边缘 300 次/分钟/IP；地址到期后由清理任务删除 |
 | `POST /api/v1/setup/complete` | 5 次/分钟/IP |
 | `/api/v1/admin/*` | 120 次/分钟/IP（可配置） |
 | `/api/v1/{token}/*`（读取/下载） | 300 次/分钟/IP（可配置） |
-| nginx 边缘限流 | `/api/` 120 次/分钟，`/api/v1/setup/` 与 `/api/v1/admin/` 30 次/分钟 |
+| nginx 边缘限流 | `/api/` 120 次/分钟、每 IP 30 并发；`/api/v1/api/` 300 次/分钟；`/api/v1/setup/` 与 `/api/v1/admin/` 30 次/分钟 |
 
 API 令牌按项目独立签发（管理面板 → API 令牌），每个令牌只有勾选的创建权限；数据库只保存
 SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在公开域名列表，短效与长效创建都
@@ -74,7 +74,7 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
   避免邮箱凭据落进 `docker logs`。
 - 管理令牌、全局 API Key 只保存在浏览器 localStorage，请勿在共享设备上登录管理面板。
 
-## 已接受的风险（附理由）
+## 已接受的风险与剩余加固项（附理由）
 
 以下项目经评估后选择保留，理由一并记录，便于后续复核：
 
@@ -87,6 +87,13 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
   代价是：拿到数据库即可读任意邮箱——这与拿到数据库即可读全部邮件等价。
 - **邮箱 HTML 中的远程图片**：渲染邮件时允许加载外部图片（追踪像素）。这是
   HTML 邮件的固有行为；如需彻底阻断，可默认切换到纯文本视图或加图片代理。
+- **web/certbot 容器**：仍为 root + 可写根文件系统；建议后续迁移到只读根文件系统、
+  最小 capability 集和非 root nginx。
+- **MX 配置文件**：仍挂载完整 `config.yaml`，其中包含管理令牌与全局 API Key；
+  如 MX 被攻陷可获得管理权限。建议后续生成仅含 domains/database/server/tls 的
+  独立 MX 配置。
+- **MIME 存储放大**：同一封多收件人邮件仍按收件人重复存储；已有内联存储上限和
+  存储清理兜底，但长期方案是消息去重后多对多关联。
 - **`X-Forwarded-For` 直接采信第一个值**：nginx 以 `$remote_addr` 覆盖写入，
   且 api 端口未发布；仅当有人额外加一层会"追加"而非"覆盖"的代理时才会失效。
 - **`setup.sh` 的宿主 certbot 路径**：与容器内 certbot 各自管理证书目录，二者
@@ -103,8 +110,8 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
   api 检测到证书变化会重写该文件，nginx 在 20 秒内自动切换到强制 HTTPS + HSTS
   （两条自检：`openssl x509 -in certs/cert.pem -noout -subject -issuer`，主体与颁发者
   相同即视为自签；api 容器内完成判断，因为 nginx 镜像不含 openssl/python）。
-- 网络分为 `frontend`（web↔api）与 `backend`（api↔mx↔postgres↔certbot），
-  被攻陷的 nginx 无法直连数据库。
+- 网络分为 `frontend`（web↔api）、`backend`（api↔mx↔postgres）和 `egress`（certbot），
+  被攻陷的 nginx 无法直连数据库，certbot 也不再能直连数据库/API。
 - `api`/`mx` 以只读根文件系统 + `cap_drop: ALL` + `no-new-privileges` 运行，
   并设置了内存与 PID 上限。
 - `certs/` 以只读方式挂载进 web，自签名占位证书保存在镜像内部目录，
@@ -125,4 +132,4 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
 - `FAULTHANDLER_SECONDS`（compose 默认 120）会让 API 定期把所有线程栈打进容器
   日志；连接池使用率达到 80% 时看门狗也会告警并转储线程栈，便于定位"卡住"问题。
 - 若需调整池大小：改 `config.yaml` 的 `database.pool_size / max_overflow`，
-  并同步确保 Postgres 的 `max_connections`（compose 中为 200）足够容纳。
+  并同步确保 Postgres 的 `max_connections`（默认 100；API/MX 总预算上限 70）足够容纳。

@@ -37,9 +37,9 @@ type Session struct {
 
 // maxConcurrentDataParses bounds the peak memory of simultaneous DATA
 // handling. enmime keeps the raw message, decoded bodies and attachments in
-// memory; with 10 MB messages, a handful of concurrent parses can exhaust the
-// MX container before any per-IP message limit is reached.
-const maxConcurrentDataParses = 2
+// memory. Six small messages are fine; the wait below also absorbs a normal
+// burst instead of bouncing legitimate mail.
+const maxConcurrentDataParses = 6
 
 var dataParseSlots = make(chan struct{}, maxConcurrentDataParses)
 
@@ -210,11 +210,13 @@ func (s *Session) Data(r io.Reader) error {
 	}
 
 	// Bound concurrent MIME parsing: the raw message, decoded bodies and
-	// attachments all live in memory until StoreEmail returns.
+	// attachments all live in memory until StoreEmail returns. Wait briefly
+	// for a slot so a normal burst queues instead of being rejected; an
+	// attacker holding all slots still gets a transient refusal.
 	select {
 	case dataParseSlots <- struct{}{}:
 		defer func() { <-dataParseSlots }()
-	default:
+	case <-time.After(5 * time.Second):
 		log.Printf("[%s] REJECTED: too many concurrent DATA operations", s.remoteAddr)
 		return smtpError(451, [3]int{4, 7, 0}, "server busy, try again later")
 	}
@@ -223,6 +225,14 @@ func (s *Session) Data(r io.Reader) error {
 		s.to = nil
 		s.rcptTries = 0
 	}()
+
+	// Count the attempt before reading. An oversized or malformed DATA must
+	// still consume the per-IP budget; otherwise a sender can bypass the quota
+	// by sending only messages that are rejected after the read.
+	if !allowMessageFrom(s.getClientIP(), s.cfg.GetMaxMessagesPerHourIP()) {
+		log.Printf("[%s] REJECTED: per-IP message rate limit exceeded", s.remoteAddr)
+		return smtpError(451, [3]int{4, 7, 0}, "too many messages from your address, try again later")
+	}
 
 	// Read the message
 	buf := new(bytes.Buffer)
@@ -240,12 +250,7 @@ func (s *Session) Data(r io.Reader) error {
 	rawMessage := buf.Bytes()
 	log.Printf("[%s] Received message (%d bytes)", s.remoteAddr, size)
 
-	// Abuse limits, checked before the expensive parse/validation/storage work:
-	// a per-IP delivery rate and a cap on the number of MIME parts.
-	if !allowMessageFrom(s.getClientIP(), s.cfg.GetMaxMessagesPerHourIP()) {
-		log.Printf("[%s] REJECTED: per-IP message rate limit exceeded", s.remoteAddr)
-		return smtpError(451, [3]int{4, 7, 0}, "too many messages from your address, try again later")
-	}
+	// Cap the number of MIME parts before the parser allocates per-part state.
 	if limit := s.cfg.GetMaxMIMEParts(); limit > 0 {
 		if parts := countMIMEParts(rawMessage); parts > limit {
 			log.Printf("[%s] REJECTED: too many MIME parts (%d > %d)", s.remoteAddr, parts, limit)
