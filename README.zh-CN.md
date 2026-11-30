@@ -2,7 +2,7 @@
 
 一个隐私优先、可自托管的临时邮箱服务。
 
-**示范站点：[https://mail.twcdk.com](https://mail.twcdk.com/)** · API 文档：[https://mail.twcdk.com/api](https://mail.twcdk.com/api) · 管理面板：`https://mail.twcdk.com/admin`
+**示范站点：[https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API 文档：[https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · 管理面板：`https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail 基于两个优秀的开源项目整合构建，并扩展为一个完整、可上线的产品：
 

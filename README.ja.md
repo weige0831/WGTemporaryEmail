@@ -2,7 +2,7 @@
 
 プライバシー最優先の、セルフホスト可能な使い捨て一時メールサービス。
 
-**デモサイト：[https://mail.twcdk.com](https://mail.twcdk.com/)** · API リファレンス：[https://mail.twcdk.com/api](https://mail.twcdk.com/api) · 管理パネル：`https://mail.twcdk.com/admin`
+**デモサイト：[https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API リファレンス：[https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · 管理パネル：`https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail は2つの優れたオープンソースプロジェクトを統合し、本番運用可能な完成品へと拡張したものです。
 

@@ -2,7 +2,7 @@
 
 Um serviço de e-mail temporário descartável, auto-hospedado e focado em privacidade.
 
-**Demo ao vivo: [https://mail.twcdk.com](https://mail.twcdk.com/)** · Referência da API: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Painel de administração: `https://mail.twcdk.com/admin`
+**Demo ao vivo: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · Referência da API: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Painel de administração: `https://mail.minecraft.fashion/admin`
 
 O WGTemporaryEmail é integrado a partir de dois excelentes projetos de código aberto e estendido para um produto completo e pronto para produção:
 

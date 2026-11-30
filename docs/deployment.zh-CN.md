@@ -2,7 +2,7 @@
 
 在任何支持 Docker 的 VPS 上部署 WGTemporaryEmail。
 
-**示范站点：https://mail.twcdk.com** · **API 文档：https://mail.twcdk.com/api**
+**示范站点：https://mail.minecraft.fashion** · **API 文档：https://mail.minecraft.fashion/api**
 
 ## 前置条件
 

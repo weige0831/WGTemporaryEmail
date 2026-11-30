@@ -2,7 +2,7 @@
 
 Одноразовая временная почта с приоритетом конфиденциальности, с возможностью самостоятельного хостинга.
 
-**Демо-сайт: [https://mail.twcdk.com](https://mail.twcdk.com/)** · Справочник API: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Панель управления: `https://mail.twcdk.com/admin`
+**Демо-сайт: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · Справочник API: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Панель управления: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail собран на основе двух отличных open-source проектов и расширен до полноценного продукта, готового к эксплуатации:
 

@@ -2,7 +2,7 @@
 
 خدمة بريد مؤقت قابلة للاستضافة الذاتية، تضع الخصوصية أولًا.
 
-**الموقع التجريبي: [https://mail.twcdk.com](https://mail.twcdk.com/)** · مرجع API: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · لوحة الإدارة: `https://mail.twcdk.com/admin`
+**الموقع التجريبي: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · مرجع API: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · لوحة الإدارة: `https://mail.minecraft.fashion/admin`
 
 تم بناء WGTemporaryEmail عبر دمج مشروعين ممتازين مفتوحي المصدر وتوسيعهما إلى منتج كامل جاهز للإنتاج:
 

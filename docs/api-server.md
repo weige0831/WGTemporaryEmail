@@ -34,7 +34,7 @@ curl http://localhost:8000/api/v1/{token}/emails/{email_id}
 
 Full API documentation with interactive examples:
 
-- **Swagger UI**: 部署实例自带的 `/docs`（如 https://mail.twcdk.com/docs）；关闭时设置 `server.docs_enabled: false`
+- **Swagger UI**: 部署实例自带的 `/docs`（如 https://mail.minecraft.fashion/docs）；关闭时设置 `server.docs_enabled: false`
 - **Local**: http://localhost:8000/docs (when running locally)
 
 ## Key Features

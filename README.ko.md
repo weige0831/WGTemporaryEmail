@@ -2,7 +2,7 @@
 
 프라이버시 우선의 셀프호스팅 일회용 임시 이메일 서비스.
 
-**데모 사이트: [https://mail.twcdk.com](https://mail.twcdk.com/)** · API 레퍼런스: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · 관리 패널: `https://mail.twcdk.com/admin`
+**데모 사이트: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API 레퍼런스: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · 관리 패널: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail은 두 개의 훌륭한 오픈소스 프로젝트를 통합하고, 완전한 운영용 제품으로 확장한 것입니다.
 

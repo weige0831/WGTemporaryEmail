@@ -2,7 +2,7 @@
 
 गोपनीयता-प्रथम, स्व-होस्टेड डिस्पोज़ेबल अस्थायी ईमेल सेवा।
 
-**लाइव डेमो: [https://mail.twcdk.com](https://mail.twcdk.com/)** · API संदर्भ: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · प्रबंधन पैनल: `https://mail.twcdk.com/admin`
+**लाइव डेमो: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API संदर्भ: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · प्रबंधन पैनल: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail दो उत्कृष्ट ओपन सोर्स परियोजनाओं से एकीकृत करके एक संपूर्ण, उत्पादन-तैयार उत्पाद के रूप में विस्तारित किया गया है:
 

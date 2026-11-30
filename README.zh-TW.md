@@ -2,7 +2,7 @@
 
 一個隱私優先、可自行架設的拋棄式臨時信箱服務。
 
-**示範站點：[https://mail.twcdk.com](https://mail.twcdk.com/)** · API 文件：[https://mail.twcdk.com/api](https://mail.twcdk.com/api) · 管理面板：`https://mail.twcdk.com/admin`
+**示範站點：[https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API 文件：[https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · 管理面板：`https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail 基於兩個優秀的開源專案整合建構，並擴充為一個完整、可直接上線的產品：
 

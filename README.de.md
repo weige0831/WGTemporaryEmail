@@ -2,7 +2,7 @@
 
 Ein datenschutzorientierter, selbst gehosteter Wegwerf-E-Mail-Dienst.
 
-**Live-Demo: [https://mail.twcdk.com](https://mail.twcdk.com/)** · API-Referenz: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Admin-Panel: `https://mail.twcdk.com/admin`
+**Live-Demo: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API-Referenz: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Admin-Panel: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail ist aus zwei hervorragenden Open-Source-Projekten integriert und zu einem vollständigen, produktionsreifen Paket erweitert worden:
 

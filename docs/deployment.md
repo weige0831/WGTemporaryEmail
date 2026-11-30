@@ -2,7 +2,7 @@
 
 Deploy WGTemporaryEmail on any VPS with Docker support.
 
-**Live demo: https://mail.twcdk.com** · **API reference: https://mail.twcdk.com/api**
+**Live demo: https://mail.minecraft.fashion** · **API reference: https://mail.minecraft.fashion/api**
 
 ## Prerequisites
 

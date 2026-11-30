@@ -2,7 +2,7 @@
 
 Layanan email sementara sekali pakai yang mengutamakan privasi dan dapat di-hosting sendiri.
 
-**Demo langsung: [https://mail.twcdk.com](https://mail.twcdk.com/)** · Referensi API: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Panel admin: `https://mail.twcdk.com/admin`
+**Demo langsung: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · Referensi API: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Panel admin: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail diintegrasikan dari dua proyek sumber terbuka yang luar biasa dan diperluas menjadi produk lengkap yang siap produksi:
 

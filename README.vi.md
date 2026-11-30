@@ -2,7 +2,7 @@
 
 Dịch vụ email tạm thời dùng một lần, tự lưu trữ và ưu tiên quyền riêng tư.
 
-**Demo trực tiếp: [https://mail.twcdk.com](https://mail.twcdk.com/)** · Tham chiếu API: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Bảng quản trị: `https://mail.twcdk.com/admin`
+**Demo trực tiếp: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · Tham chiếu API: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Bảng quản trị: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail được tích hợp từ hai dự án mã nguồn mở xuất sắc và mở rộng thành một sản phẩm hoàn chỉnh, sẵn sàng cho sản xuất:
 

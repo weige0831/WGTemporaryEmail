@@ -137,8 +137,8 @@ export default function AboutPage() {
               </a>
               <p className="text-muted-foreground">
                 {t("about.demoLabel")}:{" "}
-                <a href="https://mail.twcdk.com/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline font-mono break-all">
-                  https://mail.twcdk.com/
+                <a href="https://mail.minecraft.fashion/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline font-mono break-all">
+                  https://mail.minecraft.fashion/
                 </a>
               </p>
               <p className="text-muted-foreground">{t("about.sourceNote")}</p>

@@ -2,7 +2,7 @@
 
 Gizlilik öncelikli, kendi sunucunuzda barındırılabilen tek kullanımlık geçici e-posta hizmeti.
 
-**Canlı demo: [https://mail.twcdk.com](https://mail.twcdk.com/)** · API başvurusu: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Yönetim paneli: `https://mail.twcdk.com/admin`
+**Canlı demo: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API başvurusu: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Yönetim paneli: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail, iki mükemmel açık kaynak projeden entegre edilerek tam ve üretime hazır bir ürüne genişletilmiştir:
 

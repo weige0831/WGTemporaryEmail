@@ -2,7 +2,7 @@
 
 A privacy-first, self-hosted disposable temporary email service.
 
-**Live demo: [https://mail.twcdk.com](https://mail.twcdk.com/)** · API reference: [https://mail.twcdk.com/api](https://mail.twcdk.com/api) · Admin panel: `https://mail.twcdk.com/admin`
+**Live demo: [https://mail.minecraft.fashion](https://mail.minecraft.fashion/)** · API reference: [https://mail.minecraft.fashion/api](https://mail.minecraft.fashion/api) · Admin panel: `https://mail.minecraft.fashion/admin`
 
 WGTemporaryEmail is integrated from two excellent open source projects and extended into a complete, production-ready package:
 
