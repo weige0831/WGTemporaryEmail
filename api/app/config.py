@@ -95,6 +95,13 @@ class Config:
         self.DATABASE_URL: str = db_config.get('url', '')
         self.DB_POOL_SIZE: int = db_config.get('pool_size', 10)
         self.DB_MAX_OVERFLOW: int = db_config.get('max_overflow', 20)
+        # PostgreSQL max_connections for this deployment. Kept in sync with
+        # the postgres container command so the admin API can validate pool
+        # changes against the real budget instead of a hard-coded 100.
+        try:
+            self.DB_MAX_CONNECTIONS: int = max(1, int(os.getenv('DB_MAX_CONNECTIONS', '100')))
+        except ValueError:
+            self.DB_MAX_CONNECTIONS = 100
         try:
             self.API_WORKERS: int = max(1, int(os.getenv('API_WORKERS', '1')))
         except ValueError:
@@ -157,12 +164,42 @@ class Config:
         # endpoints. Scoped project tokens never get admin access.
         integration_config = config.get('integration', {})
         self.INTEGRATION_API_KEY: str = integration_config.get('api_key', '')
+        # Master switch for programmatic mailbox creation. The public web
+        # endpoints (anonymous, no API key) remain available when this is off;
+        # the dedicated /api/v1/api/* endpoints and any creation request that
+        # carries an API key are rejected.
+        self.ALLOW_API_CREATION: bool = integration_config.get('allow_creation', True) is not False
 
         # Email retention for permanent mailboxes (days; address itself is kept forever)
         self.PERMANENT_EMAIL_RETENTION_DAYS: int = tempmail_config.get('permanent_email_retention_days', 30)
         # Cap on how many permanent mailboxes may exist (0 = unlimited). Keeps
         # the public creation endpoint from filling the database forever.
         self.MAX_PERMANENT_ADDRESSES: int = tempmail_config.get('max_permanent_addresses', 1000)
+
+        # Short-domain temp mail module. Independent of the temp/permanent
+        # mailbox settings above: its domains live in the database and every
+        # knob of the module is in this one section.
+        short_config = config.get('shortmail', {})
+        # Mailbox lifetime in hours; an expired mailbox goes with its mail.
+        self.SHORT_LIFETIME_HOURS: int = short_config.get('address_lifetime_hours', 12)
+        # Minutes between two automatic MX checks of the same domain.
+        self.SHORT_MX_CHECK_MINUTES: int = short_config.get('mx_check_minutes', 480)
+        # How many mailboxes may be created on one domain per natural minute.
+        self.SHORT_TAKES_PER_MINUTE: int = short_config.get('takes_per_domain_per_minute', 2)
+        # Per-IP requests per minute on the module's own endpoints (0 = off).
+        self.SHORT_CREATE_PER_MINUTE: int = short_config.get('create_per_minute', 0)
+        self.SHORT_READ_PER_MINUTE: int = short_config.get('read_per_minute', 300)
+        # Total size of the module's mail in MB (0 = unlimited); the oldest
+        # mail is trimmed first. Deliberately not part of max_storage_mb, so
+        # the two modules cannot push each other over a shared cap.
+        self.SHORT_MAX_STORAGE_MB: int = short_config.get('max_storage_mb', 51200)
+        # Whether mailbox creation is accepted from anywhere but the bundled
+        # web panel: the module's own integration.allow_creation.
+        self.SHORT_ALLOW_API_CREATION: bool = short_config.get('allow_api_creation', True) is not False
+        # Maintenance mode: pages and the API tell visitors the service is
+        # down; the admin API, health checks and the MX stay in service
+        # (app/maintenance.py).
+        self.MAINTENANCE_ENABLED: bool = (config.get('maintenance', {}) or {}).get('enabled', False) is True
 
         # Logging
         logging_config = config.get('logging', {})
@@ -200,6 +237,17 @@ class Config:
         self.RL_ADMIN: int = rl.get('admin_per_minute', 120)
         self.RL_EMAIL_READ: int = rl.get('email_read_per_minute', 300)
 
+        # Global CPU-aware admission control. It is layered on top of the
+        # per-IP limits above: below start_cpu_percent it adds nothing, then
+        # enters light/medium/strict stages at start, start+5 and start+10.
+        adaptive_config = config.get('adaptive', {})
+        self.ADAPTIVE_ENABLED: bool = adaptive_config.get('enabled', True) is not False
+        try:
+            self.ADAPTIVE_START_CPU: int = int(adaptive_config.get('start_cpu_percent', 80))
+        except (TypeError, ValueError):
+            self.ADAPTIVE_START_CPU = 80
+        self.ADAPTIVE_START_CPU = max(50, min(90, self.ADAPTIVE_START_CPU))
+
         # Apply on every construction/reload, not only in main.py's startup
         # hook. A hot reload otherwise turns a public example key back into a
         # live full-admin credential.
@@ -232,11 +280,16 @@ def reload_settings() -> Config:
     if os.getenv('TESTING'):
         return settings
 
-    with open(settings.CONFIG_PATH, 'r') as f:
-        config = yaml.safe_load(f) or {}
+    # Use the runtime reader rather than opening the file directly: it takes
+    # the shared config lock and falls back to config.yaml.bak, so a watcher
+    # cannot apply a partially-written file (or wipe live settings when a
+    # writer has just truncated it).
+    from app.runtime_config import read_config
 
-    if not isinstance(config, dict):
-        raise ValueError('config.yaml must be a YAML mapping')
+    config = read_config()
+
+    if not isinstance(config, dict) or not config:
+        raise ValueError('config.yaml is empty or must be a YAML mapping')
 
     if not config.get('domains'):
         # A brand-new instance may legitimately have no domains yet (the first-run
@@ -249,6 +302,10 @@ def reload_settings() -> Config:
         )
 
     settings._apply(config)
+
+    # The pages nginx serves follow the same switch (app/maintenance.py).
+    from app.maintenance import sync_flag
+    sync_flag()
     return settings
 
 
@@ -273,9 +330,13 @@ def create_test_config() -> Config:
     config.RL_SETUP = 5
     config.RL_ADMIN = 120
     config.RL_EMAIL_READ = 300
+    config.ALLOW_API_CREATION = True
+    config.ADAPTIVE_ENABLED = True
+    config.ADAPTIVE_START_CPU = 80
     config.DATABASE_URL = 'sqlite:///:memory:'
     config.DB_POOL_SIZE = 5
     config.DB_MAX_OVERFLOW = 10
+    config.DB_MAX_CONNECTIONS = 100
     config.API_WORKERS = 1
     config.API_HOST = '127.0.0.1'
     config.API_PORT = 8000
@@ -308,6 +369,14 @@ def create_test_config() -> Config:
     config.INTEGRATION_API_KEY = 'test-integration-key'
     config.PERMANENT_EMAIL_RETENTION_DAYS = 30
     config.MAX_PERMANENT_ADDRESSES = 0
+    config.SHORT_LIFETIME_HOURS = 12
+    config.SHORT_MX_CHECK_MINUTES = 480
+    config.SHORT_TAKES_PER_MINUTE = 2
+    config.SHORT_CREATE_PER_MINUTE = 0
+    config.SHORT_READ_PER_MINUTE = 300
+    config.SHORT_MAX_STORAGE_MB = 0
+    config.SHORT_ALLOW_API_CREATION = True
+    config.MAINTENANCE_ENABLED = False
     config.LOG_LEVEL = 'info'
     config.LOG_FORMAT = 'json'
     config.CORS_ALLOW_ORIGINS = ['*']

@@ -28,14 +28,19 @@ router = APIRouter(
 def content_disposition(filename: str) -> str:
     """Build an RFC 6266 attachment header that is safe for any filename.
 
-    Path separators are replaced first (a filename never legitimately contains
-    one), then the name is emitted twice: an ASCII fallback for old clients and
-    the RFC 5987 `filename*` form. Putting raw non-latin-1 text into a header
-    raises while the response is built (HTTP 500), and an unescaped quote would
-    break out of the quoted-string.
+    Path separators and control characters are replaced first (a filename
+    never legitimately contains either), then the name is emitted twice: an
+    ASCII fallback for old clients and the RFC 5987 `filename*` form. Putting
+    raw non-latin-1 text into a header raises while the response is built
+    (HTTP 500), and an unescaped quote would break out of the quoted-string.
     """
     name = (filename or "attachment").replace("/", "_").replace("\\", "_")
-    name = name.replace("\r", "_").replace("\n", "_")
+    # A NUL or any other C0 control byte in a header value can make the ASGI
+    # server reject the response; CR/LF would also allow header injection.
+    # Keep printable Unicode (the RFC 5987 encoder handles it).
+    name = "".join(ch for ch in name if ord(ch) >= 0x20 and ord(ch) != 0x7f)
+    if not name:
+        name = "attachment"
     fallback = name.encode("ascii", "replace").decode("ascii").replace('"', "_") or "attachment"
     return f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name, safe='')}"
 
@@ -384,21 +389,21 @@ def delete_email(
     # Verify token
     address = get_address_by_token(token, db)
 
-    # Get email recipient record
-    recipient = db.query(EmailRecipient).filter(
-        EmailRecipient.email_id == email_id,
-        EmailRecipient.address_id == address.id
-    ).first()
-
-    if not recipient:
-        raise HTTPException(status_code=404, detail="Email not found")
-
     # Remove this mailbox's link to the message, then the message itself once
     # no mailbox references it any more. The schema is many-to-many (one
     # message can be delivered to several local addresses), so deleting the
     # shared row outright would destroy other recipients' copies.
-    db.delete(recipient)
-    db.flush()
+    # A conditional bulk DELETE avoids StaleDataError when the same mailbox is
+    # deleted concurrently (the second request gets the normal 404).
+    deleted = db.query(EmailRecipient).filter(
+        EmailRecipient.email_id == email_id,
+        EmailRecipient.address_id == address.id
+    ).delete(synchronize_session=False)
+
+    if not deleted:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="Email not found")
+
     still_referenced = db.query(EmailRecipient).filter(
         EmailRecipient.email_id == email_id
     ).first()

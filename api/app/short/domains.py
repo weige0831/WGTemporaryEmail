@@ -1,0 +1,335 @@
+"""Domain pool of the short-domain module: add, list, switch, check, delete.
+
+Domains live in ``short_domains`` and have nothing to do with the ``domains``
+list in config.yaml: they are never offered by GET /api/v1/domains and cannot
+be used for a regular temp/permanent mailbox.
+"""
+
+import logging
+import re
+from datetime import datetime, timedelta
+from typing import Iterable, List, Optional
+
+from fastapi import HTTPException
+from sqlalchemy import and_, func, insert, or_, select
+from sqlalchemy.exc import IntegrityError
+
+from app.models import ShortAddress, ShortAttachment, ShortDomain, ShortEmail
+from app.schemas.short import MAX_INVALID_ECHO
+from app.short import queue
+from app.short.common import (
+    STATUS_DISABLED,
+    STATUS_MX_FAILED,
+    STATUS_PENDING,
+    STATUS_READY,
+    takes_per_minute,
+)
+from app.utils import escape_like, valid_domain_syntax
+
+logger = logging.getLogger(__name__)
+
+# Sanity cap on the pool size, so a leaked token cannot insert domains
+# forever. "Thousands of domains" is the design target; this leaves room.
+MAX_TOTAL_DOMAINS = 50000
+# IN (...) lists are sent in slices: SQLite's variable limit is small.
+_CHUNK = 500
+
+_SPLIT = re.compile(r'[\s,;]+')
+
+
+def normalize_domain(raw: str) -> Optional[str]:
+    """Canonical form of a domain name, or None when it cannot be one.
+
+    Exact names only: no wildcards (the module never serves a pattern), no
+    single labels and no IP addresses.
+    """
+    domain = (raw or '').strip().lower().rstrip('.')
+    if not valid_domain_syntax(domain):
+        return None
+    labels = domain.split('.')
+    if len(labels) < 2 or len(labels[-1]) < 2 or labels[-1].isdigit():
+        return None
+    return domain
+
+
+def _existing(db, names: List[str]) -> set:
+    found = set()
+    for start in range(0, len(names), _CHUNK):
+        chunk = names[start:start + _CHUNK]
+        found.update(
+            row[0] for row in db.query(ShortDomain.domain).filter(ShortDomain.domain.in_(chunk)).all()
+        )
+    return found
+
+
+def add_domains(db, entries: Iterable[str]) -> dict:
+    """Add domains to the pool. Existing names are skipped and counted.
+
+    New domains are not ready yet: they wait for their first MX check, which
+    the background worker starts within seconds.
+    """
+    seen, candidates, invalid = set(), [], []
+    duplicates = 0
+    for entry in entries:
+        # An entry may itself be a pasted line holding several names.
+        for name in _SPLIT.split(str(entry or '')):
+            if not name:
+                continue
+            domain = normalize_domain(name)
+            if domain is None:
+                invalid.append({'domain': name[:253], 'reason': 'not a valid domain name'})
+            elif domain in seen:
+                duplicates += 1
+            else:
+                seen.add(domain)
+                candidates.append(domain)
+
+    pending, added, limited = candidates, [], 0
+    for _ in range(3):
+        existing = _existing(db, pending)
+        pending = [domain for domain in pending if domain not in existing]
+        duplicates += len(existing)
+        if not pending:
+            break
+        total = db.query(func.count(ShortDomain.id)).scalar() or 0
+        room = max(0, MAX_TOTAL_DOMAINS - total)
+        limited = max(0, len(pending) - room)
+        pending = pending[:room]
+        if not pending:
+            break
+        now = datetime.utcnow()
+        try:
+            db.execute(
+                insert(ShortDomain),
+                [
+                    # last_taken_at starts the least-recently-taken order.
+                    {'domain': domain, 'created_at': now, 'last_taken_at': now, 'next_check_at': now}
+                    for domain in pending
+                ],
+            )
+            db.commit()
+            added = pending
+            break
+        except IntegrityError:
+            # Another request inserted one of these names first: go around
+            # again, the lookup now sees them as existing.
+            db.rollback()
+    else:
+        db.rollback()
+        raise HTTPException(status_code=503, detail='Could not add the domains, please retry')
+
+    if added:
+        logger.info('Short-domain pool: %d domain(s) added', len(added))
+    queue.forget_refusal()
+    return {
+        'added': len(added),
+        'duplicates': duplicates,
+        'limited': limited,
+        'invalid': invalid[:MAX_INVALID_ECHO],
+        'invalid_count': len(invalid),
+    }
+
+
+def to_result(row: ShortDomain) -> dict:
+    minute = queue.current_minute()
+    return {
+        'id': row.id,
+        'domain': row.domain,
+        'enabled': bool(row.enabled),
+        'auto_disabled': bool(row.auto_disabled),
+        'mx_ok': bool(row.mx_ok),
+        'status': row.status(),
+        'mx_records': row.mx_records or '',
+        'check_error': row.check_error or '',
+        'checked_at': row.checked_at,
+        'next_check_at': row.next_check_at,
+        'take_count': row.take_count if row.take_minute == minute else 0,
+        'taken_total': row.taken_total or 0,
+        'created_at': row.created_at,
+    }
+
+
+def _status_filters(status: Optional[str]) -> list:
+    """The rows of one status, as ``ShortDomain.status()`` works it out."""
+    on = ShortDomain.enabled.is_(True)
+    by_check = ShortDomain.auto_disabled.is_(True)
+    unchecked = ShortDomain.checked_at.is_(None)
+    answered = ShortDomain.checked_at.isnot(None)
+    if status == STATUS_READY:
+        return [on, ShortDomain.mx_ok.is_(True)]
+    if status == STATUS_PENDING:
+        return [on, ShortDomain.mx_ok.is_(False), unchecked]
+    if status == STATUS_MX_FAILED:
+        # Switched off by the check, or still switched on with a failed check
+        # behind it (how it looked before the check worked the switch).
+        return [or_(by_check, and_(on, ShortDomain.mx_ok.is_(False), answered))]
+    if status == STATUS_DISABLED:
+        return [ShortDomain.enabled.is_(False), by_check.is_(False)]
+    return []
+
+
+def list_domains(
+    db, page: int = 1, per_page: int = 20, search: Optional[str] = None, status: Optional[str] = None,
+) -> dict:
+    """One page of the pool; the count and the rows come from the database, so
+    thousands of domains never have to be loaded at once."""
+    filters = _status_filters(status)
+    if search:
+        filters.append(ShortDomain.domain.ilike(f'%{escape_like(search.strip().lower())}%', escape='\\'))
+    total = db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
+    rows = (
+        db.query(ShortDomain)
+        .filter(*filters)
+        .order_by(ShortDomain.domain.asc())
+        .offset((page - 1) * per_page)
+        .limit(per_page)
+        .all()
+    )
+    return {
+        'items': [to_result(row) for row in rows],
+        'total': total,
+        'page': page,
+        'per_page': per_page,
+        'has_next': page * per_page < total,
+    }
+
+
+def get_domain(db, domain_id: int) -> ShortDomain:
+    row = db.query(ShortDomain).filter(ShortDomain.id == domain_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail='Domain not found')
+    return row
+
+
+def get_domain_by_name(db, domain: str) -> ShortDomain:
+    name = normalize_domain(domain)
+    row = db.query(ShortDomain).filter(ShortDomain.domain == name).first() if name else None
+    if row is None:
+        raise HTTPException(status_code=404, detail='Domain not found')
+    return row
+
+
+def set_enabled(db, domain_id: int, enabled: bool) -> ShortDomain:
+    """The operator's switch. Switching a domain on sends it back through the
+    MX check first: a switched-off domain is not checked, so its MX may have
+    changed while it was off."""
+    row = get_domain(db, domain_id)
+    set_many_enabled(db, [row.id], enabled)
+    db.refresh(row)
+    return row
+
+
+def set_many_enabled(db, domain_ids: List[int], enabled: bool) -> int:
+    """The operator's decision is final: the mark of the automatic check goes
+    with it, so a domain switched off here stays off until it is switched on
+    here again."""
+    values = {'enabled': enabled, 'auto_disabled': False}
+    if enabled:
+        values.update(
+            mx_ok=False, checked_at=None, check_error='', next_check_at=datetime.utcnow(),
+        )
+    count = (
+        db.query(ShortDomain)
+        .filter(ShortDomain.id.in_(domain_ids))
+        .update(values, synchronize_session=False)
+    )
+    db.commit()
+    queue.forget_refusal()
+    return count
+
+
+def schedule_check(db, domain_ids: Optional[List[int]] = None) -> int:
+    """Ask the background worker to re-check domains now: every domain the
+    check looks after when no id is given. One the operator switched off is
+    never checked."""
+    query = db.query(ShortDomain).filter(
+        or_(ShortDomain.enabled.is_(True), ShortDomain.auto_disabled.is_(True)))
+    if domain_ids:
+        query = query.filter(ShortDomain.id.in_(domain_ids))
+    count = query.update({'next_check_at': datetime.utcnow()}, synchronize_session=False)
+    db.commit()
+    return count
+
+
+def delete_mailboxes(db, address_ids) -> int:
+    """Delete the mailboxes selected by `address_ids` (a list or a subquery)
+    together with their mail. Returns how many mailboxes went."""
+    return delete_mailboxes_counted(db, address_ids)[0]
+
+
+def delete_mailboxes_counted(db, address_ids) -> tuple:
+    """The same, returning (mailboxes, mails) for the daily statistics."""
+    email_ids = select_email_ids(address_ids)
+    db.query(ShortAttachment).filter(
+        ShortAttachment.email_id.in_(email_ids)
+    ).delete(synchronize_session=False)
+    mails = db.query(ShortEmail).filter(
+        ShortEmail.id.in_(email_ids)
+    ).delete(synchronize_session=False)
+    mailboxes = db.query(ShortAddress).filter(ShortAddress.id.in_(address_ids)).delete(synchronize_session=False)
+    return mailboxes, mails
+
+
+def select_email_ids(address_ids):
+    return select(ShortEmail.id).where(ShortEmail.address_id.in_(address_ids))
+
+
+def delete_domains(db, domain_ids: List[int]) -> tuple:
+    """Remove domains and everything created on them. Returns (domains, mailboxes)."""
+    domain_ids = [
+        row[0] for row in db.query(ShortDomain.id).filter(ShortDomain.id.in_(domain_ids)).all()
+    ]
+    if not domain_ids:
+        return 0, 0
+
+    address_ids = select(ShortAddress.id).where(ShortAddress.domain_id.in_(domain_ids))
+    mailboxes = db.query(func.count()).select_from(address_ids.subquery()).scalar() or 0
+    delete_mailboxes(db, address_ids)
+    domains = db.query(ShortDomain).filter(ShortDomain.id.in_(domain_ids)).delete(synchronize_session=False)
+    db.commit()
+    queue.forget_refusal()
+    return domains, mailboxes
+
+
+def stats(db) -> dict:
+    """Totals for the module's page. Counted on request: every table here is
+    small except the mailbox tables, which have an index for the range."""
+    minute = queue.current_minute()
+    limit = takes_per_minute()
+    on = ShortDomain.enabled.is_(True)
+    ok = ShortDomain.mx_ok.is_(True)
+    by_check = ShortDomain.auto_disabled.is_(True)
+    unchecked = ShortDomain.checked_at.is_(None)
+    answered = ShortDomain.checked_at.isnot(None)
+
+    def count(*filters) -> int:
+        return db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
+
+    ready = count(on, ok)
+    pending = count(on, ShortDomain.mx_ok.is_(False), unchecked)
+    # Switched off by the check, or still switched on with a failed check
+    # behind it: both mean "the MX does not point here".
+    failed = count(or_(by_check, and_(on, ShortDomain.mx_ok.is_(False), answered)))
+    # Only what the operator switched off.
+    disabled = count(ShortDomain.enabled.is_(False), by_check.is_(False))
+
+    now = datetime.utcnow()
+    return {
+        'domains_total': ready + pending + failed + disabled,
+        'domains_ready': ready,
+        'domains_pending': pending,
+        'domains_mx_failed': failed,
+        'domains_disabled': disabled,
+        'takes_limit': limit,
+        'takes_capacity': ready * limit,
+        'takes_used': db.query(func.coalesce(func.sum(ShortDomain.take_count), 0))
+        .select_from(ShortDomain)
+        .filter(on, ok, ShortDomain.take_minute == minute)
+        .scalar() or 0,
+        'mailboxes_active': db.query(func.count(ShortAddress.id))
+        .filter(ShortAddress.expires_at > now)
+        .scalar() or 0,
+        'emails_last_hour': db.query(func.count(ShortEmail.id))
+        .filter(ShortEmail.received_at > now - timedelta(hours=1))
+        .scalar() or 0,
+    }

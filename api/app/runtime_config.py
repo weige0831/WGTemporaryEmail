@@ -14,6 +14,7 @@ import shutil
 import ssl
 import subprocess
 import threading
+from contextlib import contextmanager
 
 import yaml
 
@@ -21,10 +22,47 @@ from app.config import is_placeholder, settings
 
 logger = logging.getLogger(__name__)
 
-# Serializes read-modify-write cycles for config.yaml. Two concurrent PUTs
-# would otherwise lose one of the updates, and a reader (or the MX/nginx
-# watchers) could observe a half-written file.
+# Serializes read-modify-write cycles for config.yaml inside this process.
 _CONFIG_LOCK = threading.RLock()
+
+# Every uvicorn worker has its own _CONFIG_LOCK, so a second process lock is
+# needed to serialize config mutations across workers. /tmp is shared by all
+# workers in the API container (and is the only writable location in the
+# read-only image). The lock is advisory and lives on tmpfs; it is intentionally
+# not stored next to config.yaml because /config is read-only except for the
+# single-file bind mount.
+_CONFIG_PROCESS_LOCK_PATH = '/tmp/tempmail-config.lock'
+
+
+@contextmanager
+def config_lock():
+    """Serialize a full read-modify-write config transaction across workers.
+
+    Callers must acquire this *before* read_config() and hold it through
+    _commit_config(); otherwise two workers can both read the same base and the
+    last writer silently discards the other's credential/domain change.
+    """
+    with _CONFIG_LOCK:
+        handle = None
+        try:
+            import fcntl
+            handle = open(_CONFIG_PROCESS_LOCK_PATH, 'a+')
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        except (ImportError, OSError):
+            # Windows development or a filesystem without flock: the thread
+            # lock still serializes this process's mutations.
+            if handle is not None:
+                handle.close()
+                handle = None
+        try:
+            yield
+        finally:
+            if handle is not None:
+                try:
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_UN)  # type: ignore[name-defined]
+                except Exception:
+                    pass
+                handle.close()
 
 # Sections whose values are only applied at process start: changing them is
 # persisted and picked up by nginx/the next boot, but the running API keeps the
@@ -34,6 +72,16 @@ RESTART_REQUIRED_KEYS = {
     ('cors', 'allow_methods'), ('cors', 'allow_headers'),
     ('database', 'pool_size'), ('database', 'max_overflow'),
     ('server', 'max_message_size_mb'),
+    # The MX wraps its listener with this cap once at startup; a reload cannot
+    # change the listener limit, so tell the operator instead of claiming the
+    # new value is live.
+    ('server', 'max_connections'),
+    # The validator is built from the startup config. Enabling/disabling a
+    # check at runtime otherwise appears to work in the panel while the MX
+    # keeps the old behavior.
+    ('validation', 'check_dkim'),
+    ('validation', 'check_spf'),
+    ('validation', 'check_dmarc'),
     # The API exposes/withholds docs URLs at import time; nginx's generated
     # config updates immediately, but the API needs a restart to match it.
     ('server', 'docs_enabled'),
@@ -46,10 +94,15 @@ RESTART_REQUIRED_KEYS = {
 
 # Sections and keys the admin panel may update via PUT /admin/config.
 # Everything else (domains, database.url, server.api_*, server.mx_port,
-# tempmail.permanent_email_retention_days, setup.*) is managed elsewhere or
-# intentionally read-only here.
+# setup.*) is managed elsewhere or intentionally read-only here.
 ALLOWED_PATCH_SECTIONS = {
-    'server': {'max_message_size_mb', 'docs_enabled', 'hostname'},
+    'server': {
+        'max_message_size_mb', 'docs_enabled', 'hostname',
+        # MX abuse limits. Per-message/per-IP limits are read by new sessions
+        # after the watcher reloads; max_connections is startup-only and is
+        # listed in RESTART_REQUIRED_KEYS.
+        'max_connections', 'max_messages_per_hour_per_ip', 'max_mime_parts',
+    },
     'tempmail': {
         'address_lifetime_hours', 'max_emails_per_address',
         'cleanup_interval_hours', 'address_format',
@@ -61,6 +114,11 @@ ALLOWED_PATCH_SECTIONS = {
     'cors': {'allow_origins', 'allow_credentials', 'allow_methods', 'allow_headers'},
     'database': {'pool_size', 'max_overflow'},
     'admin': {'token'},
+    # Maintenance mode (app/maintenance.py): hot, so the site can be closed
+    # and opened again from the panel without a restart.
+    'maintenance': {'enabled'},
+    # api_key itself is managed through the dedicated regenerate endpoint.
+    'integration': {'allow_creation'},
     'tls': {'enabled'},
     'web': {'hostname', 'allow_ip_access'},
     # Per-IP requests per minute; 0 disables that limit.
@@ -69,10 +127,20 @@ ALLOWED_PATCH_SECTIONS = {
         'api_create_per_minute', 'setup_per_minute',
         'admin_per_minute', 'email_read_per_minute',
     },
+    # CPU-aware global gate, layered on top of the per-IP limits.
+    'adaptive': {'enabled', 'start_cpu_percent'},
+    # Short-domain module: every setting it has, edited on its own page.
+    'shortmail': {
+        'address_lifetime_hours', 'mx_check_minutes', 'takes_per_domain_per_minute',
+        'create_per_minute', 'read_per_minute', 'max_storage_mb', 'allow_api_creation',
+    },
 }
 
 _INT_KEYS = {
     ('server', 'max_message_size_mb'),
+    ('server', 'max_connections'),
+    ('server', 'max_messages_per_hour_per_ip'),
+    ('server', 'max_mime_parts'),
     ('tempmail', 'address_lifetime_hours'),
     ('tempmail', 'max_emails_per_address'),
     ('tempmail', 'cleanup_interval_hours'),
@@ -89,6 +157,13 @@ _INT_KEYS = {
     ('rate_limits', 'setup_per_minute'),
     ('rate_limits', 'admin_per_minute'),
     ('rate_limits', 'email_read_per_minute'),
+    ('adaptive', 'start_cpu_percent'),
+    ('shortmail', 'address_lifetime_hours'),
+    ('shortmail', 'mx_check_minutes'),
+    ('shortmail', 'takes_per_domain_per_minute'),
+    ('shortmail', 'create_per_minute'),
+    ('shortmail', 'read_per_minute'),
+    ('shortmail', 'max_storage_mb'),
 }
 
 _BOOL_KEYS = {
@@ -99,8 +174,12 @@ _BOOL_KEYS = {
     ('validation', 'check_dmarc'),
     ('validation', 'store_results'),
     ('cors', 'allow_credentials'),
+    ('integration', 'allow_creation'),
     ('tls', 'enabled'),
     ('web', 'allow_ip_access'),
+    ('adaptive', 'enabled'),
+    ('shortmail', 'allow_api_creation'),
+    ('maintenance', 'enabled'),
 }
 
 _LIST_KEYS = {
@@ -110,18 +189,21 @@ _LIST_KEYS = {
     ('cors', 'allow_headers'),
 }
 
-# Minimum values for integer settings (must be >= 1)
+# Minimum values for integer settings (must be >= 1). Keys where 0 means
+# "unlimited" or "keep forever" are deliberately absent and validated below.
 _POSITIVE_INT_KEYS = {
     ('server', 'max_message_size_mb'),
+    ('server', 'max_connections'),
     ('tempmail', 'address_lifetime_hours'),
     ('tempmail', 'max_emails_per_address'),
     ('tempmail', 'cleanup_interval_hours'),
     ('tempmail', 'min_username_length'),
     ('tempmail', 'max_username_length'),
-    ('tempmail', 'permanent_email_retention_days'),
-    ('tempmail', 'max_permanent_addresses'),
     ('database', 'pool_size'),
     ('database', 'max_overflow'),
+    ('shortmail', 'address_lifetime_hours'),
+    ('shortmail', 'mx_check_minutes'),
+    ('shortmail', 'takes_per_domain_per_minute'),
 }
 
 # Hostname syntax accepted for server.hostname / web.hostname. Kept in sync
@@ -194,17 +276,26 @@ def write_config(config: dict) -> None:
         backup = path + '.bak'
         try:
             if os.path.exists(path) and os.path.getsize(path) > 0:
-                shutil.copyfile(path, backup)
-                # The backup contains the admin token, DB password and API
-                # keys. Refuse to leave it world-readable on non-Docker installs.
-                os.chmod(backup, 0o600)
-        except OSError as exc:
+                # Never overwrite a good recovery copy with a truncated or
+                # corrupt file (the failure mode this backup exists to undo).
+                with open(path, 'r') as current:
+                    parsed_current = yaml.safe_load(current.read())
+                if isinstance(parsed_current, dict) and parsed_current:
+                    shutil.copyfile(path, backup)
+                    # The backup contains the admin token, DB password and API
+                    # keys. Refuse to leave it world-readable on non-Docker installs.
+                    os.chmod(backup, 0o600)
+        except (OSError, yaml.YAMLError) as exc:
             # In the compose deployment /config is read-only apart from the
             # single mounted file, so this is expected there. Log it instead of
             # silently pretending a recovery copy exists.
             logger.warning("Could not write config backup %s: %s", backup, exc)
+        # Serialize fully before opening the target for truncation. If the
+        # object contains something PyYAML cannot represent, the existing
+        # config.yaml stays intact instead of being left half-written.
+        serialized = yaml.safe_dump(config, sort_keys=False, default_flow_style=False)
         with open(path, 'w') as f:
-            yaml.safe_dump(config, f, sort_keys=False, default_flow_style=False)
+            f.write(serialized)
             f.flush()
             os.fsync(f.fileno())
 
@@ -258,8 +349,23 @@ def apply_patch(config: dict, patch: dict) -> set:
                     raise ValueError(f'{section}.{key} 必须 >= 1')
                 if section == 'rate_limits' and value < 0:
                     raise ValueError('限流值不能为负数（0 表示关闭该限制）')
-                if k == ('tempmail', 'max_storage_mb') and value < 0:
-                    raise ValueError('max_storage_mb 必须 >= 0（0 表示不限制）')
+                if section == 'shortmail' and key in (
+                        'create_per_minute', 'read_per_minute', 'max_storage_mb') and value < 0:
+                    raise ValueError(f'{section}.{key} 必须 >= 0（0 表示不限制）')
+                if k == ('shortmail', 'mx_check_minutes') and not 5 <= value <= 1440:
+                    raise ValueError('shortmail.mx_check_minutes 必须在 5-1440 之间')
+                if k == ('shortmail', 'takes_per_domain_per_minute') and not 1 <= value <= 20:
+                    raise ValueError('shortmail.takes_per_domain_per_minute 必须在 1-20 之间')
+                if k == ('adaptive', 'start_cpu_percent') and not 50 <= value <= 90:
+                    raise ValueError('adaptive.start_cpu_percent 必须在 50-90 之间')
+                if k in {
+                    ('tempmail', 'max_storage_mb'),
+                    ('tempmail', 'permanent_email_retention_days'),
+                    ('tempmail', 'max_permanent_addresses'),
+                    ('server', 'max_messages_per_hour_per_ip'),
+                    ('server', 'max_mime_parts'),
+                } and value < 0:
+                    raise ValueError(f'{section}.{key} 必须 >= 0（0 表示不限制/永久保留）')
                 if section == 'database' and key in ('pool_size', 'max_overflow'):
                     pool = value if key == 'pool_size' else int(
                         config.get('database', {}).get('pool_size', 10)
@@ -269,14 +375,16 @@ def apply_patch(config: dict, patch: dict) -> set:
                     )
                     # Each API worker has pool_size + max_overflow slots; the
                     # MX uses the same pool_size. Keep 20 slots for
-                    # admin/autovacuum. Assume PostgreSQL's default limit of
-                    # 100 connections for this validation.
+                    # admin/autovacuum. Validate against the PostgreSQL
+                    # max_connections configured for this deployment, not a
+                    # hard-coded 100 (the high-spec host runs 150).
                     workers = max(1, int(getattr(settings, 'API_WORKERS', 1)))
+                    max_connections = max(1, int(getattr(settings, 'DB_MAX_CONNECTIONS', 100)))
                     projected = workers * (int(pool) + int(overflow)) + int(pool) + 20
-                    if projected > 100:
+                    if projected > max_connections:
                         raise ValueError(
                             '数据库连接池预算过大：API worker 数 × (pool_size + '
-                            'max_overflow) + MX pool_size + 20 不能超过 100'
+                            f'max_overflow) + MX pool_size + 20 不能超过 {max_connections}'
                         )
             if k in _BOOL_KEYS and not isinstance(value, bool):
                 raise ValueError(f'{section}.{key} 必须是布尔值')
@@ -321,6 +429,13 @@ def apply_patch(config: dict, patch: dict) -> set:
         raise ValueError(
             'web.allow_ip_access 不能在没有 web.hostname 时关闭（否则无法限制访问）'
         )
+
+    # Credentialed CORS and a wildcard origin are mutually exclusive; storing
+    # that pair would make the runtime silently disable credentials and leave
+    # the panel claiming a setting that is not in effect.
+    cors = config.get('cors', {})
+    if 'cors' in patch and cors.get('allow_credentials') and '*' in (cors.get('allow_origins') or []):
+        raise ValueError('cors.allow_credentials 不能与通配符 origin (*) 同时启用')
 
     return changed
 
@@ -399,6 +514,13 @@ def write_web_config() -> None:
     tls = config.get('tls', {}) or {}
 
     hostname = str(web.get('hostname', '') or '').strip()
+    # This value is inserted into nginx's server_name and redirect target.
+    # The admin/setup validators already enforce the same pattern, but config
+    # files can also be edited by hand or restored from a backup; refusing an
+    # invalid value here keeps a malformed line out of nginx's config.
+    if hostname and not _HOSTNAME_RE.match(hostname):
+        logger.warning('Ignoring invalid web.hostname for nginx config: %r', hostname)
+        hostname = ''
     allow_ip = web.get('allow_ip_access', True)
     cert_file = str(tls.get('cert_file') or settings.TLS_CERT_FILE)
     lines = [

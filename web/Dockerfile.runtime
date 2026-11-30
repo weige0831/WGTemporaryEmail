@@ -12,6 +12,8 @@ FROM nginx:1.29-alpine
 # needs no package download (the public Alpine CDN is slow on some networks).
 COPY placeholder/ /usr/share/nginx/placeholder/
 COPY out/ /usr/share/nginx/html
+# Served with HTTP 503 for every page while maintenance mode is on.
+COPY maintenance.html /usr/share/nginx/html/maintenance.html
 COPY locations.conf /etc/nginx/locations.conf
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh

@@ -1,0 +1,870 @@
+"use client"
+
+import { useEffect, useRef, useState } from "react"
+import { AlertTriangle, Globe, Layers, ListPlus, Plus, RefreshCw, Search, Trash2 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import {
+  adminApi,
+  ApiError,
+  formatDateTime,
+  SHORT_SETTINGS_DEFAULTS,
+  shortAdminApi,
+  type AdminShortMailboxDetail,
+  type ShortAddResult,
+  type ShortDomain,
+  type ShortDomainList,
+  type ShortDomainStatus,
+  type ShortMailboxList,
+  type ShortStats,
+} from "@/lib/admin-api"
+import { useI18n } from "@/lib/i18n"
+
+const PER_PAGE = 50
+// The server takes this many names in one request, so thousands of domains
+// are imported in a single call rather than one per line.
+const MAX_BULK = 5000
+const STATUSES: ShortDomainStatus[] = ["ready", "pending", "mx_failed", "disabled"]
+const STATUS_LABEL: Record<ShortDomainStatus, string> = {
+  ready: "admin.shortStatusReady",
+  pending: "admin.shortStatusPending",
+  mx_failed: "admin.shortStatusMxFailed",
+  disabled: "admin.shortStatusDisabled",
+}
+const STATS_REFRESH_MS = 15000
+
+type SettingKey = keyof typeof SHORT_SETTINGS_DEFAULTS
+type SettingValue = string | boolean
+
+const INT_SETTINGS: { key: SettingKey; labelKey: string; min: number; max: number }[] = [
+  { key: "address_lifetime_hours", labelKey: "admin.shortSettingLifetime", min: 1, max: 720 },
+  { key: "mx_check_minutes", labelKey: "admin.shortSettingMxCheck", min: 5, max: 1440 },
+  { key: "takes_per_domain_per_minute", labelKey: "admin.shortSettingTakes", min: 1, max: 20 },
+  { key: "create_per_minute", labelKey: "admin.shortSettingCreateLimit", min: 0, max: 100000 },
+  { key: "read_per_minute", labelKey: "admin.shortSettingReadLimit", min: 0, max: 100000 },
+  { key: "max_storage_mb", labelKey: "admin.shortSettingStorage", min: 0, max: 10000000 },
+]
+
+// Names may arrive one per line, or comma/semicolon/space separated.
+function splitDomains(text: string): string[] {
+  return text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+}
+
+export default function AdminShortDomains() {
+  const { t } = useI18n()
+  const [stats, setStats] = useState<ShortStats | null>(null)
+  const [data, setData] = useState<ShortDomainList | null>(null)
+  const [page, setPage] = useState(1)
+  const [status, setStatus] = useState<"" | ShortDomainStatus>("")
+  const [search, setSearch] = useState("")
+  const [searchInput, setSearchInput] = useState("")
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  // The module's tables come from a migration; a 503 here usually means it
+  // was not applied yet, which deserves the fix rather than "server error".
+  const [needsMigration, setNeedsMigration] = useState(false)
+
+  const [newDomain, setNewDomain] = useState("")
+  const [adding, setAdding] = useState(false)
+  const [bulkText, setBulkText] = useState("")
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [addResult, setAddResult] = useState<ShortAddResult | null>(null)
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [batchBusy, setBatchBusy] = useState(false)
+
+  const [settings, setSettings] = useState<Partial<Record<SettingKey, SettingValue>>>({})
+  const [saving, setSaving] = useState(false)
+
+  const [mailboxQuery, setMailboxQuery] = useState("")
+  const [mailboxes, setMailboxes] = useState<ShortMailboxList | null>(null)
+  const [mailboxSearching, setMailboxSearching] = useState(false)
+  const [mailboxDetail, setMailboxDetail] = useState<AdminShortMailboxDetail | null>(null)
+
+  const describe = (e: unknown): string => {
+    if (e instanceof ApiError) {
+      if (e.status === 503) {
+        setNeedsMigration(true)
+        return t("admin.shortNeedsMigration")
+      }
+      return e.message
+    }
+    return t("admin.loadFailed")
+  }
+
+  const fetchStats = async () => {
+    try {
+      setStats(await shortAdminApi.stats())
+    } catch {
+      // Counts are informational; the rest of the page stays usable.
+    }
+  }
+
+  // The filters are parameters so a change can be fetched in the same
+  // handler, before the new state has re-rendered.
+  const fetchDomains = async (p = page, q = search, st: "" | ShortDomainStatus = status) => {
+    setLoading(true)
+    try {
+      const res = await shortAdminApi.listDomains({
+        page: p, per_page: PER_PAGE, search: q || undefined, status: st || undefined,
+      })
+      setData(res)
+      setSelected(new Set())
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    // Do not await: the page renders first and the counts fill in.
+    fetchStats()
+    fetchDomains(1)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // The quota counter changes every minute; keep it current while the page
+  // is in view.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState === "visible") fetchStats()
+    }
+    const interval = setInterval(tick, STATS_REFRESH_MS)
+    document.addEventListener("visibilitychange", tick)
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", tick)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    const load = async () => {
+      try {
+        const res = await adminApi.getConfig()
+        const section = (res.config.shortmail || {}) as Record<string, unknown>
+        const next: Partial<Record<SettingKey, SettingValue>> = {}
+        for (const field of INT_SETTINGS) {
+          const value = section[field.key]
+          next[field.key] = String(typeof value === "number" ? value : SHORT_SETTINGS_DEFAULTS[field.key])
+        }
+        next.allow_api_creation = section.allow_api_creation !== false
+        setSettings(next)
+      } catch {
+        // The settings card stays empty; the domain tools still work.
+      }
+    }
+    load()
+  }, [])
+
+  const refreshAll = async () => {
+    await Promise.all([fetchStats(), fetchDomains(page, search, status)])
+  }
+
+  // A fresh import is checked about a second later. Refresh a few times so
+  // the result shows up without the operator having to click again.
+  const followUps = useRef<number[]>([])
+  useEffect(() => () => { followUps.current.forEach((id) => window.clearTimeout(id)) }, [])
+  const refreshSoon = () => {
+    followUps.current.forEach((id) => window.clearTimeout(id))
+    followUps.current = [2000, 5000, 9000].map((delay) => {
+      const id = window.setTimeout(() => { void refreshAll() }, delay)
+      return id
+    })
+  }
+
+  // The result box under the import area carries the counts; no second
+  // copy of them at the top of the page.
+  const reportAdd = (res: ShortAddResult) => {
+    setAddResult(res)
+  }
+
+  const handleAdd = async () => {
+    const domain = newDomain.trim()
+    if (!domain) return
+    setAdding(true)
+    setError("")
+    setNotice("")
+    setAddResult(null)
+    try {
+      const res = await shortAdminApi.addDomains([domain])
+      reportAdd(res)
+      if (res.added > 0) setNewDomain("")
+      await refreshAll()
+      if (res.added > 0) refreshSoon()
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  const handleBulk = async () => {
+    const names = splitDomains(bulkText)
+    if (names.length === 0) return
+    if (names.length > MAX_BULK) {
+      setError(t("admin.shortBulkTooMany", { max: MAX_BULK, n: names.length }))
+      return
+    }
+    setBulkBusy(true)
+    setError("")
+    setNotice("")
+    setAddResult(null)
+    try {
+      const res = await shortAdminApi.addDomains(names)
+      reportAdd(res)
+      if (res.added > 0) setBulkText("")
+      await refreshAll()
+      if (res.added > 0) refreshSoon()
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const handleToggle = async (row: ShortDomain) => {
+    const enable = !row.enabled
+    if (!enable && !confirm(t("admin.shortDisableConfirm", { domain: row.domain }))) return
+    setBusyId(row.id)
+    setError("")
+    setNotice("")
+    try {
+      await shortAdminApi.setDomainEnabled(row.id, enable)
+      setNotice(enable ? t("admin.shortEnableNotice", { domain: row.domain }) : "")
+      await refreshAll()
+      if (enable) refreshSoon()
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleCheck = async (ids?: number[]) => {
+    setError("")
+    setNotice("")
+    try {
+      const res = await shortAdminApi.checkDomains(ids)
+      setNotice(t("admin.shortCheckScheduled", { n: res.scheduled }))
+      refreshSoon()
+    } catch (e) {
+      setError(describe(e))
+    }
+  }
+
+  const handleDelete = async (row: ShortDomain) => {
+    if (!confirm(t("admin.shortDeleteConfirm", { domain: row.domain }))) return
+    setBusyId(row.id)
+    setError("")
+    setNotice("")
+    try {
+      const res = await shortAdminApi.deleteDomain(row.id)
+      setNotice(t("admin.shortDeletedNotice", { domain: row.domain, n: res.affected_mailboxes }))
+      await refreshAll()
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleBatch = async (action: "enable" | "disable" | "check" | "delete") => {
+    const ids = [...selected]
+    if (ids.length === 0) return
+    if (action === "delete" && !confirm(t("admin.shortBatchDeleteConfirm", { n: ids.length }))) return
+    setBatchBusy(true)
+    setError("")
+    setNotice("")
+    try {
+      if (action === "check") {
+        const res = await shortAdminApi.checkDomains(ids)
+        setNotice(t("admin.shortCheckScheduled", { n: res.scheduled }))
+      } else {
+        const res = await shortAdminApi.batch(ids, action)
+        setNotice(t("admin.shortBatchDone", { n: res.affected }))
+        await refreshAll()
+        if (action === "enable") refreshSoon()
+      }
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setBatchBusy(false)
+    }
+  }
+
+  const handleCleanup = async () => {
+    setError("")
+    setNotice("")
+    try {
+      const res = await shortAdminApi.cleanup()
+      setNotice(t("admin.shortCleanupNotice", { n: res.mailboxes_deleted, m: res.emails_deleted_over_storage }))
+      await refreshAll()
+    } catch (e) {
+      setError(describe(e))
+    }
+  }
+
+  const handleSaveSettings = async () => {
+    setError("")
+    setNotice("")
+    // The server validates ranges too; checking here keeps a typo from
+    // reaching it in the first place.
+    const patch: Record<string, number | boolean> = {}
+    for (const field of INT_SETTINGS) {
+      const value = Number(settings[field.key])
+      if (!Number.isInteger(value) || value < field.min || value > field.max) {
+        setError(t("admin.shortSettingRange", { min: field.min, max: field.max }))
+        return
+      }
+      patch[field.key] = value
+    }
+    patch.allow_api_creation = settings.allow_api_creation !== false
+    setSaving(true)
+    try {
+      await adminApi.updateConfig({ shortmail: patch })
+      setNotice(t("admin.shortSettingsSaved"))
+      fetchStats()
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : t("admin.saveFailed"))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const searchMailboxes = async (q = mailboxQuery) => {
+    const term = q.trim()
+    if (!term) return
+    setMailboxSearching(true)
+    setError("")
+    try {
+      setMailboxes(await shortAdminApi.listMailboxes({ search: term, per_page: 20 }))
+    } catch (e) {
+      setError(describe(e))
+    } finally {
+      setMailboxSearching(false)
+    }
+  }
+
+  const openMailbox = async (id: string) => {
+    setError("")
+    try {
+      setMailboxDetail(await shortAdminApi.getMailbox(id))
+    } catch (e) {
+      setError(describe(e))
+    }
+  }
+
+  const deleteMailbox = async (id: string, email: string) => {
+    if (!confirm(t("admin.shortDeleteMailboxConfirm", { email }))) return
+    setError("")
+    setNotice("")
+    try {
+      await shortAdminApi.deleteMailbox(id)
+      setMailboxDetail(null)
+      setNotice(t("admin.shortMailboxDeleted"))
+      if (mailboxes) searchMailboxes()
+      fetchStats()
+    } catch (e) {
+      setError(describe(e))
+    }
+  }
+
+  const toggleSelected = (id: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const togglePage = () => {
+    const ids = (data?.items || []).map((row) => row.id)
+    const all = ids.length > 0 && ids.every((id) => selected.has(id))
+    setSelected(all ? new Set() : new Set(ids))
+  }
+
+  const items = data?.items || []
+  const allOnPageSelected = items.length > 0 && items.every((row) => selected.has(row.id))
+  const totalPages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
+
+  const statusBadge = (row: ShortDomain) => {
+    switch (row.status) {
+      case "ready":
+        return <Badge variant="success">{t("admin.shortStatusReady")}</Badge>
+      case "pending":
+        return <Badge variant="secondary">{t("admin.shortStatusPending")}</Badge>
+      case "mx_failed":
+        return (
+          <div className="space-y-1">
+            <Badge variant="destructive">{t("admin.shortStatusMxFailed")}</Badge>
+            {row.auto_disabled && (
+              <span className="block text-xs leading-5 text-muted-foreground break-words">{t("admin.shortAutoOff")}</span>
+            )}
+          </div>
+        )
+      default:
+        return <Badge variant="outline">{t("admin.shortStatusDisabled")}</Badge>
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="text-xl sm:text-2xl font-bold">{t("admin.shortTitle")}</h1>
+        <p className="text-sm text-muted-foreground mt-1">{t("admin.shortDesc")}</p>
+      </div>
+
+      {needsMigration && (
+        <div className="rounded-md border border-amber-600/40 bg-amber-600/10 p-3 text-sm flex gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+          <span>{t("admin.shortNeedsMigration")}</span>
+        </div>
+      )}
+
+      {/* Counts */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        {[
+          { label: t("admin.shortStatTotal"), value: stats?.domains_total ?? "…" },
+          { label: t("admin.shortStatReady"), value: stats?.domains_ready ?? "…" },
+          { label: t("admin.shortStatPending"), value: stats?.domains_pending ?? "…" },
+          { label: t("admin.shortStatMxFailed"), value: stats?.domains_mx_failed ?? "…" },
+          { label: t("admin.shortStatDisabled"), value: stats?.domains_disabled ?? "…" },
+          {
+            label: t("admin.shortStatQuota"),
+            value: stats ? t("admin.shortStatQuotaValue", { used: stats.takes_used, capacity: stats.takes_capacity }) : "…",
+          },
+          { label: t("admin.shortStatMailboxes"), value: stats?.mailboxes_active ?? "…" },
+          { label: t("admin.shortStatMailHour"), value: stats?.emails_last_hour ?? "…" },
+        ].map((item) => (
+          <Card key={item.label}>
+            <CardContent className="p-3 sm:p-4">
+              <p className="text-xs sm:text-sm text-muted-foreground">{item.label}</p>
+              <p className="text-lg sm:text-2xl font-semibold break-words">{item.value}</p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+
+      {/* Settings */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Layers className="h-4 w-4" />
+            {t("admin.shortSettingsTitle")}
+          </CardTitle>
+          <CardDescription>{t("admin.shortSettingsDesc")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {INT_SETTINGS.map((field) => (
+              <div key={field.key} className="space-y-1">
+                <label className="text-xs sm:text-sm font-medium">{t(field.labelKey)}</label>
+                <Input
+                  type="number"
+                  min={field.min}
+                  max={field.max}
+                  value={String(settings[field.key] ?? "")}
+                  onChange={(e) => setSettings((cur) => ({ ...cur, [field.key]: e.target.value }))}
+                  className="font-mono"
+                />
+              </div>
+            ))}
+          </div>
+          <p className="text-xs leading-5 text-muted-foreground break-words">{t("admin.shortSettingMxCheckHint")}</p>
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={settings.allow_api_creation !== false}
+              onChange={(e) => setSettings((cur) => ({ ...cur, allow_api_creation: e.target.checked }))}
+              className="mt-0.5 h-4 w-4 rounded border-input"
+            />
+            <span>
+              <span className="font-medium">{t("admin.shortSettingAllowApi")}</span>
+              <span className="block text-xs text-muted-foreground">{t("admin.shortSettingAllowApiHint")}</span>
+            </span>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={handleSaveSettings} disabled={saving}>{saving ? t("admin.saving") : t("admin.shortSave")}</Button>
+            <Button variant="outline" onClick={handleCleanup}>{t("admin.shortCleanupBtn")}</Button>
+          </div>
+          <p className="text-xs text-muted-foreground">{t("admin.shortCleanupHint")}</p>
+        </CardContent>
+      </Card>
+
+      {/* Add */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Plus className="h-4 w-4" />
+            {t("admin.shortAddTitle")}
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex gap-2">
+            <Input
+              placeholder={t("admin.shortAddPlaceholder")}
+              value={newDomain}
+              onChange={(e) => setNewDomain(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+              className="max-w-md font-mono"
+            />
+            <Button onClick={handleAdd} disabled={adding || !newDomain.trim()}>
+              {adding ? t("admin.shortAdding") : t("admin.add")}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">{t("admin.shortAddHint")}</p>
+
+          <div className="space-y-2 pt-2 border-t">
+            <label className="text-sm font-medium flex items-center gap-2">
+              <ListPlus className="h-4 w-4" />
+              {t("admin.shortBulkTitle")}
+            </label>
+            <textarea
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={t("admin.shortBulkPlaceholder")}
+              spellCheck={false}
+              rows={6}
+              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm font-mono shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            />
+            <div className="flex flex-wrap items-center gap-3">
+              <Button onClick={handleBulk} disabled={bulkBusy || bulkText.trim().length === 0}>
+                <ListPlus className="h-4 w-4 mr-2" />
+                {bulkBusy ? t("admin.shortImporting") : t("admin.shortBulkBtn")}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                {t("admin.shortBulkCount", { n: splitDomains(bulkText).length, max: MAX_BULK })}
+              </span>
+            </div>
+
+            {addResult && (
+              <div className="rounded-md border p-3 text-sm space-y-1">
+                <p className="text-primary">{t("admin.shortResultAdded", { n: addResult.added })}</p>
+                {addResult.duplicates > 0 && (
+                  <p className="text-muted-foreground">{t("admin.shortResultDuplicates", { n: addResult.duplicates })}</p>
+                )}
+                {addResult.limited > 0 && (
+                  <p className="text-amber-600 dark:text-amber-400">{t("admin.shortResultLimited", { n: addResult.limited })}</p>
+                )}
+                {addResult.invalid_count > 0 && (
+                  <p className="text-destructive">
+                    {t("admin.shortResultInvalid", { n: addResult.invalid_count })}:{" "}
+                    <span className="font-mono break-all">{addResult.invalid.map((i) => i.domain).join(", ")}</span>
+                  </p>
+                )}
+                {addResult.added > 0 && (
+                  <p className="text-xs text-muted-foreground">{t("admin.shortResultPending")}</p>
+                )}
+              </div>
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {notice && <p className="text-sm text-primary">{notice}</p>}
+
+      {/* Domain table */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <CardTitle className="text-base flex items-center gap-2">
+              <Globe className="h-4 w-4" />
+              {t("admin.shortListTitle", { n: data?.total ?? 0 })}
+            </CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" onClick={() => handleCheck()}>{t("admin.shortCheckAll")}</Button>
+              <Button onClick={() => refreshAll()} variant="ghost" size="icon" title={t("admin.refresh")}>
+                <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 pt-2">
+            <div className="relative flex-1 min-w-[180px] max-w-sm">
+              <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder={t("admin.shortSearchPlaceholder")}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    const q = searchInput.trim()
+                    setSearch(q)
+                    setPage(1)
+                    fetchDomains(1, q, status)
+                  }
+                }}
+                className="pl-8"
+              />
+            </div>
+            <select
+              value={status}
+              onChange={(e) => {
+                const next = e.target.value as "" | ShortDomainStatus
+                setStatus(next)
+                setPage(1)
+                fetchDomains(1, search, next)
+              }}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">{t("admin.shortStatusAll")}</option>
+              {STATUSES.map((value) => (
+                <option key={value} value={value}>{t(STATUS_LABEL[value])}</option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setSearch(searchInput.trim())}
+            >
+              {t("admin.search")}
+            </Button>
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {selected.size > 0 && (
+            <div className="flex flex-wrap items-center gap-2 p-3 border-b text-sm">
+              <span className="text-muted-foreground">{t("admin.shortSelected", { n: selected.size })}</span>
+              <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("enable")}>
+                {t("admin.shortEnable")}
+              </Button>
+              <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("disable")}>
+                {t("admin.shortDisable")}
+              </Button>
+              <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("check")}>
+                {t("admin.shortCheckNow")}
+              </Button>
+              <Button size="sm" variant="destructive" disabled={batchBusy} onClick={() => handleBatch("delete")}>
+                {t("admin.shortBatchDelete")}
+              </Button>
+            </div>
+          )}
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm min-w-[960px]">
+              <thead>
+                <tr className="border-b text-left text-muted-foreground">
+                  <th className="p-3 w-8">
+                    <input
+                      type="checkbox"
+                      checked={allOnPageSelected}
+                      onChange={togglePage}
+                      aria-label={t("admin.shortSelectAll")}
+                      className="h-4 w-4"
+                    />
+                  </th>
+                  <th className="p-3 font-medium">{t("admin.shortColDomain")}</th>
+                  <th className="p-3 font-medium">{t("admin.shortColStatus")}</th>
+                  <th className="p-3 font-medium">{t("admin.shortColMx")}</th>
+                  <th className="p-3 font-medium">{t("admin.shortColChecked")}</th>
+                  <th className="p-3 font-medium text-right">{t("admin.shortColTakes")}</th>
+                  <th className="p-3 font-medium text-right">{t("admin.shortColMailboxes")}</th>
+                  <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {items.length === 0 && (
+                  <tr>
+                    <td colSpan={8} className="p-6 text-center text-muted-foreground">
+                      {t("admin.shortNoDomains")}
+                    </td>
+                  </tr>
+                )}
+                {items.map((row) => (
+                  <tr key={row.id} className="hover:bg-accent/50">
+                    <td className="p-3">
+                      <input
+                        type="checkbox"
+                        checked={selected.has(row.id)}
+                        onChange={() => toggleSelected(row.id)}
+                        className="h-4 w-4"
+                      />
+                    </td>
+                    <td className="p-3 font-mono text-xs break-all">{row.domain}</td>
+                    <td className="p-3 whitespace-nowrap">{statusBadge(row)}</td>
+                    <td className="p-3 text-xs max-w-[260px]">
+                      <span className="break-all font-mono">{row.mx_records || "—"}</span>
+                      {row.check_error && (
+                        <span className="block text-destructive break-all">{row.check_error}</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
+                      {row.checked_at ? formatDateTime(row.checked_at) : t("admin.shortNeverChecked")}
+                    </td>
+                    <td className="p-3 text-xs text-right whitespace-nowrap">{row.take_count}</td>
+                    <td className="p-3 text-xs text-right whitespace-nowrap">{row.taken_total}</td>
+                    <td className="p-3 text-right whitespace-nowrap">
+                      <Button size="sm" variant="ghost" disabled={busyId === row.id} onClick={() => handleToggle(row)}>
+                        {row.enabled ? t("admin.shortDisable") : t("admin.shortEnable")}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        title={t("admin.shortCheckNow")}
+                        disabled={busyId === row.id}
+                        onClick={() => handleCheck([row.id])}
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={busyId === row.id}
+                        onClick={() => handleDelete(row)}
+                        title={t("admin.delete")}
+                      >
+                        <Trash2 className="h-4 w-4 text-destructive" />
+                      </Button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="flex items-center justify-between p-3 text-xs sm:text-sm text-muted-foreground">
+            <span>
+              {t("admin.totalItems", { n: data?.total ?? 0 })} · {t("admin.pageOf", { p: page, n: totalPages })}
+            </span>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1 || loading}
+                onClick={() => {
+                  const next = page - 1
+                  setPage(next)
+                  fetchDomains(next)
+                }}
+              >
+                {t("admin.prev")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={!data?.has_next || loading}
+                onClick={() => {
+                  const next = page + 1
+                  setPage(next)
+                  fetchDomains(next)
+                }}
+              >
+                {t("admin.next")}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Mailbox lookup */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Search className="h-4 w-4" />
+            {t("admin.shortLookupTitle")}
+          </CardTitle>
+          <CardDescription>{t("admin.shortLookupDesc")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="flex gap-2">
+            <Input
+              placeholder={t("admin.shortLookupPlaceholder")}
+              value={mailboxQuery}
+              onChange={(e) => setMailboxQuery(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && searchMailboxes()}
+              className="max-w-md font-mono"
+            />
+            <Button onClick={() => searchMailboxes()} disabled={mailboxSearching || !mailboxQuery.trim()}>
+              {mailboxSearching ? t("admin.shortSearching") : t("admin.shortLookupBtn")}
+            </Button>
+          </div>
+
+          {mailboxes && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm min-w-[720px]">
+                <thead>
+                  <tr className="border-b text-left text-muted-foreground">
+                    <th className="p-3 font-medium">{t("admin.shortColEmail")}</th>
+                    <th className="p-3 font-medium">{t("admin.shortColDomain")}</th>
+                    <th className="p-3 font-medium">{t("admin.shortColExpires")}</th>
+                    <th className="p-3 font-medium text-right">{t("admin.shortColMails")}</th>
+                    <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {mailboxes.items.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="p-6 text-center text-muted-foreground">
+                        {t("admin.shortLookupEmpty")}
+                      </td>
+                    </tr>
+                  )}
+                  {mailboxes.items.map((mb) => (
+                    <tr key={mb.id} className="hover:bg-accent/50">
+                      <td className="p-3 font-mono text-xs break-all">{mb.email}</td>
+                      <td className="p-3 font-mono text-xs break-all">{mb.domain}</td>
+                      <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
+                        {formatDateTime(mb.expires_at)}
+                      </td>
+                      <td className="p-3 text-xs text-right">{mb.email_count}</td>
+                      <td className="p-3 text-right whitespace-nowrap">
+                        <Button size="sm" variant="ghost" onClick={() => openMailbox(mb.id)}>
+                          {t("admin.view")}
+                        </Button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Recent mail of one mailbox */}
+      <Dialog open={!!mailboxDetail} onOpenChange={(open) => !open && setMailboxDetail(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="text-base break-all">{mailboxDetail?.email}</DialogTitle>
+            <DialogDescription className="text-xs">
+              {mailboxDetail &&
+                `${mailboxDetail.domain} · ${t("admin.shortColExpires")} ${formatDateTime(mailboxDetail.expires_at)}`}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1 max-h-[360px] overflow-y-auto">
+            {mailboxDetail && mailboxDetail.emails.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t("admin.shortNoMail")}</p>
+            )}
+            {mailboxDetail?.emails.map((mail) => (
+              <div key={mail.id} className="rounded-md border p-2.5 text-xs space-y-0.5">
+                <p className="font-medium break-all">{mail.subject || t("admin.shortNoSubject")}</p>
+                <p className="text-muted-foreground break-all font-mono">{mail.from_address}</p>
+                <p className="text-muted-foreground">{formatDateTime(mail.received_at)}</p>
+              </div>
+            ))}
+          </div>
+          {mailboxDetail && (
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => deleteMailbox(mailboxDetail.id, mailboxDetail.email)}
+              >
+                <Trash2 className="h-4 w-4 mr-1.5" />
+                {t("admin.delete")}
+              </Button>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+    </div>
+  )
+}

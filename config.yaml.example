@@ -46,6 +46,10 @@ integration:
   # Authorization: Bearer or X-API-Key. Project tokens are creation-only.
   # Generate/rotate it in the admin panel (系统配置 → 全局 API Key).
   api_key: CHANGE_THIS_INTEGRATION_API_KEY
+  # Master switch for programmatic mailbox creation (default true).
+  # false: /api/v1/api/temp-addresses, /api/v1/api/addresses and creation
+  # requests carrying an API key return 403; anonymous web creation still works.
+  allow_creation: true
 
 database:
   url: postgresql://tempmail:CHANGE_THIS_PASSWORD@postgres:5432/tempmail?sslmode=disable
@@ -63,6 +67,9 @@ database:
 # Applied on every request, so the admin panel can change them live. Creation
 # limits are per IP address: several users behind one NAT share the budget, so
 # keep them comfortably above normal interactive use.
+# Counters live in each uvicorn worker: with API_WORKERS=N the aggregate budget
+# can be up to N times these values. The nginx edge limits and the adaptive
+# gate are the global backstops.
 rate_limits:
   address_create_per_minute: 50       # POST /api/v1/addresses
   permanent_create_per_minute: 20     # POST /api/v1/permanent-addresses
@@ -71,6 +78,13 @@ rate_limits:
   setup_per_minute: 5                 # POST /api/v1/setup/complete
   admin_per_minute: 120               # /api/v1/admin/*
   email_read_per_minute: 300          # /api/v1/{token}/* reads & downloads
+
+# Global CPU-aware gate, layered on top of the per-IP limits above.
+# Below start_cpu_percent it adds NO dynamic limit. Above it, three stages
+# start at start, start+5 and start+10 (batch/browser rates in adaptive.py).
+adaptive:
+  enabled: true
+  start_cpu_percent: 80
 
 # NOTE: cors.*, database.pool_size/max_overflow and server.max_message_size_mb
 # are read once when the API starts. Changing them in the admin panel saves the
@@ -84,12 +98,18 @@ server:
 
   # MX abuse limits. Omit a key to keep its default; write 0 to switch that
   # guard off entirely.
-  #   max_connections              - concurrent SMTP sessions      (default 200)
+  #   max_connections              - concurrent SMTP sessions      (default 200;
+  #                                  read at MX startup, changing it needs a
+  #                                  restart)
   #   max_messages_per_hour_per_ip - accepted mail per source IP   (default 300,
   #                                  0 = unlimited; raise this when a large
   #                                  sender pool, e.g. AWS SES, delivers more)
   #   max_mime_parts               - MIME parts per message        (default 100,
   #                                  0 = unlimited)
+  # Messages in DATA are handled in memory, so at most 256 messages of 512 KiB
+  # or less plus 4 larger ones are processed at once; a sender beyond that
+  # queues for up to 10s before it gets a 451. Fixed in mx/session.go, not a
+  # setting.
   max_connections: 200
   max_messages_per_hour_per_ip: 300
   max_mime_parts: 100
@@ -204,6 +224,42 @@ tempmail:
     - security
     - sales
     - contact
+
+# 短期域名临时邮箱模块（独立于上面的短效/长效邮箱）。
+# 域名存在数据库里，由管理后台的「短期域名」页或带 short.domains.manage 权限的
+# API 令牌添加；需要先执行 db/migrations/009_short_domains.sql 和
+# db/migrations/010_short_domain_auto_disable.sql。
+# 这一段是本模块的全部设置，只在「短期域名」页修改。
+shortmail:
+  # 邮箱有效期（小时），到期后邮箱及其邮件被清理
+  address_lifetime_hours: 12
+
+  # 每个域名的 MX 复查间隔（分钟，5-1440）。导入后立即检查一次，整批检查完
+  # 一次性进入队列。MX 不指向本机的域名自动停用，恢复后自动启用；自动停用的
+  # 域名至少每 30 分钟复查一次。域名只在下一次检查时才被看到，所以这个间隔就是
+  # 坏掉的域名最长还会被分配的时间。
+  mx_check_minutes: 480
+
+  # 每个域名每个自然分钟最多被取出（创建邮箱）的次数，1-20
+  takes_per_domain_per_minute: 2
+
+  # 创建接口的每 IP 每分钟请求上限，0 = 不限（真正的限制是上面的队列额度）
+  create_per_minute: 0
+
+  # 取件接口的每 IP 每分钟请求上限，0 = 不限
+  read_per_minute: 300
+
+  # 本模块邮件的总容量上限（MB），超出后删除最早的邮件；0 = 不限。
+  # 不计入 tempmail.max_storage_mb。
+  max_storage_mb: 51200
+
+  # 是否允许网页面板以外的来源创建短期域名邮箱（API 创建总开关）
+  allow_api_creation: true
+
+# 维护模式：开启后前台页面和 API 对访客都返回“服务维护中，暂不可用”（HTTP 503）。
+# 后台、健康检查照常可用，邮件照常接收。也可以在后台“设置”页开关，立即生效。
+maintenance:
+  enabled: false
 
 validation:
   # Check DKIM signatures on incoming mail

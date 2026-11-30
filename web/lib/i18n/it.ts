@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const it: Partial<Dict> = {
-  nav: { about: "Info", privacy: "Privacy", api: "API", permanentMailbox: "Casella permanente", tempMailbox: "Casella temporanea" },
+  nav: { about: "Info", privacy: "Privacy", api: "API", permanentMailbox: "Casella permanente", tempMailbox: "Casella temporanea", shortMailbox: "Casella di dominio corto" },
   home: {
     yourTempEmail: "La tua email temporanea",
     readyDesc: "La tua email temporanea è pronta. Verrà eliminata automaticamente tra {time}.",

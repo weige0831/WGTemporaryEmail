@@ -180,6 +180,90 @@ const USER_ENDPOINTS: Endpoint[] = [
     ],
     curl: 'curl "BASE/api/v1/{token}/emails/{email_id}/attachments/{attachment_id}" -o file.bin',
   },
+
+  // 短期域名临时邮箱模块（独立于上面的短效/长效邮箱接口）
+  { method: "GET", path: "/api/v1/short/status", descKey: "api.descShortStatus", params: [], curl: 'curl "BASE/api/v1/short/status"' },
+  {
+    method: "POST",
+    path: "/api/v1/short/addresses",
+    descKey: "api.descShortCreate",
+    // The body takes nothing: the queue picks the domain.
+    destructive: true,
+    params: [{ name: "X-API-Key", type: "header", placeholder: "optional (temp.create)" }],
+    curl: 'curl -X POST "BASE/api/v1/short/addresses"',
+  },
+  {
+    method: "GET",
+    path: "/api/v1/short/{token}/info",
+    descKey: "api.descShortInfo",
+    params: [{ name: "token", type: "path", placeholder: "token" }],
+    curl: 'curl "BASE/api/v1/short/{token}/info"',
+  },
+  {
+    method: "GET",
+    path: "/api/v1/short/{token}/emails",
+    descKey: "api.descShortList",
+    params: [
+      { name: "token", type: "path", placeholder: "token" },
+      { name: "page", type: "query", placeholder: "page (default 1)" },
+      { name: "per_page", type: "query", placeholder: "per_page (max 100)" },
+      { name: "search", type: "query", placeholder: "search" },
+    ],
+    curl: 'curl "BASE/api/v1/short/{token}/emails"',
+  },
+  {
+    method: "GET",
+    path: "/api/v1/short/{token}/emails/{email_id}",
+    descKey: "api.descShortDetail",
+    params: [
+      { name: "token", type: "path", placeholder: "token" },
+      { name: "email_id", type: "path", placeholder: "email_id" },
+    ],
+    curl: 'curl "BASE/api/v1/short/{token}/emails/{email_id}"',
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/short/{token}/emails/{email_id}",
+    descKey: "api.descShortDeleteMail",
+    destructive: true,
+    params: [
+      { name: "token", type: "path", placeholder: "token" },
+      { name: "email_id", type: "path", placeholder: "email_id" },
+    ],
+    curl: 'curl -X DELETE "BASE/api/v1/short/{token}/emails/{email_id}"',
+  },
+  {
+    method: "DELETE",
+    path: "/api/v1/short/{token}",
+    descKey: "api.descShortDeleteMailbox",
+    destructive: true,
+    params: [{ name: "token", type: "path", placeholder: "token" }],
+    curl: 'curl -X DELETE "BASE/api/v1/short/{token}"',
+  },
+  {
+    method: "POST",
+    path: "/api/v1/short/domains",
+    descKey: "api.descShortDomainsAdd",
+    destructive: true,
+    params: [
+      { name: "X-API-Key", type: "header", placeholder: "scoped API token (short.domains.manage)" },
+      { name: "body", type: "bodyText", placeholder: '{"domains": ["example.com", "example.net"]}' },
+    ],
+    curl: 'curl -X POST "BASE/api/v1/short/domains" -H "X-API-Key: <token>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"domains": ["example.com"]}\'',
+  },
+  {
+    method: "GET",
+    path: "/api/v1/short/domains",
+    descKey: "api.descShortDomainsList",
+    params: [
+      { name: "X-API-Key", type: "header", placeholder: "scoped API token (short.domains.manage)" },
+      { name: "page", type: "query", placeholder: "page (default 1)" },
+      { name: "per_page", type: "query", placeholder: "per_page (max 100)" },
+      { name: "search", type: "query", placeholder: "search" },
+      { name: "status", type: "query", placeholder: "status (ready | pending | mx_failed | disabled)" },
+    ],
+    curl: 'curl -H "X-API-Key: <token>" "BASE/api/v1/short/domains?page=1&per_page=20"',
+  },
 ]
 
 const ADMIN_ENDPOINTS: Endpoint[] = [
@@ -243,6 +327,46 @@ const ADMIN_ENDPOINTS: Endpoint[] = [
     method: "POST", path: "/api/v1/admin/cleanup/run", descKey: "api.descAdminCleanup", destructive: true,
     params: [],
     curl: 'curl -X POST -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/cleanup/run"',
+  },
+  // 短期域名模块
+  { method: "GET", path: "/api/v1/admin/short/stats", descKey: "api.descAdminShortStats", params: [], curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/stats"' },
+  {
+    method: "GET",
+    path: "/api/v1/admin/short/domains",
+    descKey: "api.descAdminShortDomains",
+    params: [
+      { name: "page", type: "query", placeholder: "page (default 1)" },
+      { name: "per_page", type: "query", placeholder: "per_page (max 100)" },
+      { name: "search", type: "query", placeholder: "search" },
+      { name: "status", type: "query", placeholder: "status (ready | pending | mx_failed | disabled)" },
+    ],
+    curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/domains?page=1&per_page=20"',
+  },
+  {
+    method: "POST",
+    path: "/api/v1/admin/short/domains",
+    descKey: "api.descAdminShortDomains",
+    destructive: true,
+    params: [{ name: "body", type: "bodyText", placeholder: '{"domains": ["example.com", "example.net"]}' }],
+    curl: 'curl -X POST -H "Authorization: Bearer <admin.token>" \\\n  -H "Content-Type: application/json" \\\n  -d \'{"domains": ["example.com"]}\' "BASE/api/v1/admin/short/domains"',
+  },
+  {
+    method: "GET",
+    path: "/api/v1/admin/short/addresses",
+    descKey: "api.descAdminShortMailboxes",
+    params: [
+      { name: "search", type: "query", placeholder: "address or domain" },
+      { name: "page", type: "query", placeholder: "page (default 1)" },
+    ],
+    curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/addresses?search=example.com"',
+  },
+  {
+    method: "POST",
+    path: "/api/v1/admin/short/cleanup",
+    descKey: "api.descAdminShortCleanup",
+    destructive: true,
+    params: [],
+    curl: 'curl -X POST -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/cleanup"',
   },
   { method: "GET", path: "/api/v1/admin/tls/status", descKey: "api.descTlsStatus", params: [], curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/tls/status"' },
   {
@@ -420,7 +544,7 @@ export default function ApiDocsPage() {
       const res = await fetch(url, {
         method: ep.method,
         headers,
-        body: ["POST", "PUT"].includes(ep.method) && body ? body : undefined,
+        body: ["POST", "PUT", "PATCH"].includes(ep.method) && body ? body : undefined,
       })
       const contentType = res.headers.get("content-type") || ""
       const isTextual = /json|text|xml|rfc822|html/i.test(contentType)
@@ -592,6 +716,9 @@ export default function ApiDocsPage() {
             </Link>
             <Link href="/" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.tempMailbox")}
+            </Link>
+<Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
+              {t("nav.shortMailbox")}
             </Link>
             <Link href="/mailbox" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.permanentMailbox")}

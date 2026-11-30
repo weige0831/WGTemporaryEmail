@@ -50,6 +50,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     throw new ApiError(401, translate('admin.sessionExpired'))
   }
 
+  // The admin API itself stays open during maintenance; this is for a panel
+  // call that hits a route closed to visitors.
+  if (res.status === 503 && res.headers.get('x-maintenance-mode') === '1') {
+    throw new ApiError(503, translate('maintenance.notice'))
+  }
+
   if (!res.ok) {
     // 4xx 一般是后端返回的具体校验信息（如主机名格式），原样展示更有用；
     // 其余（限流、服务端错误）用本地化文案，避免出现固定中文。
@@ -78,6 +84,21 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
 // ---------- 类型定义（与后端 schemas/admin.py 对应） ----------
 
+// The short-domain module's share of the dashboard's numbers. The dashboard
+// counts those mailboxes like any other; their bytes are listed apart because
+// the module enforces a storage cap of its own.
+export interface ShortDomainShare {
+  addresses_total: number
+  addresses_active: number
+  emails_stored: number
+  unread_emails: number
+  attachments: number
+  emails_24h: number
+  storage_bytes: number
+  attachment_bytes: number
+  max_storage_mb: number
+}
+
 export interface AdminStats {
   domains: string[]
   total_addresses: number
@@ -88,6 +109,7 @@ export interface AdminStats {
   total_attachments: number
   email_size_bytes: number
   attachment_size_bytes: number
+  short_domain?: ShortDomainShare
   max_storage_mb: number
   db_ok: boolean
   uptime_seconds: number
@@ -205,6 +227,7 @@ export interface StatsOverview {
     storage_bytes: number
     attachment_bytes: number
     emails_24h: number
+    short_domain?: ShortDomainShare
     domains: string[]
     disabled_domains: string[]
     private_domains: string[]
@@ -604,3 +627,168 @@ export function formatUptime(seconds: number): string {
 
 // Backwards-compatible alias: the shared formatter is language-neutral.
 export const formatBytesZh = formatBytes
+
+// ---------- 短期域名模块（独立于短效/长效邮箱） ----------
+
+export type ShortDomainStatus = 'ready' | 'pending' | 'mx_failed' | 'disabled'
+
+export interface ShortDomain {
+  id: number
+  domain: string
+  enabled: boolean
+  // Switched off by the automatic MX check, not by the operator; the check
+  // switches it back on once its MX records point here again.
+  auto_disabled: boolean
+  mx_ok: boolean
+  status: ShortDomainStatus
+  mx_records: string
+  check_error: string
+  checked_at: string | null
+  next_check_at: string
+  take_count: number
+  taken_total: number
+  created_at: string
+}
+
+export interface ShortDomainList {
+  items: ShortDomain[]
+  total: number
+  page: number
+  per_page: number
+  has_next: boolean
+}
+
+export interface ShortInvalidDomain {
+  domain: string
+  reason: string
+}
+
+export interface ShortAddResult {
+  added: number
+  duplicates: number
+  limited: number
+  invalid: ShortInvalidDomain[]
+  invalid_count: number
+}
+
+export interface ShortStats {
+  domains_total: number
+  domains_ready: number
+  domains_pending: number
+  domains_mx_failed: number
+  domains_disabled: number
+  takes_limit: number
+  takes_used: number
+  takes_capacity: number
+  mailboxes_active: number
+  emails_last_hour: number
+  address_lifetime_hours: number
+  mx_check_minutes: number
+}
+
+export interface ShortMailbox {
+  id: string
+  email: string
+  domain: string
+  created_at: string
+  expires_at: string
+  email_count: number
+}
+
+export interface ShortMailboxList {
+  items: ShortMailbox[]
+  total: number
+  page: number
+  per_page: number
+  has_next: boolean
+}
+
+export interface ShortBatchResult {
+  action: 'enable' | 'disable' | 'delete' | 'check'
+  affected: number
+  affected_mailboxes: number
+}
+
+export interface ShortCleanupResult {
+  mailboxes_deleted: number
+  emails_deleted_over_storage: number
+}
+
+/** Defaults of the `shortmail` config section, for a config that predates it. */
+export const SHORT_SETTINGS_DEFAULTS = {
+  address_lifetime_hours: 12,
+  mx_check_minutes: 480,
+  takes_per_domain_per_minute: 2,
+  create_per_minute: 0,
+  read_per_minute: 300,
+  max_storage_mb: 51200,
+  allow_api_creation: true,
+}
+
+const SHORT_ROOT = '/api/v1/admin/short'
+
+export const shortAdminApi = {
+  stats(): Promise<ShortStats> {
+    return request(SHORT_ROOT + '/stats')
+  },
+
+  listDomains(params: { page?: number; per_page?: number; search?: string; status?: string } = {}): Promise<ShortDomainList> {
+    const query = new URLSearchParams()
+    if (params.page) query.set('page', params.page.toString())
+    if (params.per_page) query.set('per_page', params.per_page.toString())
+    if (params.search) query.set('search', params.search)
+    if (params.status) query.set('status', params.status)
+    return request(`${SHORT_ROOT}/domains?${query}`)
+  },
+
+  addDomains(domains: string[]): Promise<ShortAddResult> {
+    return request(SHORT_ROOT + '/domains', { method: 'POST', body: JSON.stringify({ domains }) })
+  },
+
+  setDomainEnabled(id: number, enabled: boolean): Promise<ShortDomain> {
+    return request(`${SHORT_ROOT}/domains/${id}`, { method: 'PATCH', body: JSON.stringify({ enabled }) })
+  },
+
+  // Without ids every enabled domain is checked.
+  checkDomains(ids?: number[]): Promise<{ scheduled: number }> {
+    return request(`${SHORT_ROOT}/domains/check`, { method: 'POST', body: JSON.stringify(ids ? { ids } : {}) })
+  },
+
+  batch(ids: number[], action: ShortBatchResult['action']): Promise<ShortBatchResult> {
+    return request(`${SHORT_ROOT}/domains/batch`, { method: 'POST', body: JSON.stringify({ ids, action }) })
+  },
+
+  deleteDomain(id: number): Promise<{ removed: boolean; affected_mailboxes: number }> {
+    return request(`${SHORT_ROOT}/domains/${id}`, { method: 'DELETE' })
+  },
+
+  cleanup(): Promise<ShortCleanupResult> {
+    return request(SHORT_ROOT + '/cleanup', { method: 'POST' })
+  },
+
+  listMailboxes(params: { page?: number; per_page?: number; search?: string } = {}): Promise<ShortMailboxList> {
+    const query = new URLSearchParams()
+    if (params.page) query.set('page', params.page.toString())
+    if (params.per_page) query.set('per_page', params.per_page.toString())
+    if (params.search) query.set('search', params.search)
+    return request(`${SHORT_ROOT}/addresses?${query}`)
+  },
+
+  getMailbox(id: string): Promise<AdminShortMailboxDetail> {
+    return request(`${SHORT_ROOT}/addresses/${id}`)
+  },
+
+  deleteMailbox(id: number | string): Promise<void> {
+    return request(`${SHORT_ROOT}/addresses/${id}`, { method: 'DELETE' })
+  },
+}
+
+export interface AdminShortMailboxDetail extends ShortMailbox {
+  emails: {
+    id: string
+    subject: string | null
+    from_address: string
+    received_at: string
+    is_read: boolean
+  }[]
+}

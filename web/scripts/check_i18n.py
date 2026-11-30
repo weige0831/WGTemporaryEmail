@@ -54,9 +54,10 @@ DEVANAGARI = re.compile("[\u0900-\u097f]")
 CYRILLIC = re.compile("[\u0400-\u04ff]")
 
 # Strings that are identical in several languages by design, not because a
-# block was copied: Spanish and Portuguese share these TLS terms, and
-# "Panel HTTPS: https://{host}" reads the same in en/es/de/tr/id.
-SAME_BY_DESIGN = {"tlsTitle", "tlsIssueBtn", "httpsUrl", "scopePermanentCreateHint"}
+# block was copied: Spanish and Portuguese share these TLS terms,
+# "Panel HTTPS: https://{host}" reads the same in en/es/de/tr/id, and the
+# scope hints are endpoint paths.
+SAME_BY_DESIGN = {"tlsTitle", "tlsIssueBtn", "httpsUrl", "scopePermanentCreateHint", "scopeShortDomainsHint"}
 
 
 def parse_blocks(path, langs):

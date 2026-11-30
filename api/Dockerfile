@@ -54,4 +54,7 @@ USER tempmail
 # API_HOST can be overridden via environment variable (defaults to 0.0.0.0 in container).
 # Access logging is off: mailbox tokens are part of the request path, and nginx
 # already logs every request with that segment redacted.
+# uvicorn's worker health check stays at its default (a worker whose answer is
+# more than 5 s late is replaced): a healthy worker answers in milliseconds
+# however busy it is, its answer thread runs apart from the request threads.
 CMD ["sh", "-c", "uvicorn app.main:app --host ${API_HOST:-0.0.0.0} --port 8000 --workers ${API_WORKERS:-1} --no-access-log"]

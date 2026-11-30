@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const ko: Partial<Dict> = {
-  nav: { about: "소개", privacy: "개인정보", api: "API", permanentMailbox: "영구 메일함", tempMailbox: "임시 메일함" },
+  nav: { about: "소개", privacy: "개인정보", api: "API", permanentMailbox: "영구 메일함", tempMailbox: "임시 메일함", shortMailbox: "단기 도메인 메일함" },
   home: {
     yourTempEmail: "내 임시 이메일",
     readyDesc: "임시 이메일이 준비되었습니다. {time} 후 자동 삭제됩니다.",

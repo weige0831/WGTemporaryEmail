@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const zhTW: Partial<Dict> = {
-  nav: { about: "關於", privacy: "隱私", api: "API", permanentMailbox: "長效信箱", tempMailbox: "臨時信箱" },
+  nav: { about: "關於", privacy: "隱私", api: "API", permanentMailbox: "長效信箱", tempMailbox: "臨時信箱", shortMailbox: "短期網域信箱" },
   home: {
     yourTempEmail: "你的臨時信箱",
     readyDesc: "你的臨時信箱已就緒，將在 {time} 後自動刪除。",

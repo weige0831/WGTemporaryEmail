@@ -13,6 +13,23 @@ import (
 // mockSessionDB implements SessionDB interface for testing
 type mockSessionDB struct {
 	addresses map[string]bool
+	// Short-domain module: its active domains and the mailboxes that exist
+	// in short_addresses. A nil map means "not a short domain".
+	shortDomains   map[string]bool
+	shortAddresses map[string]bool
+	// What a DATA command stored, in recipient order.
+	stored []storedEmail
+	// RefreshShortDomains calls, and what a call should make visible (a test
+	// uses it to play the poller). refreshErr makes the call fail.
+	refreshes  int
+	onRefresh  func()
+	refreshErr error
+}
+
+// storedEmail is one call to StoreEmail / StoreShortEmail.
+type storedEmail struct {
+	to    string
+	short bool
 }
 
 func (m *mockSessionDB) AddressExists(email string) (bool, error) {
@@ -20,7 +37,29 @@ func (m *mockSessionDB) AddressExists(email string) (bool, error) {
 }
 
 func (m *mockSessionDB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
-	return nil // Not used in these tests
+	m.stored = append(m.stored, storedEmail{to: email.ToAddr})
+	return nil
+}
+
+func (m *mockSessionDB) ShortDomainActive(domain string) bool {
+	return m.shortDomains[strings.ToLower(domain)]
+}
+
+func (m *mockSessionDB) ShortAddressExists(email string) (bool, error) {
+	return m.shortAddresses[strings.ToLower(email)], nil
+}
+
+func (m *mockSessionDB) StoreShortEmail(email *EmailData, attachments []AttachmentData) error {
+	m.stored = append(m.stored, storedEmail{to: email.ToAddr, short: true})
+	return nil
+}
+
+func (m *mockSessionDB) RefreshShortDomains() error {
+	m.refreshes++
+	if m.onRefresh != nil {
+		m.onRefresh()
+	}
+	return m.refreshErr
 }
 
 func TestGetClientIP(t *testing.T) {
@@ -341,8 +380,9 @@ func TestSessionRcpt(t *testing.T) {
 
 func TestSessionReset(t *testing.T) {
 	s := &Session{
-		from: "sender@example.com",
-		to:   []string{"recipient1@test.com", "recipient2@test.com"},
+		from:      "sender@example.com",
+		to:        []string{"recipient1@test.com", "recipient2@test.com"},
+		rcptTries: 42,
 	}
 
 	s.Reset()
@@ -353,6 +393,11 @@ func TestSessionReset(t *testing.T) {
 
 	if s.to != nil {
 		t.Errorf("Reset() didn't clear recipients, got %v", s.to)
+	}
+
+	// RSET must not refill the per-connection RCPT/DB-lookup budget.
+	if s.rcptTries != 42 {
+		t.Errorf("Reset() reset rcptTries to %d; the per-connection budget must survive RSET", s.rcptTries)
 	}
 }
 
@@ -502,5 +547,105 @@ func TestZeroMIMEPartsLimitMeansUnlimited(t *testing.T) {
 	err := s.Data(strings.NewReader("Subject: x\r\n\r\nhello\r\n-- \r\nsignature\r\n"))
 	if err != nil {
 		t.Fatalf("zero max_mime_parts must mean unlimited, got %v", err)
+	}
+}
+
+func fillSlots(slots chan struct{}) {
+	for {
+		select {
+		case slots <- struct{}{}:
+		default:
+			return
+		}
+	}
+}
+
+func drainSlots(slots chan struct{}) {
+	for {
+		select {
+		case <-slots:
+		default:
+			return
+		}
+	}
+}
+
+func shortDataQueueWait(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := dataQueueWait
+	dataQueueWait = d
+	t.Cleanup(func() { dataQueueWait = old })
+}
+
+// dataSession returns a session with one accepted recipient and a 10 MB limit.
+func dataSession() *Session {
+	cfg := &Config{}
+	cfg.Server.MaxMsgSizeMB = 10
+	s := NewSession("127.0.0.1:12345", "client.example.com", cfg, &mockSessionDB{}, nil, nil)
+	s.from = "sender@example.com"
+	s.to = []string{"test@example.com"}
+	return s
+}
+
+func TestDataQueueRefusesOnlyAfterWaiting(t *testing.T) {
+	shortDataQueueWait(t, 80*time.Millisecond)
+	fillSlots(dataParseSlots)
+	t.Cleanup(func() { drainSlots(dataParseSlots) })
+
+	start := time.Now()
+	err := dataSession().Data(strings.NewReader("Subject: x\r\n\r\nbody\r\n"))
+	se, ok := err.(*smtp.SMTPError)
+	if !ok || se.Code != 451 {
+		t.Fatalf("a full pool must answer 451, got %#v", err)
+	}
+	if waited := time.Since(start); waited < 80*time.Millisecond {
+		t.Fatalf("sender was refused after %v instead of waiting dataQueueWait", waited)
+	}
+}
+
+func TestDataQueueServesSenderWhenSlotFrees(t *testing.T) {
+	shortDataQueueWait(t, 5*time.Second)
+	fillSlots(dataParseSlots)
+	t.Cleanup(func() { drainSlots(dataParseSlots) })
+
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		<-dataParseSlots
+	}()
+
+	if err := dataSession().Data(strings.NewReader("Subject: x\r\n\r\nbody\r\n")); err != nil {
+		t.Fatalf("queued sender must be served once a slot frees up, got %v", err)
+	}
+}
+
+func TestLargeMessageNeedsLargeSlot(t *testing.T) {
+	shortDataQueueWait(t, 80*time.Millisecond)
+	fillSlots(largeDataSlots)
+	t.Cleanup(func() { drainSlots(largeDataSlots) })
+
+	// Up to the threshold a message is covered by its small-message slot.
+	below := "Subject: x\r\n\r\n" + strings.Repeat("a", int(largeMessageBytes)-64) + "\r\n"
+	if err := dataSession().Data(strings.NewReader(below)); err != nil {
+		t.Fatalf("message below %d bytes must not need a large slot, got %v", largeMessageBytes, err)
+	}
+
+	above := below + strings.Repeat("b", 1024)
+	err := dataSession().Data(strings.NewReader(above))
+	se, ok := err.(*smtp.SMTPError)
+	if !ok || se.Code != 451 {
+		t.Fatalf("message above %d bytes must need a large slot, got %#v", largeMessageBytes, err)
+	}
+}
+
+func TestLargeMessageReleasesBothSlots(t *testing.T) {
+	msg := "Subject: x\r\n\r\n" + strings.Repeat("a", int(largeMessageBytes)+4096) + "\r\n"
+	if err := dataSession().Data(strings.NewReader(msg)); err != nil {
+		t.Fatalf("large message must be stored while a large slot is free, got %v", err)
+	}
+	if n := len(largeDataSlots); n != 0 {
+		t.Fatalf("large slot leaked: %d still held", n)
+	}
+	if n := len(dataParseSlots); n != 0 {
+		t.Fatalf("small slot leaked: %d still held", n)
 	}
 }

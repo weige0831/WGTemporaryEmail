@@ -12,6 +12,7 @@ by the background cleanup loop.
 """
 
 from fastapi import APIRouter, Depends, Header, HTTPException
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from datetime import datetime
 from typing import Optional
@@ -72,10 +73,24 @@ def _create_permanent_address(
 
     existing = db.query(Address).filter(Address.email == email).first()
     if existing:
-        # 释放已过期的临时地址占用的名称
+        # 释放已过期的临时地址占用的名称。 Use a conditional bulk DELETE
+        # rather than ORM delete: a concurrent cleanup/reuse request may have
+        # removed the row between the SELECT and this point, and deleting a
+        # stale instance would raise StaleDataError (HTTP 500).
         if existing.address_type == 'temp' and existing.is_expired():
-            db.delete(existing)
+            deleted = (
+                db.query(Address)
+                .filter(
+                    Address.id == existing.id,
+                    Address.address_type == 'temp',
+                    Address.expires_at.isnot(None),
+                    Address.expires_at < datetime.utcnow(),
+                )
+                .delete(synchronize_session=False)
+            )
             db.commit()
+            if not deleted:
+                raise HTTPException(status_code=409, detail=f"邮箱地址 '{email}' 已被占用")
         else:
             raise HTTPException(status_code=409, detail=f"邮箱地址 '{email}' 已被占用")
 
@@ -90,7 +105,14 @@ def _create_permanent_address(
         expires_at=None,
     )
     db.add(address)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        # Two simultaneous creations for the same custom name: the unique
+        # index decides the winner, and the loser gets the normal conflict
+        # response instead of an unhandled 500.
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f"邮箱地址 '{email}' 已被占用")
 
     # Long-term mailboxes are created deliberately and never auto-expire, so
     # their creation count is the interesting one for the statistics panel.
@@ -99,10 +121,16 @@ def _create_permanent_address(
     return address
 
 
+def _is_web_client(value: Optional[str]) -> bool:
+    """Marker added only by the bundled web panel (not a cryptographic boundary)."""
+    return (value or "").strip().lower() in ("1", "web", "true")
+
+
 @router.post('/permanent-addresses', response_model=PermanentAddressResponse)
 def create_permanent_address_public(
     request: PermanentAddressCreate,
     x_api_key: Optional[str] = Header(None),
+    x_web_client: Optional[str] = Header(None),
     db: Session = Depends(get_db),
     _: None = Depends(public_create_rate_limit),
 ):
@@ -113,7 +141,19 @@ def create_permanent_address_public(
     """
     identity = resolve_token(db, x_api_key)
     if identity is not None:
+        if not settings.ALLOW_API_CREATION:
+            raise HTTPException(
+                status_code=403,
+                detail='API mailbox creation is disabled (integration.allow_creation)',
+            )
         require_scope(identity, SCOPE_PERMANENT_CREATE)
+
+    if not settings.ALLOW_API_CREATION and not _is_web_client(x_web_client):
+        raise HTTPException(
+            status_code=403,
+            detail='Mailbox creation is only available from the web panel',
+        )
+
     return _create_permanent_address(request, db, allow_private=identity is not None)
 
 
@@ -129,6 +169,11 @@ def create_permanent_address_api(
     Requires an X-API-Key with the `permanent.create` scope. Both the global
     API key and scoped project tokens are accepted.
     """
+    if not settings.ALLOW_API_CREATION:
+        raise HTTPException(
+            status_code=403,
+            detail='API mailbox creation is disabled (integration.allow_creation)',
+        )
     identity = resolve_token(db, x_api_key, required=True)
     require_scope(identity, SCOPE_PERMANENT_CREATE)
     return _create_permanent_address(request, db, allow_private=True)

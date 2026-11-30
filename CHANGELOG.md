@@ -4,6 +4,369 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.17] - 2026-11-28
+
+### Added
+
+- **Maintenance mode.** A switch on the settings page of the admin panel
+  (`maintenance.enabled` in config.yaml) closes the site for visitors without
+  stopping anything:
+  - Every page answers with a maintenance notice (HTTP 503, `Retry-After`),
+    in the visitor's language when it is one of the sixteen of the panel and
+    in Chinese and English otherwise. nginx looks for a flag file on each
+    request, so the pages follow the switch at once and need no reload.
+  - Every API request of a visitor answers 503 with
+    `{"detail": {"code": "maintenance", ...}}`; a page that was already open
+    shows the notice in its own words instead of a generic error.
+  - The admin panel, the health checks and the setup wizard stay available,
+    so the mode can always be switched off again; `/api/v1/health` reports
+    `"maintenance": true` while it is on. The admin panel shows a banner on
+    every page for as long as the site is closed.
+  - The MX keeps accepting mail: nothing is lost while the site is closed.
+
+### Changed
+
+- **Short-domain mail gets ten times the room by default**:
+  `shortmail.max_storage_mb` now defaults to 51200 MB (50 GB) instead of
+  5120 MB. On a busy pool the old cap was reached within hours, and the
+  hourly trim then deleted the oldest mail long before its mailbox expired
+  (35,362 emails in one hour; the oldest mail left was 7 hours old while
+  mailboxes live 12). An installation that sets the value keeps what it sets.
+
+## [1.6.16] - 2026-11-27
+
+### Changed
+
+- **The short-domain MX check now switches domains off and on by itself.**
+  Before, a domain whose MX records stopped pointing at this server was only
+  taken out of the queue while its switch stayed on: the page showed it as
+  "MX wrong" with nothing switched off.
+  - A check that gets a clear answer and the records do not point here
+    switches the domain off. The page lists it as "MX wrong", switched off
+    automatically, with the reason; "MX wrong" in the counts means these
+    domains and "Disabled" only what the operator switched off.
+  - A domain switched off this way is looked at again at least every 30
+    minutes, and switched back on by the check once its records point here
+    again. A lookup that gets no answer at all (resolver timeout, SERVFAIL)
+    changes nothing, so a resolver hiccup can neither switch a working domain
+    off nor leave a broken one on.
+  - The operator's switch wins: a domain switched off by hand is never
+    checked and never switched back on by the check. Switching one on by hand
+    sends it through the check first, and one whose MX still does not point
+    here is switched off again at once.
+  - "Check now" also covers the domains the check switched off.
+  - New migration `010_short_domain_auto_disable.sql` adds one column (no
+    table rewrite) and marks the domains that the earlier check had left on
+    with a wrong MX, so they are switched back on once fixed. Domains the
+    operator had switched off stay off. Apply it before the new images.
+  - The interval still decides how long a broken domain goes unnoticed: a
+    domain is only examined at its next check, so with the default of 480
+    minutes it can stay in use for up to 8 hours. The settings card now says
+    so.
+
+### Fixed
+
+- **API workers no longer crash about once an hour under load.** On the
+  busier stack a worker of the API died about every hour under a sustained
+  load: uvicorn logged "Child process died", started a new worker, and the
+  requests in flight on the old one were lost. Every death came within a
+  second of that worker's periodic stack dump (`FAULTHANDLER_SECONDS`, every
+  5 minutes), and a monitor on the host saw the worker's health-answer thread
+  working normally until half a second before it was gone. The dump in the
+  log of the dying worker stops in the middle of a stack.
+  - Cause: `faulthandler.dump_traceback_later()`. Its timer thread walks the
+    stacks of the other threads while they keep running, without the GIL. On
+    a frame that is changing at that moment it segfaults, and because that
+    thread has every signal blocked the kernel ends the process without a
+    word. Reproduced in an isolated container from the production image: with
+    twelve busy threads and a dump every 0.1 s the process died with a
+    segmentation fault after 16 s; the same workload with the dump taken by
+    `faulthandler.dump_traceback()` from an ordinary thread survived
+    thousands of dumps.
+  - The dump is now taken that way. It stops the other threads for the moment
+    of the dump, so the output is complete and no longer interleaved, and it
+    is introduced by a line naming the process.
+  - The worker health-check timeout is back at uvicorn's default of 5 s. The
+    30 s of 1.6.15 rested on a wrong reading of these deaths: no worker was
+    ever late with its answer.
+- **A long MX check pass could never write its results.** The pass read the
+  due domains, looked every one of them up (minutes for a pool of thousands)
+  and then wrote all results - in one database transaction that sat idle
+  meanwhile. PostgreSQL ends such a session after `idle_in_transaction_session_timeout`
+  (60 s in this project's compose file), so any pass longer than that failed,
+  and since the domains stayed due it started over a minute later, for good:
+  a large import, or "check now" on a large pool, was never checked. Seen
+  with "check now" on a pool of 12,248 domains, where the pass took 155 s.
+  The read transaction now ends before the lookups begin.
+
+## [1.6.15] - 2026-11-27
+
+### Changed
+
+- **The dashboard counts short-domain mailboxes** (at the operator's
+  request; everything else about the module stays apart).
+  - Live numbers - addresses total and active, mail stored, unread, mail of
+    the last 24 hours - are the sum of both kinds of mailbox. The dashboard
+    shows the module's share next to them ("incl. short-domain N").
+  - The daily counters behind the window statistics are fed by the module
+    too: creation by the API, delivery by the MX, removal by the module's
+    cleanup and storage trim.
+  - The module's bytes are listed apart from the regular storage, each with
+    its own cap, because the two caps are enforced separately.
+  - Before this release the module's creation and delivery were not counted;
+    the window statistics include them from this release on. Mailboxes and
+    mail that still existed at the time of the upgrade were added to that
+    day's counters.
+- **Every language now has every string.** The dashboard, the rate-limit
+  page, the API documentation and the short-domain pages fell back to English
+  in thirteen languages (219 strings each; the API documentation of the
+  module in Traditional Chinese too). All sixteen dictionaries now cover all
+  840 keys with matching placeholders.
+- **Access log**: the last field is now the request time in seconds, so the
+  latency of real traffic can be read from the log without probing.
+
+### Fixed
+
+- **Worker health-check timeout raised to 30 s** (`UVICORN_WORKER_HEALTHCHECK`),
+  on the suspicion that uvicorn's ping watchdog replaced healthy workers that
+  were late with an answer under a sustained load of about 10,000 requests a
+  minute. That reading was wrong - the workers crashed, see 1.6.16 - and the
+  timeout is back at its default there.
+
+## [1.6.14] - 2026-11-27
+
+### Fixed
+
+- **A burst of requests could deadlock an API worker.** Seen with a busy
+  short-domain pool: at minute starts the service froze for up to minutes,
+  answered 500, and uvicorn eventually replaced the worker. A database
+  request takes a worker thread three times - to open its session, to run
+  the endpoint and to serialise its response - and keeps its pooled
+  connection from the second until its session is closed after the response.
+  anyio hands the threads out first come, first served, so under a burst all
+  40 threads were soon held by requests waiting for a connection, while every
+  connection belonged to an answered request waiting for a thread to
+  serialise its response. Nothing moved until the pool timeout took the
+  waiting threads away ten seconds later, failing those requests; with a
+  long queue this repeated for minutes.
+  - The API now admits at most `min(32, database.pool_size +
+    database.max_overflow)` requests per worker process into the
+    application: fewer requests inside than threads and than connections, so
+    an answered request always finds a thread and hands its connection back
+    at once. Further requests wait as suspended tasks - no thread, no
+    connection - for up to 10 s and then get 503 + `Retry-After: 1`.
+  - `/api/v1/live`, `/api/v1/health` and `/api/v1/setup/status` are never
+    held, so probes keep answering while the service is saturated.
+  - In a local reproduction (800 requests at once against one worker) all
+    9 bursts froze the unfixed service for over 60 s; with the limit 15 of 15
+    bursts finished in 1-2.6 s without an error.
+- **An exhausted connection pool is a 503 + `Retry-After: 1`** with a single
+  log line. It used to be a 500 whose full traceback was printed for every
+  waiting request; under load the printing alone kept the workers busy and
+  wrote about a megabyte of logs per second.
+
+### Note for operators
+
+- The limits apply per worker process. On a host that runs both stacks, give
+  the busy one room: the API container of a busy instance went past 1 GB and
+  thrashed in swap at `API_MEM_LIMIT=1g` (`.env.example` now suggests 3g for
+  an 8 GB host). This release changes no limits by itself.
+
+## [1.6.13] - 2026-11-26
+
+### Added
+
+- **Short-domain mailboxes** (独立于短效/长效邮箱的短期域名模块): a domain
+  pool that lives in the database and can hold thousands of domains. Mailboxes
+  are created from a queue that never lets the caller pick a domain, and each
+  domain is handed out at most `shortmail.takes_per_domain_per_minute` times
+  per natural minute (default 2). Mailboxes live
+  `shortmail.address_lifetime_hours` (default 12).
+  - Domains are added in bulk (up to 5,000 per request) from the new admin
+    page `/admin/short-domains` or through `POST /api/v1/short/domains` with
+    an API token carrying the new `short.domains.manage` scope.
+  - Every domain's MX is checked automatically every
+    `shortmail.mx_check_minutes` (default 480 minutes). A domain whose MX records do
+    not all point at this server is taken out of the queue and put back once
+    they do; a lookup that gets no answer keeps the current state. A domain
+    the operator switched off is never switched back on by the check.
+  - API: `POST /api/v1/short/addresses` (429 + `Retry-After` when the quota of
+    the current minute is used up, 503 when no domain is ready) and mail
+    access under `/api/v1/short/{token}/...`; web page `/short`.
+  - The MX routes recipients on these domains to the module's own tables. A
+    domain that is not in the pool takes exactly the code path it took
+    before; there is no extra database query for regular mail. The MX polls
+    the pool every 5 s and, when mail arrives for a pool domain it has not
+    seen yet, re-reads it at once (at most once per 2 s) instead of bouncing
+    the sender - also for a pool domain that a wildcard in `domains` already
+    covers.
+  - An import is checked about a second after it lands, and the whole batch
+    enters the pool together once every domain of it has been checked.
+  - Requires `db/migrations/009_short_domains.sql`. Until it is applied the
+    module's endpoints answer 503 with the migration name and the rest of the
+    service is unaffected.
+- **Access log**: the redaction rule now also covers the short-domain mailbox
+  tokens (`/api/v1/short/<token>/...`), so they never reach the access log.
+
+## [1.6.12] - 2026-11-25
+
+### Fixed
+
+- **Attachment header hardening**: control bytes (NUL, CR/LF and other C0
+  controls) are stripped from attacker-supplied attachment filenames before
+  building `Content-Disposition`. This prevents a malformed header from
+  turning a download into a 500 and removes a header-injection edge case.
+- **Config write atomicity**: the full YAML document is serialized before
+  `config.yaml` is truncated, so a serialization error can no longer leave a
+  half-written configuration behind; a corrupt live file is never copied over
+  the last known-good `.bak`.
+- **Cross-worker config mutations**: admin config read-modify-write operations
+  (domains, secrets, general settings) now hold a process-shared lock. Two
+  workers/tabs saving at once can no longer silently discard a token/API-key
+  rotation or re-add a removed domain.
+- **Startup configuration recovery**: when `config.yaml` was empty/corrupt at
+  import time and `.bak` restored it, settings are reloaded before serving.
+- **nginx config hostname validation**: `write_web_config()` ignores an
+  invalid `web.hostname` instead of publishing a malformed value into
+  nginx's `server_name`/redirect configuration (the admin and setup
+  validators already enforce the same pattern).
+- **API/MX race handling**: permanent-mailbox creation, expired-name reuse and
+  concurrent email deletion now return 409/404 instead of an unhandled 500.
+- **MX per-connection RCPT budget**: `RSET` no longer refills the RCPT/DB
+  lookup budget; one unauthenticated connection can no longer generate
+  unbounded database queries.
+- **MX per-IP table eviction**: a full table evicts its oldest entry instead of
+  resetting every sender's quota (which made the limit ineffective).
+- **MX MIME-part cap**: the part limit is only applied to messages whose
+  headers declare `multipart/*`; plain-text mail containing many `--` lines is
+  no longer rejected as "too many MIME parts".
+- **MX DATA admission**: the concurrency gate around message handling used to
+  allow six messages and refuse a sender after a five-second wait with a 451.
+  Under a burst from a large sender (SES delivering at 500-1000 mails/min) that
+  refused a large share of the mail, and the sender only retried minutes later.
+  Up to 256 messages of 512 KiB or less plus four larger ones are now handled
+  at once, and a sender beyond that queues for ten seconds before getting a
+  451. Memory stays bounded by the separate small pool for large messages.
+- **Web access log and graceful stop**: the entrypoint started nginx as a
+  daemon. On every reload nginx reopens its logs against its own stdout, which
+  is `/dev/null` in daemon mode, and the access log is a `/dev/stdout` symlink,
+  so the token-redacted access log vanished from `docker logs` after the first
+  certificate or config reload. nginx now runs in the foreground as a child of
+  the entrypoint, which also makes `docker stop` a graceful shutdown instead of
+  a SIGKILL after the ten-second timeout (the image's stop signal is SIGQUIT).
+  A crashed nginx now ends the container so the restart policy brings it back.
+- **Truthful restart hints**: changing `server.max_connections` or
+  `validation.check_*` now reports that the MX needs a restart (the listener
+  and validator are built at startup).
+- **Docs CSP**: `/docs` and `/redoc` use a narrowly relaxed CSP that permits
+  the Swagger/ReDoc CDN assets; other pages keep the strict policy.
+- **Redirect hardening**: HTTP→HTTPS and restricted-host redirects use the
+  validated panel hostname instead of reflecting an arbitrary `Host` header;
+  restricted-host redirects use HTTP when no trusted TLS certificate is being
+  served.
+- **Access-log redaction**: bare mailbox-token URLs followed by a query string
+  and percent-encoded token forms are now redacted too.
+- **Catch-all cache/admin headers**: API responses through the IP/alternate
+  host get `Cache-Control: no-store`, and `/admin` keeps its noindex/no-store
+  policy.
+- **Frontend fixes**: the API test page sends PATCH bodies, the token-copy
+  button uses the insecure-origin fallback, and the domain banner keeps the
+  current HTTP/HTTPS scheme.
+
+### Changed
+
+- Documented that the in-process per-IP limiter keeps counters **per uvicorn
+  worker**; the aggregate budget can therefore be up to `API_WORKERS` times a
+  configured value. The nginx edge limits and the CPU-aware gate remain the
+  global backstops. No behavior changed.
+- Added regression tests for `integration.allow_creation=false`: direct and
+  API-key creation are rejected while the bundled web marker still works.
+
+## [1.6.11] - 2026-11-24
+
+### Changed
+
+- **Web-only creation mode**: with `integration.allow_creation=false`, the
+  public creation endpoints now also reject direct API/Swagger calls. The
+  bundled web panel sends an `X-Web-Client: 1` marker and remains able to create
+  mailboxes; requests carrying an API key are still rejected. The marker is a
+  UX/API-boundary control, not a cryptographic boundary (the static frontend
+  code is public).
+
+## [1.6.10] - 2026-11-24
+
+### Added
+
+- **API creation master switch**: `integration.allow_creation` (default true)
+  controls programmatic mailbox creation. When false, `/api/v1/api/temp-addresses`,
+  `/api/v1/api/addresses` and creation requests carrying an API key return 403;
+  anonymous web creation remains available. Editable from 系统配置 → 集成 API Key.
+
+## [1.6.9] - 2026-11-24
+
+### Added
+
+- **Dynamic-limit switch and start threshold**: the rate-limit page can now
+  enable/disable the CPU-aware global gate and set its start threshold (default
+  80%). Below the threshold the gate adds **no dynamic limit**; the per-IP and
+  edge limits still apply. Above it, three stages start at the threshold, +5
+  and +10 with light/medium/strict batch and browser lanes.
+- **Live configuration**: `adaptive.enabled` and `adaptive.start_cpu_percent`
+  are hot-reloaded by every API worker; no restart is needed.
+- **Edge-limit toggle**: `EDGE_LIMITS_ENABLED=false` removes the nginx
+  per-IP `limit_req`/`limit_conn` directives for port-mapped deployments where
+  every client shares the ingress IP. The shipped default remains `true`, so a
+  normal public host is unchanged.
+
+### Changed
+
+- The dynamic gate now begins at **80% CPU** instead of 65%; the previous
+  65–80% elevated stage is gone. API creation is therefore not subject to the
+  global dynamic gate while CPU is below 80%.
+
+## [1.6.8] - 2026-11-24
+
+### Added
+
+- **Dedicated rate-limit page**: `/admin/rate-limits` separates the six per-IP
+  limits from the general configuration so they can be tuned without scrolling
+  through every setting.
+- **Complete editable configuration**: the admin config page now exposes MX
+  concurrency/abuse limits (`max_connections`, `max_messages_per_hour_per_ip`,
+  `max_mime_parts`), permanent-mailbox retention/cap, reserved usernames,
+  address format (read-only, random only), and the full CORS method/header/
+  credentials controls.
+- **High-spec edge limits**: nginx per-IP backstops are now 600/min general,
+  120/min strict/admin, 600/min creation and 60 concurrent API connections;
+  the API's CPU-aware adaptive gate remains the primary overload protection.
+
+### Changed
+
+- **Dashboard hierarchy**: the four live metrics (active addresses, 24h mail,
+  stored mail, permanent mailboxes) are now large primary cards; the selected
+  window moved next to window statistics, and server/service health sits in a
+  compact sidebar.
+- **Configuration layout**: the masked raw-config preview was removed. Settings
+  are now a full-width, sectioned form (mail/capacity, usernames, validation,
+  panel/access, database, CORS, TLS, tokens, rate-limit link) with one save
+  action in the header and footer.
+- **Configurable DB connection ceiling**: `DB_MAX_CONNECTIONS` now drives both
+  the PostgreSQL `max_connections` setting and the admin pool-budget check. The
+  high-spec NAT deployment uses 200 with a 3 GiB PostgreSQL memory limit; the
+  small production host keeps 100.
+- **8 vCPU / 8 GiB resource profile**: compose settings are env-driven, so a
+  large host can set `PG_SHARED_BUFFERS=1GB`, `PG_EFFECTIVE_CACHE_SIZE=3GB`,
+  `PG_WORK_MEM=8MB`, `API_WORKERS=4`, 18/18 per-worker pools, a 300-connection
+  MX and larger Nginx edge buckets without changing the small-host defaults.
+
+### Fixed
+
+- `permanent_email_retention_days` and `max_permanent_addresses` now accept 0
+  from the admin API (0 = keep forever / unlimited, matching the runtime
+  semantics and documentation).
+- CORS credentials combined with a wildcard origin is rejected instead of being
+  silently disabled at runtime.
+
 ## [1.6.7] - 2026-11-24
 
 ### Performance

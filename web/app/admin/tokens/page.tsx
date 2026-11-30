@@ -13,9 +13,18 @@ import {
   type ApiTokenSummary,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
+import { copyToClipboard } from "@/lib/utils"
 
 const SCOPE_TEMP = "temp.create"
 const SCOPE_PERMANENT = "permanent.create"
+const SCOPE_SHORT_DOMAINS = "short.domains.manage"
+
+// One place per scope, so a scope is never shown under another one's name.
+const SCOPE_LABELS: Record<string, { label: string; hint: string }> = {
+  [SCOPE_PERMANENT]: { label: "admin.scopePermanentCreate", hint: "admin.scopePermanentCreateHint" },
+  [SCOPE_TEMP]: { label: "admin.scopeTempCreate", hint: "admin.scopeTempCreateHint" },
+  [SCOPE_SHORT_DOMAINS]: { label: "admin.scopeShortDomains", hint: "admin.scopeShortDomainsHint" },
+}
 
 export default function AdminTokens() {
   const { t } = useI18n()
@@ -80,7 +89,7 @@ export default function AdminTokens() {
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(newToken)
+      await copyToClipboard(newToken)
       setCopied(true)
       setTimeout(() => setCopied(false), 2000)
     } catch {
@@ -120,8 +129,12 @@ export default function AdminTokens() {
     }
   }
 
-  const scopeLabel = (scope: string) =>
-    scope === SCOPE_TEMP ? t("admin.scopeTempCreate") : t("admin.scopePermanentCreate")
+  // A scope this panel does not know is shown as its raw name rather than
+  // under the label of a different one.
+  const scopeLabel = (scope: string) => {
+    const entry = SCOPE_LABELS[scope]
+    return entry ? t(entry.label) : scope
+  }
 
   return (
     <div className="space-y-4">
@@ -179,6 +192,20 @@ export default function AdminTokens() {
                   <span className="font-medium">{t("admin.scopeTempCreate")}</span>
                   <span className="block text-xs text-muted-foreground">
                     {t("admin.scopeTempCreateHint")}
+                  </span>
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={scopes.has(SCOPE_SHORT_DOMAINS)}
+                  onChange={() => toggleScope(SCOPE_SHORT_DOMAINS)}
+                  className="mt-0.5 h-4 w-4 rounded border-input"
+                />
+                <span>
+                  <span className="font-medium">{t("admin.scopeShortDomains")}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {t("admin.scopeShortDomainsHint")}
                   </span>
                 </span>
               </label>

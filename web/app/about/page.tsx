@@ -47,6 +47,9 @@ export default function AboutPage() {
             <Link href="/" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.tempMailbox")}
             </Link>
+<Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
+              {t("nav.shortMailbox")}
+            </Link>
             <Link href="/mailbox" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.permanentMailbox")}
             </Link>

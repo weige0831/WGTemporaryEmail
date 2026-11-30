@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import Link from "next/link"
-import { LayoutDashboard, Mail, Users, Globe, Settings, Trash2, LogOut, ExternalLink, ShieldCheck, Inbox, KeyRound } from "lucide-react"
+import { LayoutDashboard, Mail, Users, Globe, Settings, Gauge, Trash2, LogOut, ExternalLink, ShieldCheck, Inbox, KeyRound, Layers } from "lucide-react"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { DomainBanner } from "@/components/domain-banner"
@@ -16,8 +16,10 @@ const NAV_ITEMS = [
   { href: "/admin/addresses", key: "admin.addresses", icon: Users },
   { href: "/admin/mailboxes", key: "admin.mailboxes", icon: Inbox },
   { href: "/admin/domains", key: "admin.domains", icon: Globe },
+  { href: "/admin/short-domains", key: "admin.shortDomains", icon: Layers },
   { href: "/admin/tokens", key: "admin.apiTokens", icon: KeyRound },
   { href: "/admin/config", key: "admin.config", icon: Settings },
+  { href: "/admin/rate-limits", key: "admin.rateLimits", icon: Gauge },
   { href: "/admin/cleanup", key: "admin.cleanup", icon: Trash2 },
 ]
 
@@ -27,6 +29,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const { t } = useI18n()
   const [ready, setReady] = useState(false)
   const [webHostname, setWebHostname] = useState("")
+  const [maintenanceOn, setMaintenanceOn] = useState(false)
 
   const isLoginPage = pathname === "/admin"
 
@@ -63,6 +66,29 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     })()
   }, [pathname, isLoginPage, router])
 
+  // While maintenance is on the public site answers with the maintenance page,
+  // but the admin panel keeps working - so say on every page that the site is
+  // closed, lest the mode be forgotten. The health check is open during
+  // maintenance and says so; it is asked when a page opens and once a minute.
+  useEffect(() => {
+    let cancelled = false
+    const ask = async () => {
+      try {
+        const res = await fetch(`${API_URL}/api/v1/health`, { cache: "no-store" })
+        const data = res.ok ? await res.json() : null
+        if (!cancelled) setMaintenanceOn(data?.maintenance === true)
+      } catch {
+        // Unreachable backend: nothing to announce.
+      }
+    }
+    ask()
+    const timer = window.setInterval(ask, 60000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [pathname])
+
   useEffect(() => {
     const onUnauthorized = () => router.replace("/admin")
     window.addEventListener("tempmail-admin-unauthorized", onUnauthorized)
@@ -79,6 +105,15 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div className="min-h-screen bg-background">
+      {maintenanceOn && (
+        <div
+          role="status"
+          data-testid="maintenance-banner"
+          className="border-b border-amber-600/40 bg-amber-600/15 px-4 py-2 text-center text-sm leading-6 text-amber-700 dark:text-amber-400"
+        >
+          {t("admin.maintenanceOn")}
+        </div>
+      )}
       <DomainBanner webHostname={webHostname} />
       {/* 移动端顶部导航 */}
       <div className="md:hidden border-b">

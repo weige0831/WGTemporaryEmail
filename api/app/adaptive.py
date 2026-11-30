@@ -2,17 +2,20 @@
 
 The per-IP limits protect against one abusive client; this module protects the
 whole server from a distributed burst. It samples host CPU utilisation (the
-container sees the host /proc/stat) and progressively enables a global
-rate/concurrency budget:
+container sees the host /proc/stat) and only starts adding a global
+rate/concurrency budget once CPU reaches the configured start threshold
+(default 80%):
 
-    normal   (<65%)   no global global limit
-    elevated (65-80%)50 req/s, 80 in flight
-    high     (80-90%)15 req/s, 30 in flight
+    normal   (<80%)   no dynamic limit (per-IP limits still apply)
+    elevated (80-85%)50 req/s, 80 in flight
+    high     (85-90%)15 req/s, 30 in flight
     critical (>=90%) 2 req/s, 8 in flight
 
-Upward transitions are immediate. Downward transitions need three consecutive
-samples and use lower thresholds (60/75/85) to avoid flapping. The middleware
-is intentionally outside the per-IP rate limiter so a healthy server behaves
+The threshold and the whole gate can be changed live from the admin rate-limit
+page (`adaptive.enabled`, `adaptive.start_cpu_percent`). Upward transitions are
+immediate. Downward transitions need three consecutive samples and use lower
+thresholds (start+8/start+3/start-2) to avoid flapping. The middleware is
+intentionally outside the per-IP rate limiter so a healthy server behaves
 exactly as before.
 """
 
@@ -67,24 +70,35 @@ def is_browser(user_agent: str) -> bool:
     return bool(ua) and any(marker in ua for marker in _BROWSER_MARKERS)
 
 
-def classify(cpu_percent: float) -> str:
-    """Raw CPU classification, without hysteresis."""
-    if cpu_percent >= 90.0:
+def classify(cpu_percent: float, start_cpu: float = 80.0) -> str:
+    """Raw CPU classification, without hysteresis.
+
+    Below `start_cpu` the gate adds no global limit. The three stages above it
+    are start..start+5, start+5..start+10 and >=start+10.
+    """
+    start_cpu = max(1.0, min(99.0, float(start_cpu)))
+    if cpu_percent >= start_cpu + 10.0:
         return CRITICAL
-    if cpu_percent >= 80.0:
+    if cpu_percent >= start_cpu + 5.0:
         return HIGH
-    if cpu_percent >= 65.0:
+    if cpu_percent >= start_cpu:
         return ELEVATED
     return NORMAL
 
 
-def _down_target(cpu_percent: float) -> str:
-    """Lower band used while recovering to prevent threshold flapping."""
-    if cpu_percent >= 85.0:
+def _down_target(cpu_percent: float, start_cpu: float = 80.0) -> str:
+    """Recovery target; crossing below the start threshold returns to normal.
+
+    The extra confirmation samples and min-dwell in the gate provide the
+    hysteresis, so the operator-facing rule stays simple: below the start
+    threshold there is no dynamic limit.
+    """
+    start_cpu = max(1.0, min(99.0, float(start_cpu)))
+    if cpu_percent >= start_cpu + 8.0:
         return CRITICAL
-    if cpu_percent >= 75.0:
+    if cpu_percent >= start_cpu + 3.0:
         return HIGH
-    if cpu_percent >= 60.0:
+    if cpu_percent >= start_cpu:
         return ELEVATED
     return NORMAL
 
@@ -194,10 +208,27 @@ class AdaptiveLoadGate:
         except (OSError, AttributeError):
             return 0.0
 
+    @staticmethod
+    def _options() -> tuple[bool, float]:
+        """Read the live switch/threshold from the hot-reloaded settings."""
+        try:
+            from app.config import settings
+            enabled = bool(getattr(settings, 'ADAPTIVE_ENABLED', True))
+            start = float(getattr(settings, 'ADAPTIVE_START_CPU', 80))
+        except Exception:
+            enabled, start = True, 80.0
+        return enabled, max(1.0, min(99.0, start))
+
     def _apply_cpu(self, cpu: float) -> None:
+        enabled, start_cpu = self._options()
         with self._state_lock:
             self._cpu = cpu
-            proposed = classify(cpu)
+            if not enabled:
+                self._level = NORMAL
+                self._pending_level = NORMAL
+                self._pending_count = 0
+                return
+            proposed = classify(cpu, start_cpu)
             current_rank = _ORDER[self._level]
             proposed_rank = _ORDER[proposed]
             if proposed_rank > current_rank:
@@ -205,7 +236,7 @@ class AdaptiveLoadGate:
                 needed = 2  # two 3-second averages above a threshold
             elif proposed_rank < current_rank:
                 # Require a lower band and more confirmation before recovering.
-                target = _down_target(cpu)
+                target = _down_target(cpu, start_cpu)
                 needed = 3
             else:
                 self._pending_level = self._level
@@ -268,7 +299,16 @@ class AdaptiveLoadGate:
     # ---- admission ----------------------------------------------------
     def admit(self, browser: bool = False) -> Optional[tuple]:
         """Return (status_code, retry_after_seconds) when a request is refused."""
+        enabled, _ = self._options()
         with self._state_lock:
+            if not enabled:
+                # Keep the in-flight counters balanced for release(); the gate
+                # itself adds no rate or concurrency limit while switched off.
+                if browser:
+                    self._active_browser += 1
+                else:
+                    self._active += 1
+                return None
             policy = (BROWSER_POLICIES if browser else POLICIES)[self._level]
             active = self._active_browser if browser else self._active
             if policy.max_active and active >= policy.max_active:
@@ -302,13 +342,17 @@ class AdaptiveLoadGate:
                 self._active -= 1
 
     def snapshot(self) -> dict:
+        enabled, start_cpu = self._options()
         with self._state_lock:
-            policy = POLICIES[self._level]
-            browser_policy = BROWSER_POLICIES[self._level]
+            level = self._level if enabled else NORMAL
+            policy = POLICIES[level]
+            browser_policy = BROWSER_POLICIES[level]
             return {
                 'cpu_percent': round(self._cpu, 1),
                 'load1': round(self._load1, 2),
-                'level': self._level,
+                'enabled': enabled,
+                'start_cpu_percent': int(round(start_cpu)),
+                'level': level,
                 'active_requests': self._active + self._active_browser,
                 'active_browser': self._active_browser,
                 'active_other': self._active,

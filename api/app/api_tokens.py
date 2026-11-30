@@ -21,7 +21,9 @@ from app.models import ApiToken
 
 SCOPE_TEMP_CREATE = 'temp.create'
 SCOPE_PERMANENT_CREATE = 'permanent.create'
-ALL_SCOPES = (SCOPE_TEMP_CREATE, SCOPE_PERMANENT_CREATE)
+# Add and manage the domains of the short-domain module.
+SCOPE_SHORT_DOMAINS = 'short.domains.manage'
+ALL_SCOPES = (SCOPE_TEMP_CREATE, SCOPE_PERMANENT_CREATE, SCOPE_SHORT_DOMAINS)
 
 # Refresh last_used_at at most every few minutes; a write per request would add
 # a database commit to every single API call.

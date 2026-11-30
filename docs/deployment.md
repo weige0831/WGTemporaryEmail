@@ -151,14 +151,15 @@ git pull
 # (007 uses CREATE INDEX CONCURRENTLY/VACUUM: never run it with psql -1)
 for f in db/migrations/006_drop_redundant_indexes.sql \
          db/migrations/007_domain_columns.sql \
-         db/migrations/008_autovacuum_tuning.sql; do
+         db/migrations/008_autovacuum_tuning.sql \
+         db/migrations/009_short_domains.sql; do
   docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
 done
 docker compose build
 docker compose up -d --force-recreate
 ```
 
-Migrations live in `db/migrations/` and are idempotent. Run them when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start when the 1.6 `domain`/`domain_rev` columns are missing, rather than accepting mail that cannot be stored.
+Migrations live in `db/migrations/` and are idempotent. Run them when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start when the 1.6 `domain`/`domain_rev` columns are missing, rather than accepting mail that cannot be stored. Migration 009 only adds the short-domain module's four tables; until it is applied that module answers 503 with the migration name and the rest of the service is unaffected.
 
 ## Low-disk deployments (prebuilt frontend)
 

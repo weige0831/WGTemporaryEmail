@@ -2,6 +2,25 @@
 
 from app.schemas.address import AddressCreate, AddressResponse, AddressInfo, DomainListResponse
 from app.schemas.email import EmailSummary, EmailDetail, EmailListResponse, AttachmentInfo
+from app.schemas.short import (
+    ShortAddressCreate,
+    ShortAddressResponse,
+    ShortDomainAddRequest,
+    ShortDomainAddResult,
+    ShortDomainBatchRequest,
+    ShortDomainBatchResult,
+    ShortDomainCheckRequest,
+    ShortDomainInvalid,
+    ShortDomainListResponse,
+    ShortDomainResult,
+    ShortDomainToggleRequest,
+    ShortMailboxDetail,
+    ShortMailboxItem,
+    ShortMailboxListResponse,
+    ShortStatsResponse,
+    ShortStatusResponse,
+    ShortCleanupResult,
+)
 
 __all__ = [
     "AddressCreate",
@@ -12,4 +31,21 @@ __all__ = [
     "EmailDetail",
     "EmailListResponse",
     "AttachmentInfo",
+    "ShortAddressCreate",
+    "ShortAddressResponse",
+    "ShortDomainAddRequest",
+    "ShortDomainAddResult",
+    "ShortDomainBatchRequest",
+    "ShortDomainBatchResult",
+    "ShortDomainCheckRequest",
+    "ShortDomainInvalid",
+    "ShortDomainListResponse",
+    "ShortDomainResult",
+    "ShortDomainToggleRequest",
+    "ShortMailboxDetail",
+    "ShortMailboxItem",
+    "ShortMailboxListResponse",
+    "ShortStatsResponse",
+    "ShortStatusResponse",
+    "ShortCleanupResult",
 ]

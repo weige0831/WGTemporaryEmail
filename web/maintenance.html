@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>服务维护中 · Service under maintenance</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+    padding: 24px; background: #f4f4f5; color: #18181b;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+      "Microsoft YaHei", "Noto Sans", Roboto, Arial, sans-serif;
+  }
+  main {
+    max-width: 440px; width: 100%; padding: 40px 32px; text-align: center;
+    background: #fff; border: 1px solid #e4e4e7; border-radius: 12px;
+  }
+  svg { width: 40px; height: 40px; margin-bottom: 20px; color: #71717a; }
+  h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; line-height: 1.3; }
+  p { margin: 0; font-size: 15px; line-height: 1.7; color: #52525b; }
+  p + p { margin-top: 10px; padding-top: 12px; border-top: 1px solid #f0f0f2; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #09090b; color: #f4f4f5; }
+    main { background: #18181b; border-color: #27272a; }
+    svg { color: #a1a1aa; }
+    p { color: #c4c4cc; }
+    p + p { border-color: #27272a; }
+  }
+</style>
+</head>
+<body>
+  <main>
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+    </svg>
+    <!-- Served by nginx with HTTP 503 while maintenance.enabled is on (app/maintenance.py keeps
+         /web-config/maintenance.on). Shown without scripts in Chinese and English; the script below
+         swaps the first part for the visitor's language when it is one of the site's other languages. -->
+    <h1 id="title" lang="zh-CN">服务维护中</h1>
+    <p id="notice" lang="zh-CN">服务维护中，暂不可用，请稍后再试。</p>
+    <p id="alt" lang="en">Service is under maintenance. Please try again later.</p>
+  </main>
+<script>
+      // The same words as "maintenance.title" / "maintenance.notice" in lib/i18n.
+      var WORDS = {
+        "en": [
+          "Service under maintenance",
+          "Service is under maintenance. Please try again later."
+        ],
+        "zh-CN": [
+          "服务维护中",
+          "服务维护中，暂不可用，请稍后再试。"
+        ],
+        "zh-TW": [
+          "服務維護中",
+          "服務維護中，暫不可用，請稍後再試。"
+        ],
+        "ja": [
+          "メンテナンス中",
+          "メンテナンス中のため、一時的にご利用いただけません。しばらくしてから再度お試しください。"
+        ],
+        "ko": [
+          "점검 중",
+          "점검 중이어서 일시적으로 이용할 수 없습니다. 잠시 후 다시 시도해 주세요."
+        ],
+        "es": [
+          "En mantenimiento",
+          "El servicio está en mantenimiento. Vuelve a intentarlo más tarde."
+        ],
+        "fr": [
+          "En cours de maintenance",
+          "Le service est en maintenance. Veuillez réessayer plus tard."
+        ],
+        "de": [
+          "Wartungsarbeiten",
+          "Der Dienst wird gerade gewartet. Bitte versuchen Sie es später erneut."
+        ],
+        "pt": [
+          "Em manutenção",
+          "O serviço está em manutenção. Tente novamente mais tarde."
+        ],
+        "ru": [
+          "Технические работы",
+          "Сервис находится на техническом обслуживании. Повторите попытку позже."
+        ],
+        "ar": [
+          "قيد الصيانة",
+          "الخدمة قيد الصيانة. يُرجى المحاولة لاحقًا."
+        ],
+        "hi": [
+          "रखरखाव जारी है",
+          "सेवा रखरखाव के अधीन है। कृपया बाद में पुनः प्रयास करें।"
+        ],
+        "it": [
+          "In manutenzione",
+          "Il servizio è in manutenzione. Riprova più tardi."
+        ],
+        "tr": [
+          "Bakım çalışması",
+          "Hizmet bakımda. Lütfen daha sonra tekrar deneyin."
+        ],
+        "id": [
+          "Sedang dalam pemeliharaan",
+          "Layanan sedang dalam pemeliharaan. Silakan coba lagi nanti."
+        ],
+        "vi": [
+          "Đang bảo trì",
+          "Dịch vụ đang được bảo trì. Vui lòng thử lại sau."
+        ]
+      };
+
+      (function () {
+        // The same rule as the site itself (lib/i18n): Traditional Chinese for tw, hk and mo.
+        var nav = (navigator.language || '').toLowerCase();
+        var base = nav.split('-')[0];
+        var key = null;
+        if (base === 'zh') {
+          key = /tw|hk|mo|hant/.test(nav) ? 'zh-TW' : 'zh-CN';
+        } else if (Object.prototype.hasOwnProperty.call(WORDS, base)) {
+          key = base;
+        }
+        if (!key || key === 'zh-CN') return;
+        document.getElementById('title').textContent = WORDS[key][0];
+        document.getElementById('title').lang = key;
+        document.getElementById('notice').textContent = WORDS[key][1];
+        document.getElementById('notice').lang = key;
+        if (key === 'en') document.getElementById('alt').hidden = true;
+      })();
+    </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const id: Partial<Dict> = {
-  nav: { about: "Tentang", privacy: "Privasi", api: "API", permanentMailbox: "Kotak permanen", tempMailbox: "Kotak sementara" },
+  nav: { about: "Tentang", privacy: "Privasi", api: "API", permanentMailbox: "Kotak permanen", tempMailbox: "Kotak sementara", shortMailbox: "Kotak domain pendek" },
   home: {
     yourTempEmail: "Email sementara Anda",
     readyDesc: "Email sementara Anda sudah siap. Akan dihapus otomatis dalam {time}.",

@@ -1,0 +1,1030 @@
+"""Short-domain temp mail module.
+
+Independent of the temp/permanent mailboxes: its own tables, queue, MX
+checks, settings and endpoints. The regular endpoints must neither see nor
+serve it, and a regular mailbox token must not open a short-domain mailbox
+(or the other way round).
+"""
+
+import uuid
+from datetime import datetime, timedelta
+
+import dns.exception
+import dns.resolver
+import pytest
+from sqlalchemy import event
+
+from app.config import settings
+from app.models import ShortAddress, ShortAttachment, ShortDomain, ShortEmail
+from sqlalchemy import text as sql_text
+
+from app.short import common, domains, mailboxes, mxcheck, queue, worker
+
+ADMIN = {"Authorization": "Bearer {}".format(settings.ADMIN_TOKEN)}
+WEB = {"X-Web-Client": "1"}
+CREATE = "/api/v1/short/addresses"
+ADMIN_ROOT = "/api/v1/admin/short"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_queue():
+    """The queue's short-lived memory of a refusal must not leak between tests."""
+    queue.forget_refusal()
+    common._schema['ok'] = False
+    yield
+    queue.forget_refusal()
+    common._schema['ok'] = False
+
+
+def _admin_headers():
+    return dict(ADMIN)
+
+
+def _create(client, headers=None):
+    return client.post(CREATE, headers=headers or {})
+
+
+def _create_token(client, name, scopes):
+    res = client.post(
+        "/api/v1/admin/tokens", json={"name": name, "scopes": list(scopes)}, headers=ADMIN,
+    )
+    assert res.status_code == 201, res.text
+    return res.json()["token"]
+
+
+def _domain(db, name, enabled=True, mx_ok=True, **kwargs):
+    now = datetime.utcnow()
+    values = dict(
+        domain=name, enabled=enabled, mx_ok=mx_ok, created_at=now, last_taken_at=now,
+        checked_at=now if mx_ok else None, next_check_at=now,
+    )
+    values.update(kwargs)
+    row = ShortDomain(**values)
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _mailbox(db, domain_row, email=None, age=timedelta(0), lifetime=timedelta(hours=12)):
+    now = datetime.utcnow()
+    row = ShortAddress(
+        domain_id=domain_row.id, domain=domain_row.domain,
+        email=email or f"{uuid.uuid4().hex[:8]}@{domain_row.domain}",
+        token=uuid.uuid4().hex + uuid.uuid4().hex, created_at=now - age, expires_at=now - age + lifetime,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _email(db, address, subject="Code", minutes_ago=0, size=100, **kwargs):
+    row = ShortEmail(
+        address_id=address.id, subject=subject, from_address="sender@example.org",
+        to_address=address.email, raw_headers="Subject: Code\r\n", body_plain=f"plain {subject}",
+        body_html=f"<p>{subject}</p>", raw_message=b"raw-" + subject.encode(), size_bytes=size,
+        received_at=datetime.utcnow() - timedelta(minutes=minutes_ago), **kwargs,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def _queries_on(db, table):
+    """Context that records the SQL statements sent over this session's engine."""
+    statements = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    class _Recorder:
+        def __enter__(self):
+            event.listen(db.get_bind(), "before_cursor_execute", record)
+            return statements
+
+        def __exit__(self, *exc):
+            event.remove(db.get_bind(), "before_cursor_execute", record)
+
+    return _Recorder()
+
+
+# ---------------------------------------------------------------------------
+# Queue
+# ---------------------------------------------------------------------------
+
+class TestQueue:
+    def test_two_takes_per_domain_per_minute_then_429(self, client, db_session):
+        _domain(db_session, "one.test")
+
+        first, second = _create(client), _create(client)
+        assert first.status_code == 200 and second.status_code == 200
+        assert first.json()["email"].endswith("@one.test")
+        assert first.json()["domain"] == "one.test"
+        assert first.json()["token"] != second.json()["token"]
+
+        third = _create(client)
+        assert third.status_code == 429
+        assert 1 <= int(third.headers["Retry-After"]) <= 60
+        assert third.json()["detail"]["code"] == "quota_exhausted"
+        assert third.json()["detail"]["retry_after"] == int(third.headers["Retry-After"])
+
+    def test_quota_resets_at_the_next_natural_minute(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        minute = queue.current_minute()
+        monkeypatch.setattr(queue, "current_minute", lambda: minute)
+        monkeypatch.setattr(queue, "seconds_until_next_minute", lambda: 7)
+        for _ in range(2):
+            assert _create(client).status_code == 200
+        assert _create(client).headers["Retry-After"] == "7"
+
+        monkeypatch.setattr(queue, "current_minute", lambda: minute + 1)
+        assert _create(client).status_code == 200
+        row = db_session.query(ShortDomain).one()
+        assert row.take_minute == minute + 1 and row.take_count == 1
+        assert row.taken_total == 3
+
+    def test_limit_comes_from_the_module_setting(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        monkeypatch.setattr(settings, "SHORT_TAKES_PER_MINUTE", 3)
+        assert [_create(client).status_code for _ in range(4)] == [200, 200, 200, 429]
+
+    def test_mailboxes_spread_over_the_least_recently_used_domain(self, client, db_session):
+        _domain(db_session, "c.test")
+        _domain(db_session, "a.test")
+        _domain(db_session, "b.test")
+
+        used = sorted(_create(client).json()["domain"] for _ in range(3))
+        assert used == ["a.test", "b.test", "c.test"]
+
+    def test_exhausted_answer_is_reused_without_touching_the_database(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        for _ in range(2):
+            assert _create(client).status_code == 200
+        assert _create(client).status_code == 429
+
+        with _queries_on(db_session, "short_domains") as statements:
+            assert _create(client).status_code == 429
+        assert not [s for s in statements if "short_domains" in s]
+
+    def test_a_stale_memo_lets_a_newly_ready_domain_through(self, client, db_session, monkeypatch):
+        """Within the same minute, so the quota of the first domain is still
+        used up and only the fresh domain can be taken."""
+        _domain(db_session, "one.test")
+        minute = queue.current_minute()
+        monkeypatch.setattr(queue, "current_minute", lambda: minute)
+        for _ in range(2):
+            assert _create(client).status_code == 200
+        assert _create(client).status_code == 429
+
+        monkeypatch.setattr(queue, "EXHAUSTED_CACHE_SECONDS", 0)
+        _domain(db_session, "two.test")
+        assert _create(client).json()["domain"] == "two.test"
+
+    def test_empty_pool_is_503_not_429(self, client, db_session):
+        assert _create(client).status_code == 503
+
+        _domain(db_session, "pending.test", mx_ok=False)
+        _domain(db_session, "off.test", enabled=False)
+        res = _create(client)
+        assert res.status_code == 503 and res.json()["detail"]["code"] == "pool_empty"
+
+    def test_lifetime_is_the_module_setting(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        monkeypatch.setattr(settings, "SHORT_LIFETIME_HOURS", 5)
+        body = _create(client).json()
+        lifetime = datetime.fromisoformat(body["expires_at"].replace("Z", "")) - \
+            datetime.fromisoformat(body["created_at"].replace("Z", ""))
+        assert lifetime == timedelta(hours=5)
+
+    def test_request_cannot_choose_a_domain_or_username(self, client, db_session):
+        _domain(db_session, "one.test")
+        assert client.post(CREATE, json={"domain": "one.test"}).status_code == 422
+        assert client.post(CREATE, json={"username": "bob"}).status_code == 422
+        assert db_session.query(ShortAddress).count() == 0
+
+
+class TestCreationAdmission:
+    def test_anonymous_creation_follows_the_module_switch(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        monkeypatch.setattr(settings, "SHORT_ALLOW_API_CREATION", False)
+        assert _create(client).status_code == 403
+        assert _create(client, WEB).status_code == 200
+
+        monkeypatch.setattr(settings, "SHORT_ALLOW_API_CREATION", True)
+        assert _create(client).status_code == 200
+
+    def test_api_key_needs_temp_create_and_the_switch(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        wrong = _create_token(client, "perm-only", ("permanent.create",))
+        right = _create_token(client, "temp", ("temp.create",))
+
+        assert _create(client, {"X-API-Key": wrong}).status_code == 403
+        assert _create(client, {"X-API-Key": right}).status_code == 200
+
+        monkeypatch.setattr(settings, "SHORT_ALLOW_API_CREATION", False)
+        assert _create(client, {"X-API-Key": right}).status_code == 403
+        assert _create(client, {"X-API-Key": "tms_unknown"}).status_code == 401
+
+    def test_regular_creation_switch_does_not_govern_this_module(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.test")
+        monkeypatch.setattr(settings, "ALLOW_API_CREATION", False)
+        assert _create(client).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Independence from the regular mailboxes
+# ---------------------------------------------------------------------------
+
+class TestIndependence:
+    def test_regular_endpoints_do_not_see_the_module(self, client, db_session):
+        _domain(db_session, "pool-a.test")
+        assert "pool-a.test" not in client.get("/api/v1/domains").json()["domains"]
+        # A regular mailbox cannot be created on a pool domain.
+        assert client.post("/api/v1/addresses", json={"domain": "pool-a.test"}).status_code == 400
+
+    def test_tokens_open_only_their_own_mailboxes(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        short_token = _mailbox(db_session, row).token
+        regular = client.post("/api/v1/addresses").json()
+
+        assert client.get(f"/api/v1/{regular['token']}/emails").status_code == 200
+        assert client.get(f"/api/v1/short/{regular['token']}/info").status_code == 404
+        assert client.get(f"/api/v1/short/{short_token}/info").status_code == 200
+        assert client.get(f"/api/v1/{short_token}/emails").status_code == 404
+
+    def test_regular_admin_lists_do_not_count_the_module(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        address = _mailbox(db_session, row, email="zq7v-only-short@one.test")
+        _email(db_session, address, subject="zq7v-only-short subject")
+        client.post("/api/v1/addresses")
+
+        for path in ("addresses", "emails"):
+            res = client.get(f"/api/v1/admin/{path}", params={"search": "zq7v-only-short"}, headers=ADMIN)
+            assert res.status_code == 200, res.text
+            assert res.json()["total"] == 0, path
+
+
+# ---------------------------------------------------------------------------
+# Domain pool
+# ---------------------------------------------------------------------------
+
+class TestDomainPool:
+    def test_add_normalizes_and_reports_every_outcome(self, client, db_session):
+        res = client.post(
+            f"{ADMIN_ROOT}/domains",
+            json={"domains": [
+                " One.Test. ", "one.test", "two.test,three.test", "four.test;five.test",
+                "*.wild.test", "localhost", "192.0.2.1", "under_score.test", "  ", "six.test",
+            ]},
+            headers=ADMIN,
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["added"] == 6          # one, two, three, four, five, six
+        assert body["duplicates"] == 1
+        assert body["invalid_count"] == 4
+        assert {item["domain"] for item in body["invalid"]} == {
+            "*.wild.test", "localhost", "192.0.2.1", "under_score.test",
+        }
+        assert sorted(d for (d,) in db_session.query(ShortDomain.domain)) == [
+            "five.test", "four.test", "one.test", "six.test", "three.test", "two.test",
+        ]
+        # New domains wait for their first check before the queue uses them.
+        assert db_session.query(ShortDomain).filter(ShortDomain.mx_ok.is_(True)).count() == 0
+        assert _create(client).status_code == 503
+
+    def test_adding_again_skips_existing_names(self, client, db_session):
+        assert client.post(f"{ADMIN_ROOT}/domains", json={"domains": ["a.test"]}, headers=ADMIN).json()["added"] == 1
+        again = client.post(f"{ADMIN_ROOT}/domains", json={"domains": ["a.test", "b.test"]}, headers=ADMIN).json()
+        assert (again["added"], again["duplicates"]) == (1, 1)
+
+    def test_pool_size_is_capped(self, client, db_session, monkeypatch):
+        monkeypatch.setattr(domains, "MAX_TOTAL_DOMAINS", 2)
+        body = client.post(
+            f"{ADMIN_ROOT}/domains", json={"domains": ["a.test", "b.test", "c.test"]}, headers=ADMIN,
+        ).json()
+        assert (body["added"], body["limited"]) == (2, 1)
+
+    def test_add_requires_admin(self, client, db_session):
+        assert client.post(f"{ADMIN_ROOT}/domains", json={"domains": ["a.test"]}).status_code == 401
+
+    def test_list_filters_and_paginates_in_the_database(self, client, db_session):
+        _domain(db_session, "ready-a.test")
+        _domain(db_session, "pending-a.test", mx_ok=False)
+        # Left over from before the check worked the switch: on, with a failed check.
+        _domain(db_session, "legacy-a.test", mx_ok=False, checked_at=datetime.utcnow(), check_error="no MX")
+        # Switched off by the check, and switched off by the operator.
+        _domain(
+            db_session, "auto-a.test", enabled=False, mx_ok=False, auto_disabled=True,
+            checked_at=datetime.utcnow(), check_error="no MX",
+        )
+        _domain(db_session, "off-a.test", enabled=False)
+
+        def listing(**params):
+            res = client.get(f"{ADMIN_ROOT}/domains", params=params, headers=ADMIN)
+            assert res.status_code == 200, res.text
+            return res.json()
+
+        all_rows = listing()
+        assert all_rows["total"] == 5 and [r["domain"] for r in all_rows["items"]] == sorted(
+            r["domain"] for r in all_rows["items"]
+        )
+        # Alphabetical: auto-a, legacy-a, off-a, pending-a, ready-a.
+        assert [r["status"] for r in all_rows["items"]] == [
+            "mx_failed", "mx_failed", "disabled", "pending", "ready",
+        ]
+        # The list tells the two kinds of "MX wrong" and of "off" apart.
+        assert [(r["domain"], r["enabled"], r["auto_disabled"]) for r in all_rows["items"]] == [
+            ("auto-a.test", False, True), ("legacy-a.test", True, False), ("off-a.test", False, False),
+            ("pending-a.test", True, False), ("ready-a.test", True, False),
+        ]
+        assert [r["domain"] for r in listing(status="pending")["items"]] == ["pending-a.test"]
+        assert [r["domain"] for r in listing(status="mx_failed")["items"]] == ["auto-a.test", "legacy-a.test"]
+        assert [r["domain"] for r in listing(status="disabled")["items"]] == ["off-a.test"]
+        assert listing(status="ready")["items"][0]["mx_ok"] is True
+        assert listing(search="pending")["total"] == 1
+
+        page = listing(per_page=3)
+        assert len(page["items"]) == 3 and page["has_next"] is True
+        assert listing(per_page=3, page=2)["has_next"] is False
+        assert client.get(f"{ADMIN_ROOT}/domains", params={"status": "bogus"}, headers=ADMIN).status_code == 422
+
+    def test_take_count_is_reported_for_the_current_minute_only(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        row.take_minute, row.take_count = queue.current_minute(), 2
+        db_session.commit()
+        assert client.get(f"{ADMIN_ROOT}/domains", headers=ADMIN).json()["items"][0]["take_count"] == 2
+
+        row.take_minute -= 1
+        db_session.commit()
+        assert client.get(f"{ADMIN_ROOT}/domains", headers=ADMIN).json()["items"][0]["take_count"] == 0
+
+    def test_switch_off_removes_a_domain_from_the_queue(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        _domain(db_session, "two.test")
+
+        off = client.patch(f"{ADMIN_ROOT}/domains/{row.id}", json={"enabled": False}, headers=ADMIN)
+        assert off.status_code == 200 and off.json()["status"] == "disabled"
+        assert off.json()["enabled"] is False and off.json()["auto_disabled"] is False
+        assert _create(client).json()["domain"] == "two.test"
+
+    def test_switch_on_goes_back_through_the_mx_check(self, client, db_session):
+        row = _domain(db_session, "one.test", enabled=False, mx_ok=True)
+        before = datetime.utcnow()
+
+        on = client.patch(f"{ADMIN_ROOT}/domains/{row.id}", json={"enabled": True}, headers=ADMIN)
+        assert on.json()["status"] == "pending"
+        db_session.refresh(row)
+        assert row.enabled is True and row.mx_ok is False
+        assert row.next_check_at <= datetime.utcnow() and row.next_check_at >= before
+        assert _create(client).status_code == 503
+
+    def test_manual_check_and_batch_actions(self, client, db_session):
+        a = _domain(db_session, "a.test", mx_ok=False)
+        b = _domain(db_session, "b.test", mx_ok=False)
+        c = _domain(db_session, "c.test", mx_ok=False)
+        for row in (a, b, c):
+            row.next_check_at = datetime.utcnow() + timedelta(hours=1)
+        db_session.commit()
+
+        scheduled = client.post(f"{ADMIN_ROOT}/domains/check", json={"ids": [a.id, b.id]}, headers=ADMIN)
+        assert scheduled.json()["scheduled"] == 2
+        db_session.refresh(a)
+        db_session.refresh(c)
+        assert a.next_check_at <= datetime.utcnow() < c.next_check_at
+
+        every = client.post(f"{ADMIN_ROOT}/domains/check", headers=ADMIN)
+        assert every.json()["scheduled"] == 3
+
+        # A domain the check switched off can be re-checked at once; one the
+        # operator switched off is never checked.
+        auto = _domain(db_session, "auto.test", enabled=False, mx_ok=False, auto_disabled=True)
+        auto.next_check_at = datetime.utcnow() + timedelta(hours=1)
+        db_session.commit()
+        assert client.post(f"{ADMIN_ROOT}/domains/check", json={"ids": [auto.id, c.id]}, headers=ADMIN).json()[
+            "scheduled"] == 2
+        assert client.post(f"{ADMIN_ROOT}/domains/check", headers=ADMIN).json()["scheduled"] == 4
+
+        disabled = client.post(
+            f"{ADMIN_ROOT}/domains/batch", json={"ids": [a.id], "action": "disable"}, headers=ADMIN,
+        )
+        assert disabled.json() == {"action": "disable", "affected": 1, "affected_mailboxes": 0}
+        enabled = client.post(
+            f"{ADMIN_ROOT}/domains/batch", json={"ids": [a.id], "action": "enable"}, headers=ADMIN,
+        )
+        assert enabled.json()["affected"] == 1
+
+    def test_deleting_a_domain_removes_its_mailboxes_and_mail(self, client, db_session):
+        gone, kept = _domain(db_session, "gone.test"), _domain(db_session, "kept.test")
+        dead_mailbox = _mailbox(db_session, gone)
+        _email(db_session, dead_mailbox)
+        _email(db_session, dead_mailbox)
+        kept_mailbox = _mailbox(db_session, kept)
+        _email(db_session, kept_mailbox)
+
+        res = client.delete(f"{ADMIN_ROOT}/domains/{gone.id}", headers=ADMIN)
+        assert res.json() == {"removed": True, "affected_mailboxes": 1}
+        assert db_session.query(ShortDomain).count() == 1
+        assert db_session.query(ShortAddress).count() == 1
+        assert db_session.query(ShortEmail).count() == 1
+
+        assert client.delete(f"{ADMIN_ROOT}/domains/{gone.id}", headers=ADMIN).status_code == 404
+
+    def test_stats(self, client, db_session):
+        _domain(db_session, "ready.test", take_minute=queue.current_minute(), take_count=2, taken_total=7)
+        _domain(db_session, "ready2.test", taken_total=1)
+        _domain(db_session, "pending.test", mx_ok=False)
+        _domain(db_session, "off.test", enabled=False)
+        # One the check switched off and one left on with a failed check: both are "MX wrong".
+        _domain(db_session, "auto.test", enabled=False, mx_ok=False, auto_disabled=True, checked_at=datetime.utcnow())
+        _domain(db_session, "legacy.test", mx_ok=False, checked_at=datetime.utcnow())
+        _mailbox(db_session, db_session.query(ShortDomain).filter_by(domain="ready.test").one())
+        _mailbox(db_session, db_session.query(ShortDomain).filter_by(domain="ready.test").one(), age=timedelta(hours=20))
+
+        res = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN)
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert (body["domains_total"], body["domains_ready"], body["domains_pending"]) == (6, 2, 1)
+        assert (body["domains_mx_failed"], body["domains_disabled"]) == (2, 1)
+        assert (body["takes_limit"], body["takes_used"], body["takes_capacity"]) == (2, 2, 4)
+        assert body["mailboxes_active"] == 1
+        assert body["address_lifetime_hours"] == 12 and body["mx_check_minutes"] == 480
+
+
+class TestTokenDomainApi:
+    def test_needs_the_short_domains_scope(self, client, db_session):
+        assert client.get("/api/v1/short/domains").status_code == 401
+        other = _create_token(client, "temp", ("temp.create",))
+        assert client.get("/api/v1/short/domains", headers={"X-API-Key": other}).status_code == 403
+
+        own = _create_token(client, "pool", ("short.domains.manage",))
+        assert client.get("/api/v1/short/domains", headers={"X-API-Key": own}).status_code == 200
+        # The global key carries every scope.
+        assert client.get(
+            "/api/v1/short/domains", headers={"X-API-Key": settings.INTEGRATION_API_KEY},
+        ).status_code == 200
+
+    def test_add_list_toggle_check_delete(self, client, db_session):
+        headers = {"X-API-Key": _create_token(client, "pool", ("short.domains.manage",))}
+
+        added = client.post("/api/v1/short/domains", json={"domains": ["a.test", "b.test"]}, headers=headers)
+        assert added.json()["added"] == 2
+        listed = client.get("/api/v1/short/domains", headers=headers).json()
+        assert [r["domain"] for r in listed["items"]] == ["a.test", "b.test"]
+
+        off = client.patch("/api/v1/short/domains/A.TEST.", json={"enabled": False}, headers=headers)
+        assert off.status_code == 200 and off.json()["status"] == "disabled"
+        assert client.patch(
+            "/api/v1/short/domains/missing.test", json={"enabled": True}, headers=headers,
+        ).status_code == 404
+
+        assert client.post("/api/v1/short/domains/check", headers=headers).json()["scheduled"] == 1
+
+        removed = client.delete("/api/v1/short/domains/a.test", headers=headers)
+        assert removed.json() == {"removed": True, "affected_mailboxes": 0}
+        assert client.delete("/api/v1/short/domains/a.test", headers=headers).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# MX check
+# ---------------------------------------------------------------------------
+
+class _Answer:
+    def __init__(self, exchange):
+        self.exchange = exchange
+
+
+class _Resolver:
+    canned = {}
+
+    def __init__(self):
+        self.timeout = self.lifetime = None
+
+    def resolve(self, domain, rdtype):
+        assert rdtype == "MX"
+        result = _Resolver.canned[domain]
+        if isinstance(result, Exception):
+            raise result
+        return [_Answer(host) for host in result]
+
+
+@pytest.fixture
+def dns_answers(monkeypatch):
+    def install(canned):
+        _Resolver.canned = canned
+        monkeypatch.setattr(mxcheck.dns.resolver, "Resolver", _Resolver)
+    return install
+
+
+class TestMxVerdict:
+    def test_every_record_must_point_here(self, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.Mine.Test.")
+        dns_answers({
+            "ours.test": ["mx.mine.test."],
+            "two-ours.test": ["mx.mine.test", "mx.mine.test"],
+            "backup.test": ["mx.mine.test", "mail.elsewhere.test"],
+            "foreign.test": ["mail.elsewhere.test"],
+            "null.test": ["."],
+        })
+        assert mxcheck.lookup_mx("ours.test").kind == mxcheck.OK
+        assert mxcheck.lookup_mx("two-ours.test").kind == mxcheck.OK
+        assert mxcheck.lookup_mx("backup.test").kind == mxcheck.WRONG
+        foreign = mxcheck.lookup_mx("foreign.test")
+        assert foreign.kind == mxcheck.WRONG and foreign.records == ["mail.elsewhere.test"]
+        assert mxcheck.lookup_mx("null.test").kind == mxcheck.WRONG
+
+    def test_missing_name_and_missing_record_are_wrong(self, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
+        dns_answers({"gone.test": dns.resolver.NXDOMAIN(), "bare.test": dns.resolver.NoAnswer()})
+        assert mxcheck.lookup_mx("gone.test").message == "domain does not exist"
+        assert mxcheck.lookup_mx("bare.test").message == "no MX records"
+
+    def test_no_answer_is_an_error_not_a_wrong_record(self, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
+        dns_answers({"slow.test": dns.exception.Timeout(), "flaky.test": dns.resolver.NoNameservers()})
+        for name in ("slow.test", "flaky.test"):
+            verdict = mxcheck.lookup_mx(name)
+            assert verdict.kind == mxcheck.ERROR and verdict.records == []
+
+    def test_unconfigured_hostname_is_an_error(self, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "HOSTNAME", "")
+        assert mxcheck.lookup_mx("ours.test").kind == mxcheck.ERROR
+
+
+class TestMxCheckRun:
+    def _run(self, db_session, canned, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
+        dns_answers(canned)
+        return worker.check_due_domains(db_session)
+
+    def test_first_check_decides_whether_a_domain_enters_the_queue(self, client, db_session, dns_answers, monkeypatch):
+        good = _domain(db_session, "good.test", mx_ok=False)
+        bad = _domain(db_session, "bad.test", mx_ok=False)
+        gone = _domain(db_session, "gone.test", mx_ok=False)
+        before = datetime.utcnow()
+
+        assert self._run(db_session, {
+            "good.test": ["mx.mine.test"], "bad.test": ["mail.elsewhere.test"],
+            "gone.test": dns.resolver.NXDOMAIN(),
+        }, dns_answers, monkeypatch) == 3
+
+        db_session.refresh(good)
+        assert good.status() == "ready" and good.mx_records == "mx.mine.test"
+        assert good.enabled is True and good.auto_disabled is False
+        assert timedelta(minutes=479) <= good.next_check_at - before <= timedelta(minutes=481)
+        db_session.refresh(bad)
+        assert bad.status() == "mx_failed" and bad.check_error == "MX points to mail.elsewhere.test"
+        # Switched off by the check, and looked at again long before the next regular round.
+        assert bad.enabled is False and bad.auto_disabled is True
+        assert timedelta(minutes=29) <= bad.next_check_at - before <= timedelta(minutes=31)
+        db_session.refresh(gone)
+        assert gone.status() == "mx_failed" and gone.check_error == "domain does not exist"
+        assert gone.enabled is False and gone.auto_disabled is True
+
+        used = [_create(client).json()["domain"] for _ in range(2)]
+        assert used == ["good.test", "good.test"]
+
+    def test_one_pass_checks_every_due_domain_however_many(self, db_session, dns_answers, monkeypatch):
+        """The pass is not sliced: an import enters the pool as a whole."""
+        for index in range(1200):
+            _domain(db_session, 'bulk-%04d.example' % index, mx_ok=False, next_check_at=datetime.utcnow())
+        monkeypatch.setattr(mxcheck, 'lookup_mx', lambda name: mxcheck.Verdict(mxcheck.OK, ['mx.mine.test']))
+        dns_answers({})
+
+        assert worker.check_due_domains(db_session) == 1200
+        db_session.expire_all()
+        assert db_session.query(ShortDomain).filter(ShortDomain.mx_ok.is_(True)).count() == 1200
+        assert db_session.query(ShortDomain).filter(ShortDomain.next_check_at <= datetime.utcnow()).count() == 0
+
+    def test_the_whole_import_becomes_usable_in_one_step(self, client, db_session, dns_answers, monkeypatch):
+        for index in range(300):
+            _domain(db_session, 'import-%03d.example' % index, mx_ok=False, next_check_at=datetime.utcnow())
+        dns_answers({})
+        # The pass is one transaction: while it runs nothing is usable yet,
+        # afterwards every good domain is, including the last one checked.
+        seen_during = []
+        lookups = {'count': 0}
+
+        def lookup(name):
+            lookups['count'] += 1
+            if lookups['count'] == 150:
+                # Mid-pass, seen from another session: nothing has been written.
+                other = db_session.bind.connect()
+                try:
+                    seen_during.append(len(other.execute(sql_text(
+                        "select id from short_domains where mx_ok = 1")).fetchall()))
+                finally:
+                    other.close()
+            return mxcheck.Verdict(mxcheck.OK if not name.endswith('99.example') else mxcheck.WRONG, ['mx.mine.test'])
+
+        monkeypatch.setattr(mxcheck, 'lookup_mx', lookup)
+        assert worker.check_due_domains(db_session) == 300
+        assert seen_during == [0], 'a pass must not publish its results domain by domain'
+        db_session.expire_all()
+        ready = db_session.query(ShortDomain.domain).filter(ShortDomain.mx_ok.is_(True)).order_by(ShortDomain.domain).all()
+        assert len(ready) == 297  # every name but the three ending in 99
+        assert ('import-298.example',) in ready and ('import-000.example',) in ready
+        assert ('import-299.example',) not in ready
+
+    def test_the_bulk_statement_is_valid_for_postgresql(self):
+        """The set-based UPDATE only runs on PostgreSQL (the tests use SQLite),
+        so it is compiled with that dialect to be sure every value is a real
+        parameter and the casts are intact."""
+        import re
+        from sqlalchemy.dialects import postgresql
+
+        row = {'id': 1, 'mx_ok': True, 'mx_records': 'a', 'check_error': '',
+               'checked_at': None, 'next_check_at': None, 'enabled': True, 'auto_disabled': False}
+        statement, params = worker._bulk_statement([row, dict(row, id=2)])
+        sql = str(statement.compile(dialect=postgresql.dialect()))
+        assert '(%(id_0)s ::int, %(mx_ok_0)s ::boolean, %(mx_records_0)s ::text' in sql, sql
+        assert '%(enabled_0)s ::boolean, %(auto_disabled_0)s ::boolean)' in sql, sql
+        # The check works the switch, and leaves alone a domain the operator
+        # switched off while the lookups ran.
+        assert 'enabled = v.enabled' in sql and 'auto_disabled = v.auto_disabled' in sql, sql
+        assert 'WHERE d.id = v.id AND (d.enabled OR d.auto_disabled)' in sql, sql
+        # Nothing that is still a ":name" placeholder (a single colon).
+        # (the placeholders' own parentheses are removed first)
+        assert re.search('(?<!:):[a-z_]', sql.replace('%(', '(')) is None, sql
+        assert set(params) == {'%s_%d' % (c, i) for c in row for i in (0, 1)}
+
+        # On PostgreSQL the verdicts go in slices of _STATEMENT_ROWS, all in
+        # the transaction the caller opened.
+        class FakeSession:
+            def __init__(self):
+                self.rows_per_statement = []
+
+            def get_bind(self):
+                dialect = type('Dialect', (), {'name': 'postgresql'})()
+                return type('Bind', (), {'dialect': dialect})()
+
+            def execute(self, statement, params):
+                self.rows_per_statement.append(len(params) // len(row))
+
+        session = FakeSession()
+        worker._apply_verdicts(session, [dict(row, id=i) for i in range(worker._STATEMENT_ROWS * 2 + 7)])
+        assert session.rows_per_statement == [worker._STATEMENT_ROWS, worker._STATEMENT_ROWS, 7]
+
+    def test_only_due_domains_are_checked(self, db_session, dns_answers, monkeypatch):
+        _domain(db_session, "later.test", mx_ok=False, next_check_at=datetime.utcnow() + timedelta(hours=5))
+        assert self._run(db_session, {}, dns_answers, monkeypatch) == 0
+
+    def test_the_pass_holds_no_open_transaction_while_it_looks_domains_up(self, db_session, dns_answers, monkeypatch):
+        """A full pool takes minutes to look up, and PostgreSQL ends a session
+        that sits in a transaction doing nothing for a minute (the compose file
+        sets idle_in_transaction_session_timeout=60s): the results of such a
+        pass could never be written, and it would start over and over."""
+        _domain(db_session, "one.test", mx_ok=False, next_check_at=datetime.utcnow())
+        _domain(db_session, "two.test", mx_ok=False, next_check_at=datetime.utcnow())
+        in_transaction = []
+
+        def lookup(name):
+            in_transaction.append(db_session.in_transaction())
+            return mxcheck.Verdict(mxcheck.OK, ["mx.mine.test"])
+
+        monkeypatch.setattr(mxcheck, "lookup_mx", lookup)
+        dns_answers({})
+        assert worker.check_due_domains(db_session) == 2
+        assert in_transaction == [False, False], "no transaction may be open during the lookups"
+        db_session.expire_all()
+        assert db_session.query(ShortDomain).filter(ShortDomain.mx_ok.is_(True)).count() == 2
+
+    def test_a_transient_resolver_failure_keeps_the_current_state(self, client, db_session, dns_answers, monkeypatch):
+        ready = _domain(db_session, "ready.test", mx_ok=True, next_check_at=datetime.utcnow())
+        waiting = _domain(db_session, "waiting.test", mx_ok=False, next_check_at=datetime.utcnow())
+        down = _domain(
+            db_session, "down.test", enabled=False, mx_ok=False, auto_disabled=True, next_check_at=datetime.utcnow(),
+        )
+        before = datetime.utcnow()
+        self._run(db_session, {
+            "ready.test": dns.exception.Timeout(), "waiting.test": dns.resolver.NoNameservers(),
+            "down.test": dns.exception.Timeout(),
+        }, dns_answers, monkeypatch)
+
+        db_session.refresh(ready)
+        assert ready.status() == "ready", "a resolver hiccup must not switch a working domain off"
+        assert ready.check_error == "DNS lookup failed (Timeout)"
+        assert timedelta(minutes=1) < ready.next_check_at - before <= timedelta(minutes=2, seconds=5)
+        db_session.refresh(waiting)
+        assert waiting.status() == "pending" and waiting.mx_ok is False
+        db_session.refresh(down)
+        assert down.status() == "mx_failed" and down.auto_disabled is True, "...nor switch a broken one on"
+        assert _create(client).json()["domain"] == "ready.test"
+
+    def test_a_wrong_mx_switches_the_domain_off_and_a_fixed_mx_back_on(self, client, db_session, dns_answers, monkeypatch):
+        row = _domain(db_session, "flip.test", mx_ok=True, next_check_at=datetime.utcnow())
+        before = datetime.utcnow()
+        self._run(db_session, {"flip.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "mx_failed"
+        assert row.enabled is False and row.auto_disabled is True and row.mx_ok is False
+        assert row.check_error == "MX points to mail.elsewhere.test"
+        # Looked at again soon, not after a whole regular interval.
+        assert timedelta(minutes=29) <= row.next_check_at - before <= timedelta(minutes=31)
+        assert _create(client).status_code == 503
+
+        # Due again, and no one touched the row: the check switches it back on.
+        row.next_check_at = datetime.utcnow()
+        db_session.commit()
+        self._run(db_session, {"flip.test": ["mx.mine.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "ready" and row.check_error == ""
+        assert row.enabled is True and row.auto_disabled is False
+        assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
+        assert _create(client).json()["domain"] == "flip.test"
+
+    def test_a_disabled_domain_is_never_switched_back_on(self, client, db_session, dns_answers, monkeypatch):
+        row = _domain(db_session, "off.test", enabled=False, mx_ok=False, next_check_at=datetime.utcnow())
+        self._run(db_session, {"off.test": ["mx.mine.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "disabled" and row.mx_ok is False
+        assert _create(client).status_code == 503
+
+    def test_switching_a_domain_the_check_switched_off_by_hand_makes_it_final(self, client, db_session, dns_answers, monkeypatch):
+        """The operator's switch wins over the check's."""
+        row = _domain(
+            db_session, "off.test", enabled=False, mx_ok=False, auto_disabled=True,
+            checked_at=datetime.utcnow(), next_check_at=datetime.utcnow() + timedelta(hours=1),
+        )
+        res = client.post(f"{ADMIN_ROOT}/domains/batch", json={"ids": [row.id], "action": "disable"}, headers=ADMIN)
+        assert res.json()["affected"] == 1
+        db_session.refresh(row)
+        assert row.enabled is False and row.auto_disabled is False and row.status() == "disabled"
+        # No longer the check's to look at, by schedule or on request.
+        assert client.post(f"{ADMIN_ROOT}/domains/check", headers=ADMIN).json()["scheduled"] == 0
+        self._run(db_session, {"off.test": ["mx.mine.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "disabled" and row.mx_ok is False
+
+        # And on again: back through the check first.
+        on = client.patch(f"{ADMIN_ROOT}/domains/{row.id}", json={"enabled": True}, headers=ADMIN)
+        assert on.json()["status"] == "pending"
+        self._run(db_session, {"off.test": ["mx.mine.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "ready" and row.auto_disabled is False
+
+    def test_switching_a_wrong_domain_on_goes_back_through_the_check(self, client, db_session, dns_answers, monkeypatch):
+        row = _domain(
+            db_session, "wrong.test", enabled=False, mx_ok=False, auto_disabled=True,
+            checked_at=datetime.utcnow(), next_check_at=datetime.utcnow() + timedelta(hours=1),
+        )
+        on = client.patch(f"{ADMIN_ROOT}/domains/{row.id}", json={"enabled": True}, headers=ADMIN)
+        assert on.status_code == 200 and on.json()["status"] == "pending"
+        assert on.json()["auto_disabled"] is False
+        assert self._run(db_session, {"wrong.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch) == 1
+        db_session.refresh(row)
+        # Still not pointing here: off again at once. A domain whose mail
+        # cannot arrive here is never handed out.
+        assert row.status() == "mx_failed" and row.enabled is False and row.auto_disabled is True
+        assert _create(client).status_code == 503
+
+    def test_one_crashing_lookup_does_not_hold_back_the_others(self, db_session, dns_answers, monkeypatch):
+        good = _domain(db_session, "good.test", mx_ok=False, next_check_at=datetime.utcnow())
+        bad = _domain(db_session, "bad.test", mx_ok=False, next_check_at=datetime.utcnow())
+        before = datetime.utcnow()
+
+        def lookup(name):
+            if name == "bad.test":
+                raise RuntimeError("boom")
+            return mxcheck.Verdict(mxcheck.OK, ["mx.mine.test"])
+        monkeypatch.setattr(mxcheck, "lookup_mx", lookup)
+        dns_answers({})
+
+        assert worker.check_due_domains(db_session) == 2
+        db_session.refresh(good)
+        assert good.status() == "ready"
+        db_session.refresh(bad)
+        assert bad.status() == "pending" and "crashed" in bad.check_error
+        assert timedelta(minutes=1) < bad.next_check_at - before <= timedelta(minutes=2, seconds=5)
+
+
+# ---------------------------------------------------------------------------
+# Mail access
+# ---------------------------------------------------------------------------
+
+class TestMailAccess:
+    def _mailbox_with_mail(self, db_session):
+        row = _domain(db_session, "one.test")
+        address = _mailbox(db_session, row, email="box@one.test")
+        _email(db_session, address, subject="First code", minutes_ago=5, size=10)
+        second = _email(db_session, address, subject="Second code", minutes_ago=0, size=20, is_read=True)
+        _email(db_session, _mailbox(db_session, row), subject="Other mailbox")
+        return address, second
+
+    def test_info_list_and_detail(self, client, db_session):
+        address, second = self._mailbox_with_mail(db_session)
+        root = f"/api/v1/short/{address.token}"
+
+        info = client.get(f"{root}/info")
+        assert info.status_code == 200
+        assert info.json()["email"] == "box@one.test" and info.json()["address_type"] == "short"
+        assert info.json()["domain"] == "one.test"
+
+        listing = client.get(f"{root}/emails").json()
+        assert [e["subject"] for e in listing["emails"]] == ["Second code", "First code"]
+        assert listing["total"] == 2
+        assert [e["size_bytes"] for e in listing["emails"]] == [20, 10]
+
+        assert client.get(f"{root}/emails", params={"unread_only": "true"}).json()["total"] == 1
+        assert client.get(f"{root}/emails", params={"search": "second"}).json()["total"] == 1
+        assert client.get(f"{root}/emails", params={"search": "second", "unread_only": "true"}).json()["total"] == 0
+        assert client.get(f"{root}/emails", params={"since": (datetime.utcnow() - timedelta(minutes=1)).isoformat()}).json()["total"] == 1
+        assert client.get(f"{root}/emails", params={"per_page": 1, "page": 2}).json()["has_next"] is False
+
+        detail = client.get(f"{root}/emails/{second.id}").json()
+        assert detail["body_html"] == "<p>Second code</p>" and detail["is_read"] is True
+
+    def test_reading_marks_the_mail_read(self, client, db_session):
+        address, _ = self._mailbox_with_mail(db_session)
+        first = db_session.query(ShortEmail).filter_by(subject="First code").one()
+        root = f"/api/v1/short/{address.token}"
+
+        assert client.get(f"{root}/emails/{first.id}", params={"mark_read": "false"}).json()["is_read"] is False
+        assert client.get(f"{root}/emails/{first.id}").json()["is_read"] is True
+        db_session.refresh(first)
+        assert first.is_read is True and first.read_at is not None
+
+    def test_raw_download(self, client, db_session):
+        address, second = self._mailbox_with_mail(db_session)
+        res = client.get(f"/api/v1/short/{address.token}/emails/{second.id}/raw")
+        assert res.status_code == 200
+        assert res.content == b"raw-Second code"
+        assert res.headers["content-type"].startswith("message/rfc822")
+        assert res.headers["x-content-type-options"] == "nosniff"
+
+    def test_attachment_download_only_serves_inert_types_inline(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        address = _mailbox(db_session, row)
+        email = _email(db_session, address)
+        pdf = ShortAttachment(email_id=email.id, filename="a.pdf", content_type="application/pdf", size_bytes=3, data=b"pdf")
+        html = ShortAttachment(
+            email_id=email.id, filename='evil".html', content_type="text/html; charset=utf-8", size_bytes=1, data=b"x",
+        )
+        db_session.add_all([pdf, html])
+        db_session.commit()
+        root = f"/api/v1/short/{address.token}/emails/{email.id}/attachments"
+
+        ok = client.get(f"{root}/{pdf.id}")
+        assert ok.status_code == 200 and ok.content == b"pdf" and ok.headers["content-type"].startswith("application/pdf")
+        blocked = client.get(f"{root}/{html.id}")
+        assert blocked.headers["content-type"].startswith("application/octet-stream")
+        assert "attachment" in blocked.headers["content-disposition"]
+        assert client.get(f"{root}/{uuid.uuid4()}").status_code == 404
+
+        # The same attachment id under another mailbox is not reachable.
+        other = _mailbox(db_session, row)
+        assert client.get(f"/api/v1/short/{other.token}/emails/{email.id}/attachments/{pdf.id}").status_code == 404
+
+    def test_delete_one_email_and_the_mailbox(self, client, db_session):
+        address, second = self._mailbox_with_mail(db_session)
+        root = f"/api/v1/short/{address.token}"
+
+        assert client.delete(f"{root}/emails/{second.id}").status_code == 204
+        assert client.delete(f"{root}/emails/{second.id}").status_code == 404
+        assert client.get(f"{root}/emails").json()["total"] == 1
+
+        assert client.delete(root).status_code == 204
+        assert client.get(f"{root}/info").status_code == 404
+        assert db_session.query(ShortAddress).filter_by(email="box@one.test").count() == 0
+        assert db_session.query(ShortEmail).filter_by(to_address="box@one.test").count() == 0
+        # The other mailbox on the same domain is untouched.
+        assert db_session.query(ShortEmail).filter_by(subject="Other mailbox").count() == 1
+
+    def test_expired_and_unknown_tokens_are_404(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        expired = _mailbox(db_session, row, age=timedelta(hours=13))
+        for path in ("info", "emails"):
+            assert client.get(f"/api/v1/short/{expired.token}/{path}").status_code == 404
+        assert client.get("/api/v1/short/" + uuid.uuid4().hex + "/info").status_code == 404
+
+    def test_status_is_public_and_minimal(self, client):
+        res = client.get("/api/v1/short/status")
+        assert res.status_code == 200 and res.json() == {"address_lifetime_hours": 12}
+
+
+class TestAdminMailboxLookup:
+    def test_search_and_detail(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        address = _mailbox(db_session, row, email="find-me@one.test")
+        _email(db_session, address, subject="Hello")
+
+        assert client.get(f"{ADMIN_ROOT}/addresses").status_code == 401
+        found = client.get(f"{ADMIN_ROOT}/addresses", params={"search": "find-me"}, headers=ADMIN).json()
+        assert found["total"] == 1
+        item = found["items"][0]
+        assert item["email"] == "find-me@one.test" and item["email_count"] == 1
+
+        detail = client.get(f"{ADMIN_ROOT}/addresses/{address.id}", headers=ADMIN).json()
+        assert [e["subject"] for e in detail["emails"]] == ["Hello"]
+
+        assert client.delete(f"{ADMIN_ROOT}/addresses/{address.id}", headers=ADMIN).status_code == 204
+        assert db_session.query(ShortEmail).count() == 0
+        assert client.get(f"{ADMIN_ROOT}/addresses/{address.id}", headers=ADMIN).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Cleanup and storage cap
+# ---------------------------------------------------------------------------
+
+class TestCleanup:
+    def test_expired_mailboxes_go_with_their_mail(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        expired = _mailbox(db_session, row, age=timedelta(hours=13))
+        _email(db_session, expired)
+        alive = _mailbox(db_session, row)
+        _email(db_session, alive)
+
+        dead_address, live_address = expired.email, alive.email
+        assert worker.cleanup_expired(db_session) == 1
+        assert db_session.query(ShortAddress).count() == 1
+        assert db_session.query(ShortEmail).filter_by(to_address=dead_address).count() == 0
+        assert db_session.query(ShortEmail).filter_by(to_address=live_address).count() == 1
+
+    def test_cleanup_runs_from_the_admin_endpoint(self, client, db_session):
+        row = _domain(db_session, "one.test")
+        _mailbox(db_session, row, age=timedelta(hours=13))
+        res = client.post(f"{ADMIN_ROOT}/cleanup", headers=ADMIN)
+        assert res.json() == {"mailboxes_deleted": 1, "emails_deleted_over_storage": 0}
+
+    def test_storage_cap_trims_the_oldest_mail_first(self, client, db_session, monkeypatch):
+        row = _domain(db_session, "one.test")
+        address = _mailbox(db_session, row)
+        _email(db_session, address, subject="newest", size=400_000, minutes_ago=0)
+        _email(db_session, address, subject="older", size=400_000, minutes_ago=5)
+        _email(db_session, address, subject="oldest", size=400_000, minutes_ago=9)
+
+        monkeypatch.setattr(settings, "SHORT_MAX_STORAGE_MB", 0)
+        assert worker.enforce_storage_limit(db_session) == 0, "0 disables the cap"
+
+        # 1.2 MB of mail under a 1 MB cap: only as much of the oldest mail
+        # goes as brings the total back down.
+        monkeypatch.setattr(settings, "SHORT_MAX_STORAGE_MB", 1)
+        assert worker.enforce_storage_limit(db_session) == 1
+        assert [s for (s,) in db_session.query(ShortEmail.subject)] == ["newest", "older"]
+
+class TestModuleSettings:
+    """The module's settings card saves through the regular config endpoint."""
+
+    @pytest.fixture
+    def config_path(self, tmp_path, monkeypatch):
+        import yaml
+
+        path = tmp_path / "config.yaml"
+        path.write_text(yaml.safe_dump({"admin": {"token": settings.ADMIN_TOKEN}}), encoding="utf-8")
+        monkeypatch.setattr(settings, "CONFIG_PATH", str(path))
+        return path
+
+    def test_settings_are_saved_in_their_own_section(self, client, db_session, config_path):
+        import yaml
+
+        res = client.put(
+            "/api/v1/admin/config",
+            json={"shortmail": {
+                "address_lifetime_hours": 24, "takes_per_domain_per_minute": 3, "allow_api_creation": False,
+            }},
+            headers=ADMIN,
+        )
+        assert res.status_code == 200, res.text
+        saved = yaml.safe_load(config_path.read_text(encoding="utf-8"))["shortmail"]
+        assert saved == {
+            "address_lifetime_hours": 24, "takes_per_domain_per_minute": 3, "allow_api_creation": False,
+        }
+        # Nothing else in the file was touched.
+        assert yaml.safe_load(config_path.read_text(encoding="utf-8"))["admin"] == {
+            "token": settings.ADMIN_TOKEN,
+        }
+
+    @pytest.mark.parametrize("patch", [
+        {"mx_check_minutes": 1},                 # below 5
+        {"mx_check_minutes": 1441},
+        {"takes_per_domain_per_minute": 0},      # below 1
+        {"takes_per_domain_per_minute": 21},
+        {"max_storage_mb": -1},
+        {"create_per_minute": -5},
+        {"allow_api_creation": "yes"},           # not a boolean
+        {"address_lifetime_hours": "twelve"},
+        {"not_a_setting": 1},
+    ])
+    def test_out_of_range_values_are_refused(self, client, db_session, config_path, patch):
+        import yaml
+
+        res = client.put("/api/v1/admin/config", json={"shortmail": patch}, headers=ADMIN)
+        assert res.status_code == 400, res.text
+        assert "shortmail" not in yaml.safe_load(config_path.read_text(encoding="utf-8"))
+
+
+class TestSchemaGuard:
+    def test_missing_tables_answer_503_with_the_migration_name(self, client, db_session):
+        _domain(db_session, "one.test")
+        ShortEmail.__table__.drop(db_session.get_bind())
+        ShortAddress.__table__.drop(db_session.get_bind())
+        ShortDomain.__table__.drop(db_session.get_bind())
+
+        for request in (
+            lambda: client.post(CREATE),
+            lambda: client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN),
+        ):
+            res = request()
+            assert res.status_code == 503
+            assert "009_short_domains" in res.json()["detail"]
+        # The regular endpoints are untouched by the missing migration.
+        assert client.post("/api/v1/addresses").status_code == 200

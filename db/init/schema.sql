@@ -277,3 +277,123 @@ ALTER TABLE email_recipients SET (
     autovacuum_vacuum_scale_factor = 0.02,
     autovacuum_analyze_scale_factor = 0.01
 );
+
+-- ============================================================================
+-- Short-domain temp mail module
+-- Kept identical to db/migrations/009_short_domains.sql followed by
+-- 010_short_domain_auto_disable.sql. Independent of the
+-- temp/permanent mailbox tables above: nothing here is read or written by that
+-- code.
+-- ============================================================================
+
+-- Table: short_domains
+-- Domain pool of the module. A domain is "ready" (usable by the creation
+-- queue) while enabled AND mx_ok. The MX check switches a domain off when its
+-- records stop pointing here (enabled FALSE, auto_disabled TRUE) and back on
+-- once they do again; a domain the operator switched off (auto_disabled
+-- FALSE) is never checked and so never switched back on by the checker.
+CREATE TABLE short_domains (
+    id SERIAL PRIMARY KEY,
+    domain VARCHAR(253) NOT NULL UNIQUE,
+    -- Operator switch; the MX check turns it off together with auto_disabled.
+    enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    -- TRUE while the automatic MX check keeps the domain switched off.
+    auto_disabled BOOLEAN NOT NULL DEFAULT FALSE,
+    -- New domains start FALSE and only enter the queue after a check passed.
+    mx_ok BOOLEAN NOT NULL DEFAULT FALSE,
+    mx_records TEXT NOT NULL DEFAULT '',
+    check_error VARCHAR(255) NOT NULL DEFAULT '',
+    checked_at TIMESTAMP,
+    next_check_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- Creation quota: take_count takes in natural minute take_minute
+    -- (epoch / 60); resets on its own when the minute changes.
+    take_minute BIGINT NOT NULL DEFAULT 0,
+    take_count SMALLINT NOT NULL DEFAULT 0,
+    taken_total INTEGER NOT NULL DEFAULT 0,
+    last_taken_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- The queue picks the least recently taken ready domain that still has quota.
+CREATE INDEX idx_short_domains_queue
+    ON short_domains (last_taken_at, id) INCLUDE (take_minute, take_count)
+    WHERE enabled IS TRUE AND mx_ok IS TRUE;
+CREATE INDEX idx_short_domains_next_check ON short_domains(next_check_at);
+
+COMMENT ON TABLE short_domains IS 'Domain pool of the short-domain temp mail module (independent of config.yaml domains)';
+
+-- Table: short_addresses
+-- Mailboxes created on short domains by the queue
+CREATE TABLE short_addresses (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    domain_id INTEGER NOT NULL REFERENCES short_domains(id) ON DELETE CASCADE,
+    email VARCHAR(255) NOT NULL UNIQUE,
+    domain VARCHAR(253) NOT NULL,
+    token VARCHAR(64) NOT NULL UNIQUE,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMP NOT NULL,
+
+    CONSTRAINT short_addresses_email_check CHECK (email ~ '^[^@]+@[^@]+$')
+);
+
+CREATE INDEX idx_short_addresses_domain ON short_addresses(domain_id);
+CREATE INDEX idx_short_addresses_expires ON short_addresses(expires_at);
+
+COMMENT ON TABLE short_addresses IS 'Mailboxes of the short-domain module; deleted with their mail when they expire';
+COMMENT ON COLUMN short_addresses.token IS 'Access token for API authentication';
+
+-- Table: short_emails
+-- Mail delivered to short_addresses (one row per message and recipient)
+CREATE TABLE short_emails (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    address_id UUID NOT NULL REFERENCES short_addresses(id) ON DELETE CASCADE,
+    message_id VARCHAR(255),
+    subject TEXT,
+    from_address VARCHAR(255) NOT NULL,
+    to_address VARCHAR(255) NOT NULL,
+    raw_headers TEXT NOT NULL,
+    body_plain TEXT,
+    body_html TEXT,
+    raw_message BYTEA NOT NULL,
+    size_bytes BIGINT NOT NULL DEFAULT 0,
+
+    dkim_valid BOOLEAN DEFAULT NULL,
+    spf_result VARCHAR(20),
+    dmarc_result VARCHAR(20),
+
+    has_attachments BOOLEAN DEFAULT FALSE,
+    is_read BOOLEAN NOT NULL DEFAULT FALSE,
+    read_at TIMESTAMP,
+    received_at TIMESTAMP NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT short_emails_size_check CHECK (size_bytes >= 0)
+);
+
+CREATE INDEX idx_short_emails_address ON short_emails (address_id, received_at DESC);
+CREATE INDEX idx_short_emails_received ON short_emails (received_at);
+
+COMMENT ON TABLE short_emails IS 'Mail received by short-domain mailboxes';
+
+-- Table: short_attachments
+CREATE TABLE short_attachments (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email_id UUID NOT NULL REFERENCES short_emails(id) ON DELETE CASCADE,
+    filename VARCHAR(255) NOT NULL,
+    content_type VARCHAR(127) NOT NULL,
+    size_bytes BIGINT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+
+    CONSTRAINT short_attachments_size_check CHECK (size_bytes >= 0)
+);
+
+CREATE INDEX idx_short_attachments_email ON short_attachments (email_id);
+
+ALTER TABLE short_addresses SET (
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_analyze_scale_factor = 0.01
+);
+ALTER TABLE short_emails SET (
+    autovacuum_vacuum_scale_factor = 0.02,
+    autovacuum_analyze_scale_factor = 0.01
+);

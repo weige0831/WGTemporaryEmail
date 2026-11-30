@@ -20,12 +20,22 @@ import (
 type SessionDB interface {
 	AddressExists(email string) (bool, error)
 	StoreEmail(email *EmailData, attachments []AttachmentData) error
+	// Short-domain module (see short_domains.go).
+	ShortDomainActive(domain string) bool
+	ShortAddressExists(email string) (bool, error)
+	StoreShortEmail(email *EmailData, attachments []AttachmentData) error
+	// RefreshShortDomains re-reads the set for a domain that may have become
+	// ready since the last poll.
+	RefreshShortDomains() error
 }
 
 // Session represents an SMTP session
 type Session struct {
-	from       string
-	to         []string
+	from string
+	to   []string
+	// Recipients of s.to that belong to the short-domain module (keyed by
+	// the normalized address). Their mail goes to the module's own tables.
+	shortTo    map[string]bool
 	remoteAddr string
 	hostname   string
 	cfg        *Config
@@ -35,13 +45,47 @@ type Session struct {
 	rcptTries  int
 }
 
-// maxConcurrentDataParses bounds the peak memory of simultaneous DATA
-// handling. enmime keeps the raw message, decoded bodies and attachments in
-// memory. Six small messages are fine; the wait below also absorbs a normal
-// burst instead of bouncing legitimate mail.
-const maxConcurrentDataParses = 6
+// DATA handling keeps the raw message, decoded bodies and attachments in
+// memory until StoreEmail returns, so it is bounded by two pools:
+//
+//   - maxConcurrentDataParses messages of up to largeMessageBytes. That is
+//     nearly all mail (verification codes, notifications), and the pool is
+//     sized for a full house of sessions (server.max_connections) to be in
+//     DATA at once: a 451 here makes large senders such as SES retry minutes
+//     later, which the user sees as mail that never arrived.
+//   - maxConcurrentLargeData messages above largeMessageBytes. Each holds far
+//     more memory, so only a few may be in flight. This is what bounds the
+//     worst case: maxConcurrentDataParses × largeMessageBytes plus
+//     maxConcurrentLargeData × max_message_size, times the parser's copies.
+//
+// A sender that finds a pool exhausted waits dataQueueWait for a slot instead
+// of being refused at once. The wait must stay well below the server's 30s
+// ReadTimeout, which keeps running while the sender queues.
+const (
+	maxConcurrentDataParses = 256
+	maxConcurrentLargeData  = 4
+	largeMessageBytes       = 512 << 10
+)
 
-var dataParseSlots = make(chan struct{}, maxConcurrentDataParses)
+// dataQueueWait is a variable so tests can shorten it.
+var dataQueueWait = 10 * time.Second
+
+var (
+	dataParseSlots = make(chan struct{}, maxConcurrentDataParses)
+	largeDataSlots = make(chan struct{}, maxConcurrentLargeData)
+)
+
+// acquireSlot waits up to dataQueueWait for a free slot in the pool.
+func acquireSlot(slots chan struct{}) bool {
+	timer := time.NewTimer(dataQueueWait)
+	defer timer.Stop()
+	select {
+	case slots <- struct{}{}:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
 
 // NewSession creates a new SMTP session
 func NewSession(remoteAddr, hostname string, cfg *Config, db SessionDB, validator *Validator, domains *DomainSet) *Session {
@@ -118,6 +162,7 @@ func (s *Session) Mail(from string, opts *smtp.MailOptions) error {
 	log.Printf("[%s] MAIL FROM: <%s>", s.remoteAddr, sanitizeForLog(from))
 	s.from = from
 	s.to = nil
+	s.shortTo = nil
 	return nil
 }
 
@@ -163,7 +208,20 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 			}
 		}
 	}
-	if !s.domains.Contains(domain) {
+	inConfig := s.domains.Contains(domain)
+	// Short-domain module: its domains come from the database, not from the
+	// config list above, so they are looked up separately.
+	isShort := s.db.ShortDomainActive(domain)
+	// The set is polled every few seconds. A domain that became ready inside
+	// that gap must not cost the sender a permanent bounce, so it is re-read
+	// once before the recipient is turned away.
+	if !inConfig && !isShort && allowShortRefresh(time.Now()) {
+		if err := s.db.RefreshShortDomains(); err == nil && s.db.ShortDomainActive(domain) {
+			isShort = true
+			log.Printf("[%s] Domain %s accepted right after a short-domain refresh", s.remoteAddr, domain)
+		}
+	}
+	if !inConfig && !isShort {
 		log.Printf("[%s] REJECTED: Domain not accepted: %s (allowed: %v)", s.remoteAddr, sanitizeForLog(domain), s.cfg.Domains)
 		return smtpError(550, [3]int{5, 7, 1}, "relay access denied")
 	}
@@ -171,8 +229,33 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	// Normalize email address to lowercase for consistent storage
 	normalizedEmail := strings.ToLower(addr.Address)
 
-	// Check if address exists in database
-	exists, err := s.db.AddressExists(normalizedEmail)
+	// Check if address exists in database. Which table answers depends on
+	// the polled set: a domain in it checks the short-domain table first and
+	// falls back to the regular one; any other domain costs the single
+	// regular query it always did. A config domain (a wildcard in the list
+	// covers pool names) may also be in the pool, whose mailboxes live in the
+	// other table, so a miss on the regular table is followed by a lookup
+	// there. Only that miss pays: the answer must not depend on when the
+	// pool was last re-read.
+	exists, fromShort := false, false
+	if isShort {
+		exists, err = s.db.ShortAddressExists(normalizedEmail)
+		fromShort = exists
+		if err == nil && !exists && inConfig {
+			exists, err = s.db.AddressExists(normalizedEmail)
+		}
+	} else {
+		exists, err = s.db.AddressExists(normalizedEmail)
+		if err == nil && !exists && inConfig {
+			if allowShortRefresh(time.Now()) {
+				// Brings the set up to date for the next recipient; the
+				// lookup below does not wait for it.
+				_ = s.db.RefreshShortDomains()
+			}
+			exists, err = s.db.ShortAddressExists(normalizedEmail)
+			fromShort = exists
+		}
+	}
 	if err != nil {
 		log.Printf("[%s] ERROR: Failed to check address existence for %s: %v", s.remoteAddr, sanitizeForLog(normalizedEmail), err)
 		return smtpError(451, [3]int{4, 3, 0}, "temporary server error")
@@ -181,6 +264,12 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	if !exists {
 		log.Printf("[%s] REJECTED: Address does not exist: %s", s.remoteAddr, sanitizeForLog(normalizedEmail))
 		return smtpError(550, [3]int{5, 1, 1}, "mailbox unavailable")
+	}
+	if fromShort {
+		if s.shortTo == nil {
+			s.shortTo = make(map[string]bool)
+		}
+		s.shortTo[normalizedEmail] = true
 	}
 
 	// Accept the recipient. Duplicate RCPT commands for the same address are
@@ -209,20 +298,19 @@ func (s *Session) Data(r io.Reader) error {
 		return smtpError(503, [3]int{5, 5, 1}, "no valid recipients")
 	}
 
-	// Bound concurrent MIME parsing: the raw message, decoded bodies and
-	// attachments all live in memory until StoreEmail returns. Wait briefly
-	// for a slot so a normal burst queues instead of being rejected; an
-	// attacker holding all slots still gets a transient refusal.
-	select {
-	case dataParseSlots <- struct{}{}:
-		defer func() { <-dataParseSlots }()
-	case <-time.After(5 * time.Second):
+	// Bound concurrent message handling: the raw message, decoded bodies and
+	// attachments all live in memory until StoreEmail returns. Wait for a
+	// slot so a burst queues instead of being rejected; a sender holding all
+	// slots still gets a transient refusal.
+	if !acquireSlot(dataParseSlots) {
 		log.Printf("[%s] REJECTED: too many concurrent DATA operations", s.remoteAddr)
 		return smtpError(451, [3]int{4, 7, 0}, "server busy, try again later")
 	}
+	defer func() { <-dataParseSlots }()
 	defer func() {
 		s.from = ""
 		s.to = nil
+		s.shortTo = nil
 		s.rcptTries = 0
 	}()
 
@@ -234,12 +322,33 @@ func (s *Session) Data(r io.Reader) error {
 		return smtpError(451, [3]int{4, 7, 0}, "too many messages from your address, try again later")
 	}
 
-	// Read the message
+	// Read the message. The first largeMessageBytes are covered by the slot
+	// already held; only a message that goes beyond it needs a large-message
+	// slot as well, so an oversized message cannot borrow small-message
+	// memory. The whole read stays capped at max_message_size.
 	buf := new(bytes.Buffer)
-	size, err := buf.ReadFrom(io.LimitReader(r, s.cfg.GetMaxMessageSize()))
+	maxSize := s.cfg.GetMaxMessageSize()
+	firstLimit := largeMessageBytes
+	if int64(firstLimit) > maxSize {
+		firstLimit = int(maxSize)
+	}
+	size, err := buf.ReadFrom(io.LimitReader(r, int64(firstLimit)))
 	if err != nil {
 		log.Printf("[%s] ERROR: Failed to read message: %v", s.remoteAddr, err)
 		return smtpError(451, [3]int{4, 3, 0}, "error reading message")
+	}
+	if int64(firstLimit) == largeMessageBytes && size >= largeMessageBytes {
+		if !acquireSlot(largeDataSlots) {
+			log.Printf("[%s] REJECTED: too many large messages in flight (%d bytes read)", s.remoteAddr, size)
+			return smtpError(451, [3]int{4, 7, 0}, "server busy, try again later")
+		}
+		defer func() { <-largeDataSlots }()
+		rest, err := buf.ReadFrom(io.LimitReader(r, maxSize-size))
+		size += rest
+		if err != nil {
+			log.Printf("[%s] ERROR: Failed to read message: %v", s.remoteAddr, err)
+			return smtpError(451, [3]int{4, 3, 0}, "error reading message")
+		}
 	}
 
 	if size >= s.cfg.GetMaxMessageSize() {
@@ -251,7 +360,10 @@ func (s *Session) Data(r io.Reader) error {
 	log.Printf("[%s] Received message (%d bytes)", s.remoteAddr, size)
 
 	// Cap the number of MIME parts before the parser allocates per-part state.
-	if limit := s.cfg.GetMaxMIMEParts(); limit > 0 {
+	// Only multipart messages can create MIME parts; counting every line that
+	// starts with "--" also rejected legitimate plain-text mail (signatures,
+	// diffs, SQL dumps) that happened to contain more than the cap.
+	if limit := s.cfg.GetMaxMIMEParts(); limit > 0 && isMultipartMessage(rawMessage) {
 		if parts := countMIMEParts(rawMessage); parts > limit {
 			log.Printf("[%s] REJECTED: too many MIME parts (%d > %d)", s.remoteAddr, parts, limit)
 			return smtpError(552, [3]int{5, 3, 4}, "message has too many MIME parts")
@@ -287,11 +399,16 @@ func (s *Session) Data(r io.Reader) error {
 
 	log.Printf("[%s] Parsed - Subject: '%s', Attachments: %d", s.remoteAddr, sanitizeForLog(emailData.Subject), len(attachments))
 
-	// Store email for each recipient
+	// Store email for each recipient. A short-domain recipient is stored in
+	// the module's own tables; every other recipient as before.
 	for _, recipient := range s.to {
 		emailData.ToAddr = recipient
 
-		if err := s.db.StoreEmail(emailData, attachments); err != nil {
+		store := s.db.StoreEmail
+		if s.shortTo[recipient] {
+			store = s.db.StoreShortEmail
+		}
+		if err := store(emailData, attachments); err != nil {
 			if errors.Is(err, ErrStorageFull) {
 				log.Printf("[%s] REJECTED: global storage limit reached", s.remoteAddr)
 				return smtpError(452, [3]int{4, 2, 2}, "mailbox storage limit reached, try again later")
@@ -312,7 +429,12 @@ func (s *Session) Reset() {
 	log.Printf("[%s] RSET: Transaction reset", s.remoteAddr)
 	s.from = ""
 	s.to = nil
-	s.rcptTries = 0
+	s.shortTo = nil
+	// rcptTries is deliberately NOT reset here: it is a per-connection budget
+	// protecting the shared database pool. go-smtp calls Reset on RSET (and
+	// after a transaction), so resetting it let one unauthenticated connection
+	// issue an unbounded number of random RCPT/DB lookups without ever sending
+	// DATA.
 }
 
 // Logout is called when the client disconnects
@@ -451,11 +573,20 @@ func allowMessageFrom(ip string, limit int) bool {
 		}
 	}
 	// A distributed source can fill the map faster than one-hour expiry. Keep
-	// memory bounded; resetting the windows is preferable to exhausting the
-	// 256 MB container.
+	// memory bounded by evicting the oldest entry. Clearing the whole table
+	// would reset the attacker's own exhausted counter and everybody else's,
+	// making the limit ineffective exactly when it is needed.
 	if len(ipWindows) >= 8192 {
-		log.Printf("Per-IP rate-limit table reached 8192 entries; resetting windows")
-		ipWindows = make(map[string]*ipWindow)
+		var oldestKey string
+		var oldest time.Time
+		for key, w := range ipWindows {
+			if oldestKey == "" || w.start.Before(oldest) {
+				oldestKey, oldest = key, w.start
+			}
+		}
+		if oldestKey != "" {
+			delete(ipWindows, oldestKey)
+		}
 	}
 
 	w, ok := ipWindows[ip]
@@ -479,6 +610,26 @@ func allowMessageFrom(ip string, limit int) bool {
 // the loop can stop: a 10 MB message consisting only of newlines produced ten
 // million headers (~240 MB) and could take the container down. Walking the
 // bytes keeps the cost linear in the message size with no allocation.
+// isMultipartMessage reports whether the header block declares a multipart
+// content type. Only those messages can produce MIME parts; the part cap must
+// not be charged against plain-text bodies that happen to contain "--" lines.
+func isMultipartMessage(raw []byte) bool {
+	headerEnd := len(raw)
+	if i := bytes.Index(raw, []byte("\r\n\r\n")); i >= 0 {
+		headerEnd = i
+	} else if i := bytes.Index(raw, []byte("\n\n")); i >= 0 {
+		headerEnd = i
+	}
+	// Headers are normally tiny; cap the scan so a header-only flood cannot
+	// make this pre-check allocate a full-message lowercase copy.
+	if headerEnd > 64*1024 {
+		headerEnd = 64 * 1024
+	}
+	lower := bytes.ToLower(raw[:headerEnd])
+	return bytes.Contains(lower, []byte("content-type:")) &&
+		bytes.Contains(lower, []byte("multipart/"))
+}
+
 func countMIMEParts(raw []byte) int {
 	parts := 0
 	atLineStart := true

@@ -7,15 +7,23 @@ import faulthandler
 import threading
 import logging
 import os
+import sys
 import time
+
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from app.config import settings, enforce_credential_policy, reload_settings
 from app.database import check_db_connection
 from app import adaptive, stats
+from app.inflight import InflightLimit, inflight_limit
+from app.maintenance import MaintenanceMode, is_on as maintenance_is_on, sync_flag as sync_maintenance_flag
 from app.routers import addresses_router, emails_router, admin_router, setup_router, permanent_router
 from app.routers.setup import ensure_setup_key
 from app.cleanup import run_cleanup_loop
 from app.runtime_config import read_config, write_config, write_web_config
+from app.short.admin_router import router as short_admin_router
+from app.short.router import domain_router as short_domain_router, router as short_router
+from app.short.worker import run_worker as run_short_worker
 
 # Configure logging
 logging.basicConfig(
@@ -34,16 +42,36 @@ def _enforce_credential_policy(cfg) -> None:
 # prints the stack of every thread to stderr at that interval. If the service
 # ever hangs again (pool exhaustion, deadlock), `docker logs` then shows exactly
 # where the threads are stuck instead of leaving us to guess.
+#
+# The dump is taken by faulthandler.dump_traceback() from a thread of our own:
+# it stops the other threads for the moment of the dump. It must not be
+# faulthandler.dump_traceback_later(), whose timer thread walks the stacks
+# while the threads keep running, without the GIL. On a busy worker that
+# crashed the process every few hours - in the middle of writing a stack, and
+# without a word, because that thread blocks every signal - and uvicorn
+# replaced the worker ("Child process died").
 _faulthandler_seconds = int(os.getenv('FAULTHANDLER_SECONDS', '0') or 0)
+
+
+def _dump_stacks_periodically(interval: float) -> None:
+    while True:
+        time.sleep(interval)
+        sys.stderr.write(f'--- thread stacks of process {os.getpid()}:\n')
+        sys.stderr.flush()
+        faulthandler.dump_traceback(all_threads=True)
+
+
 if _faulthandler_seconds > 0:
     faulthandler.enable()
-    faulthandler.dump_traceback_later(_faulthandler_seconds, repeat=True)
+    threading.Thread(
+        target=_dump_stacks_periodically, args=(_faulthandler_seconds,), name='stack-dump', daemon=True,
+    ).start()
 
 # Create FastAPI app
 app = FastAPI(
     title="Tempmail Server API",
     description="Tempmail backend API - receive and manage temporary email addresses",
-    version="1.6.7",
+    version="1.6.17",
     docs_url="/docs" if settings.DOCS_ENABLED else None,
     redoc_url="/redoc" if settings.DOCS_ENABLED else None,
     openapi_url="/openapi.json" if settings.DOCS_ENABLED else None
@@ -110,6 +138,19 @@ async def adaptive_load_gate(request, call_next):
         return await call_next(request)
     finally:
         adaptive.gate.release(browser)
+
+
+# Added after the load gate, so it wraps it: a request held at this limit is
+# a suspended task that has not built the middleware stack a request inside
+# carries. Only the maintenance switch sits outside it.
+app.add_middleware(
+    InflightLimit,
+    limit=inflight_limit(settings.DB_POOL_SIZE + settings.DB_MAX_OVERFLOW),
+)
+
+# Outermost: while maintenance is on, visitors get the notice before a request
+# takes an in-flight slot or reaches the load gate.
+app.add_middleware(MaintenanceMode)
 
 
 def _validate_connection_budget() -> None:
@@ -239,6 +280,16 @@ async def startup_event():
         except Exception as e:  # never block startup on this
             logger.warning("Could not clear the stored setup key: %s", e)
 
+    # If config.yaml was empty/corrupt at import time, ensure_setup_key (or the
+    # setup-key cleanup above) may have restored it from config.yaml.bak. The
+    # module-level settings still reflect the empty file until this reload;
+    # without it the process can run with no domains/admin token even though
+    # the recovered file on disk is complete.
+    try:
+        reload_settings()
+    except Exception as e:  # never block startup on a transient read
+        logger.warning("Could not reload configuration after startup recovery: %s", e)
+
     # Publish the handful of settings nginx needs (panel hostname, IP-access
     # policy, TLS/docs switches) into a separate file, so the web container no
     # longer needs config.yaml with its DB password and admin token.
@@ -247,11 +298,18 @@ async def startup_event():
         logger.info("Published web-config.env for the nginx container")
     except Exception as e:
         logger.error("Could not publish web-config.env: %s", e)
+    # The pages follow the maintenance switch from the first request on.
+    sync_maintenance_flag()
 
     # Start cleanup thread
     cleanup_thread = threading.Thread(target=run_cleanup_loop, daemon=True)
     cleanup_thread.start()
     logger.info("Cleanup thread started")
+
+    # Background work of the short-domain module (MX checks, its own cleanup).
+    # It touches only that module's tables; when its migration is missing it
+    # logs the fix once and the rest of the service is unaffected.
+    threading.Thread(target=run_short_worker, daemon=True).start()
 
     # Pool watchdog: a request that hangs keeps its connection until the client
     # gives up, and if enough of them pile up the pool starves and every later
@@ -383,12 +441,18 @@ def health_check():
     # Perform actual health check
     db_ok = check_db_connection()
 
+    content = {
+        "status": "healthy" if db_ok else "unhealthy",
+        "database": "connected" if db_ok else "disconnected"
+    }
+    # Said only while it is on: the check stays free of configuration detail
+    # otherwise, and monitoring can tell a closed site from a broken one.
+    if maintenance_is_on():
+        content["maintenance"] = True
+
     result = JSONResponse(
         status_code=200 if db_ok else 503,
-        content={
-            "status": "healthy" if db_ok else "unhealthy",
-            "database": "connected" if db_ok else "disconnected"
-        }
+        content=content,
     )
 
     # Update cache
@@ -403,8 +467,13 @@ def health_check():
 # /{token}/emails patterns that would otherwise shadow /admin/emails.
 app.include_router(setup_router)
 app.include_router(admin_router)
+# Short-domain module: its static paths must also come before the emails
+# router, or /api/v1/short/<token> would be read as one mailbox token.
+app.include_router(short_admin_router)
+app.include_router(short_domain_router)
 app.include_router(permanent_router)
 app.include_router(addresses_router)
+app.include_router(short_router)
 app.include_router(emails_router)
 
 
@@ -423,6 +492,24 @@ async def internal_error_handler(request, exc):
     return JSONResponse(
         status_code=500,
         content={"detail": "Internal server error"}
+    )
+
+
+@app.exception_handler(PoolTimeout)
+async def pool_exhausted_handler(request, exc):
+    """Every pooled connection was busy for the whole pool_timeout.
+
+    This is the database being slow or unreachable, not a bug: say so with a
+    retry hint and one log line. As an unhandled error each of these printed a
+    full traceback, and under load the printing alone kept the workers busy.
+    """
+    route = request.scope.get("route")
+    path = getattr(route, "path", "<unmatched>")
+    logger.warning("Database pool exhausted: %s %s", request.method, path)
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Database is busy; retry shortly"},
+        headers={"Retry-After": "1"}
     )
 
 

@@ -70,6 +70,12 @@ func main() {
 	// Watch config.yaml for hot-reloaded changes (e.g. domains from the admin panel)
 	go watchConfig(configPath, hashFile(configPath), server.ReloadTLS)
 
+	// Keep the in-memory set of the short-domain module's active domains in
+	// step with the database. Regular delivery does not depend on it: while
+	// the set is empty (or the module's tables do not exist yet) every
+	// recipient takes the config-based path.
+	go db.WatchShortDomains()
+
 	// Wait for interrupt signal
 	sigChan := make(chan os.Signal, 1)
 	signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)

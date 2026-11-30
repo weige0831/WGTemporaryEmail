@@ -12,6 +12,19 @@ services:
     # clients faster than the 2-hour TCP default.
     command: >
       postgres
+      -c max_connections=${DB_MAX_CONNECTIONS:-100}
+      -c shared_buffers=${PG_SHARED_BUFFERS:-128MB}
+      -c effective_cache_size=${PG_EFFECTIVE_CACHE_SIZE:-512MB}
+      -c work_mem=${PG_WORK_MEM:-4MB}
+      -c maintenance_work_mem=${PG_MAINTENANCE_WORK_MEM:-128MB}
+      -c wal_buffers=${PG_WAL_BUFFERS:-16MB}
+      -c max_worker_processes=${PG_MAX_WORKER_PROCESSES:-4}
+      -c max_parallel_workers=${PG_MAX_PARALLEL_WORKERS:-2}
+      -c max_parallel_workers_per_gather=${PG_MAX_PARALLEL_WORKERS_PER_GATHER:-2}
+      -c random_page_cost=${PG_RANDOM_PAGE_COST:-1.1}
+      -c effective_io_concurrency=${PG_EFFECTIVE_IO_CONCURRENCY:-200}
+      -c checkpoint_completion_target=${PG_CHECKPOINT_COMPLETION_TARGET:-0.9}
+      -c wal_compression=${PG_WAL_COMPRESSION:-on}
       -c idle_in_transaction_session_timeout=60s
       -c tcp_keepalives_idle=60
       -c tcp_keepalives_interval=15
@@ -24,9 +37,12 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    # Cap the blast radius of a runaway query or connection storm.
-    mem_limit: 384m
-    pids_limit: 256
+    # The defaults fit a 1-2 GB VPS. A high-spec host raises these through
+    # .env (PG_MEM_LIMIT, PG_SHARED_BUFFERS, PG_WORK_MEM, ...); only backend
+    # memory for connections actually used is allocated.
+    mem_limit: ${PG_MEM_LIMIT:-384m}
+    shm_size: ${PG_SHM_SIZE:-128mb}
+    pids_limit: 512
     security_opt:
       - no-new-privileges:true
     logging:
@@ -53,6 +69,7 @@ services:
       CONFIG_PATH: /config/config.yaml
       API_HOST: ${API_HOST:-0.0.0.0}  # Bind to all interfaces in container by default
       API_WORKERS: ${API_WORKERS:-2}
+      DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-100}
       PYTHONDONTWRITEBYTECODE: "1"    # root filesystem is read-only
       # Every 5 minutes dump all thread stacks to the log: if the service hangs
       # again, `docker compose logs api` shows where the threads are stuck.
@@ -77,8 +94,8 @@ services:
       timeout: 5s
       retries: 3
       start_period: 10s
-    mem_limit: 384m
-    pids_limit: 256
+    mem_limit: ${API_MEM_LIMIT:-384m}
+    pids_limit: 512
     read_only: true
     tmpfs:
       - /tmp
@@ -124,8 +141,8 @@ services:
       start_period: 5s
     # Bound concurrent MIME parsing in the MX; 6 large messages can peak near
     # this cap, while normal mail uses only a few MB.
-    mem_limit: 320m
-    pids_limit: 256
+    mem_limit: ${MX_MEM_LIMIT:-320m}
+    pids_limit: 512
     read_only: true
     tmpfs:
       - /tmp
@@ -149,6 +166,10 @@ services:
       context: ./web
       dockerfile: Dockerfile
     container_name: tempmail_web
+    environment:
+      # Public hosts keep the per-IP nginx buckets. A deployment behind a
+      # port mapper (all clients share the ingress IP) sets this to false.
+      EDGE_LIMITS_ENABLED: ${EDGE_LIMITS_ENABLED:-true}
     ports:
       - "${WEB_PORT:-80}:80"
       - "443:443"
@@ -175,7 +196,7 @@ services:
       nofile:
         soft: 65535
         hard: 65535
-    mem_limit: 192m
+    mem_limit: ${WEB_MEM_LIMIT:-192m}
     pids_limit: 256
     security_opt:
       - no-new-privileges:true

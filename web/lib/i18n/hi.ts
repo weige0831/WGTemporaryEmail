@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const hi: Partial<Dict> = {
-  nav: { about: "परिचय", privacy: "गोपनीयता", api: "API", permanentMailbox: "स्थायी मेलबॉक्स", tempMailbox: "अस्थायी मेलबॉक्स" },
+  nav: { about: "परिचय", privacy: "गोपनीयता", api: "API", permanentMailbox: "स्थायी मेलबॉक्स", tempMailbox: "अस्थायी मेलबॉक्स", shortMailbox: "शॉर्ट-डोमेन मेलबॉक्स" },
   home: {
     yourTempEmail: "आपका अस्थायी ईमेल",
     readyDesc: "आपका अस्थायी ईमेल तैयार है। यह {time} में स्वतः हटा दिया जाएगा।",

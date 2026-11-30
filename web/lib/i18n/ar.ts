@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const ar: Partial<Dict> = {
-  nav: { about: "حول", privacy: "الخصوصية", api: "API", permanentMailbox: "صندوق دائم", tempMailbox: "صندوق مؤقت" },
+  nav: { about: "حول", privacy: "الخصوصية", api: "API", permanentMailbox: "صندوق دائم", tempMailbox: "صندوق مؤقت", shortMailbox: "صندوق النطاق القصير" },
   home: {
     yourTempEmail: "بريدك المؤقت",
     readyDesc: "بريدك المؤقت جاهز. سيتم حذفه تلقائيًا خلال {time}.",

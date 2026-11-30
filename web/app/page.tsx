@@ -368,6 +368,9 @@ export default function Home() {
             <Link href="/api" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.api")}
             </Link>
+<Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
+              {t("nav.shortMailbox")}
+            </Link>
             <Link href="/mailbox" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.permanentMailbox")}
             </Link>
@@ -700,6 +703,10 @@ export default function Home() {
             •{" "}
             <Link href="/api" className="hover:text-foreground">
               {t("nav.api")}
+            </Link>{" "}
+            •{" "}
+            <Link href="/short" className="hover:text-foreground">
+              {t("nav.shortMailbox")}
             </Link>{" "}
             •{" "}
             <Link href="/mailbox" className="hover:text-foreground">

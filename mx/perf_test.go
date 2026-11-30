@@ -53,6 +53,24 @@ func TestCountMIMEPartsNewlineFlood(t *testing.T) {
 	}
 }
 
+func TestIsMultipartMessage(t *testing.T) {
+	cases := map[string]struct {
+		raw  string
+		want bool
+	}{
+		"multipart":       {"Content-Type: multipart/mixed; boundary=x\r\n\r\n--x\r\n", true},
+		"folded header":   {"Content-Type: multipart/alternative;\r\n boundary=x\r\n\r\nbody", true},
+		"plain":           {"Content-Type: text/plain\r\n\r\n-- not a boundary\n-- another", false},
+		"no content type": {"Subject: hello\n\n--x\n", false},
+		"body only":       {"--x\n--y\n", false},
+	}
+	for name, tc := range cases {
+		if got := isMultipartMessage([]byte(tc.raw)); got != tc.want {
+			t.Errorf("%s: isMultipartMessage=%v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestCountMIMEPartsStopsAtCap(t *testing.T) {
 	raw := []byte(strings.Repeat("--x\n", 200000))
 	if got := countMIMEParts(raw); got != 100001 {

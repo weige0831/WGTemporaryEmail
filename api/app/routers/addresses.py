@@ -68,8 +68,24 @@ def _create_temp_address(
         existing = db.query(Address).filter(Address.email == email).first()
         if existing:
             if existing.is_expired():
-                db.delete(existing)
+                # Conditional bulk DELETE: a concurrent cleanup may already
+                # have removed this row, and deleting a stale ORM instance
+                # would turn the request into an unhandled 500.
+                deleted = (
+                    db.query(Address)
+                    .filter(
+                        Address.id == existing.id,
+                        Address.expires_at.isnot(None),
+                        Address.expires_at < now,
+                    )
+                    .delete(synchronize_session=False)
+                )
                 db.commit()
+                if not deleted:
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Email address '{email}' is already taken"
+                    )
             else:
                 raise HTTPException(
                     status_code=409,
@@ -150,11 +166,21 @@ def _create_temp_address(
     return payload
 
 
+def _is_web_client(value: Optional[str]) -> bool:
+    """The bundled web panel adds this non-secret marker to creation calls.
+
+    It is not a security boundary (the static JS is public), but it lets the
+    operator turn off direct API creation while keeping the web UI working.
+    """
+    return (value or "").strip().lower() in ("1", "web", "true")
+
+
 @router.post("/addresses", response_model=AddressResponse)
 def create_address(
     background_tasks: BackgroundTasks,
     request: AddressCreate = AddressCreate(),
     x_api_key: Optional[str] = Header(None),
+    x_web_client: Optional[str] = Header(None),
     db: Session = Depends(get_db),
     _: None = Depends(create_address_rate_limit),
 ):
@@ -176,7 +202,18 @@ def create_address(
     """
     identity = resolve_token(db, x_api_key)
     if identity is not None:
+        if not settings.ALLOW_API_CREATION:
+            raise HTTPException(
+                status_code=403,
+                detail='API mailbox creation is disabled (integration.allow_creation)',
+            )
         require_scope(identity, SCOPE_TEMP_CREATE)
+
+    if not settings.ALLOW_API_CREATION and not _is_web_client(x_web_client):
+        raise HTTPException(
+            status_code=403,
+            detail='Mailbox creation is only available from the web panel',
+        )
 
     domain = request.domain
     if domain is None:
@@ -204,6 +241,11 @@ def create_temp_address_api(
     `temp.create` is required only for private domains (and, when supplied, is
     validated on public domains too).
     """
+    if not settings.ALLOW_API_CREATION:
+        raise HTTPException(
+            status_code=403,
+            detail='API mailbox creation is disabled (integration.allow_creation)',
+        )
     identity = resolve_token(db, x_api_key)
     if identity is not None:
         require_scope(identity, SCOPE_TEMP_CREATE)

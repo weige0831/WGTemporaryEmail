@@ -27,6 +27,11 @@ CONFIG=/config/config.yaml
 # over config.yaml because this container should never hold the DB password.
 WEB_CONFIG_FILE=/web-config/web-config.env
 
+# Per-IP nginx buckets are the right default for a public host. Deployments
+# behind a port mapper (all clients share the ingress IP) can disable them
+# without changing the API-layer settings or the source defaults.
+EDGE_LIMITS_ENABLED=${EDGE_LIMITS_ENABLED:-true}
+
 USE_PLACEHOLDER="false"
 
 # Pick the real certificate when one exists, otherwise the placeholder.
@@ -71,23 +76,45 @@ cat > /etc/nginx/conf.d/00-http.conf <<'HTTP_EOF'
 map $request_uri $redacted_uri {
     # Tokens are 64 chars today; the optional tail also covers bare
     # /api/v1/<token> and request_uri query strings.
-    "~^(/api/v1/)([A-Za-z0-9_-]{20,})(/.*)?$"  $1<token>$3;
+    # Include a bare token followed by ?query, and percent-encoded variants
+    # (nginx logs $request_uri before the backend decodes it).
+    "~^(/api/v1/)([A-Za-z0-9_%.-]{20,})([/?#].*)?$"  $1<token>$3;
+    # Short-domain module mailboxes put the token one segment later. Its
+    # static paths (status, addresses, domains) are shorter than 20
+    # characters and stay readable.
+    "~^(/api/v1/short/)([A-Za-z0-9_%.-]{20,})([/?#].*)?$"  $1<token>$3;
     default                                   $request_uri;
 }
 log_format redacted '$remote_addr - $remote_user [$time_local] '
                     '"$request_method $redacted_uri $server_protocol" $status '
-                    '$body_bytes_sent "$http_referer" "$http_user_agent"';
+                    '$body_bytes_sent "$http_referer" "$http_user_agent" $request_time';
+# $request_time (seconds, milliseconds resolution) is the last field: it lets
+# the latency of real traffic be read straight from the log instead of probing.
 # The access_log itself is set per server block: a directive at http level would
 # be inherited *in addition to* the base image's unredacted one, writing every
 # request twice (once with the raw mailbox token).
 
 # --- edge rate limiting ----------------------------------------------------
-limit_req_zone $binary_remote_addr zone=api_general:10m rate=120r/m;
-limit_req_zone $binary_remote_addr zone=api_strict:10m  rate=30r/m;
-limit_req_zone $binary_remote_addr zone=api_create:10m  rate=300r/m;
+# Sized for the 8-vCPU NAT host. The API's CPU-aware adaptive gate is the
+# primary protection; these per-IP edge buckets only stop one noisy client
+# before it reaches the backend.
+limit_req_zone $binary_remote_addr zone=api_general:10m rate=1200r/m;
+limit_req_zone $binary_remote_addr zone=api_strict:10m  rate=240r/m;
+limit_req_zone $binary_remote_addr zone=api_create:10m  rate=1200r/m;
 # Temporary anonymous-creation bot filter. Browser clients pass; scripted
 # clients must use the X-API-Key API path. Remove once a WAF/challenge is in place.
 limit_conn_zone $binary_remote_addr zone=api_conn:10m;
+
+# Reuse upstream connections. Without this nginx opens a new TCP connection to
+# the API for every request and closes it immediately; under a burst the web
+# container exhausts its ephemeral port range (connect() EADDRNOTAVAIL -> 502),
+# even while the API itself is healthy.
+upstream api_backend {
+    server api:8000;
+    keepalive 64;
+    keepalive_requests 1000;
+    keepalive_timeout 30s;
+}
 
 server_tokens off;
 
@@ -215,6 +242,18 @@ build_security_headers() {
       echo 'add_header Strict-Transport-Security "max-age=31536000" always;'
     fi
   } > /etc/nginx/security-headers.conf
+  # Swagger UI and ReDoc are served by FastAPI from cdn.jsdelivr.net. The
+  # global CSP intentionally blocks third-party scripts, so the docs locations
+  # use this narrowly relaxed copy instead of weakening every page.
+  {
+    echo 'add_header X-Content-Type-Options "nosniff" always;'
+    echo 'add_header X-Frame-Options "DENY" always;'
+    echo 'add_header Referrer-Policy "strict-origin-when-cross-origin" always;'
+    echo 'add_header Content-Security-Policy "default-src '"'"'self'"'"'; script-src '"'"'self'"'"' '"'"'unsafe-inline'"'"' https://cdn.jsdelivr.net; style-src '"'"'self'"'"' '"'"'unsafe-inline'"'"' https://cdn.jsdelivr.net; img-src '"'"'self'"'"' data: https:; font-src '"'"'self'"'"' data: https://cdn.jsdelivr.net; connect-src '"'"'self'"'"'; frame-src '"'"'self'"'"' data:; frame-ancestors '"'"'none'"'"'; base-uri '"'"'self'"'"'; form-action '"'"'self'"'"'; object-src '"'"'none'"'"'" always;'
+    if [ "$FORCE_HTTPS" = "true" ]; then
+      echo 'add_header Strict-Transport-Security "max-age=31536000" always;'
+    fi
+  } > /etc/nginx/security-headers-docs.conf
 }
 
 write_security_headers() {
@@ -233,11 +272,23 @@ write_http_redirect() {
         root /var/www/certbot;
         default_type text/plain;
     }
-    location / { return 301 https://$host$request_uri; }
+    location / { return 301 https://@REDIRECT_HOST@$request_uri; }
 REDIR_EOF
     return 0
   fi
   return 1
+}
+
+# Build the active locations include. With EDGE_LIMITS_ENABLED=false the
+# limit_req/limit_conn directives are removed but the rest of the routing is
+# unchanged; this is deployment-local, so the shipped default stays on.
+prepare_locations() {
+  if [ "$EDGE_LIMITS_ENABLED" = "false" ]; then
+    sed -E '/^[[:space:]]*limit_req /d; /^[[:space:]]*limit_conn /d; /^[[:space:]]*limit_req_status /d; /^[[:space:]]*limit_conn_status /d' \
+      /etc/nginx/locations.conf > /etc/nginx/locations.active.conf
+  else
+    cp /etc/nginx/locations.conf /etc/nginx/locations.active.conf
+  fi
 }
 
 generate_conf() {
@@ -250,6 +301,21 @@ generate_conf() {
   build_security_headers
   SERVER_NAME="$WEB_HOSTNAME"
   [ -z "$SERVER_NAME" ] && SERVER_NAME="_"
+
+  # Redirects must not reflect an arbitrary Host header (open redirect) and
+  # must not send an IP visitor to https://<ip> when the certificate only
+  # covers the configured panel hostname. Use the validated hostname; fall back
+  # to $host only when no panel hostname is configured at all.
+  if [ -n "$WEB_HOSTNAME" ]; then
+    REDIRECT_HOST="$WEB_HOSTNAME"
+  else
+    REDIRECT_HOST='$host'
+  fi
+  if [ "$FORCE_HTTPS" = "true" ]; then
+    REDIRECT_SCHEME="https"
+  else
+    REDIRECT_SCHEME="http"
+  fi
 
   # 主服务：正式域名
   cat > /etc/nginx/conf.d/default.conf <<'MAIN_EOF'
@@ -267,7 +333,7 @@ MAIN_EOF
   write_security_headers
   if ! write_http_redirect; then
     cat >> /etc/nginx/conf.d/default.conf <<'MAINPLAIN_EOF'
-    include /etc/nginx/locations.conf;
+    include /etc/nginx/locations.active.conf;
     error_page 404 /404.html;
 MAINPLAIN_EOF
   fi
@@ -287,7 +353,7 @@ server {
 MAIN2_EOF
   write_security_headers
   cat >> /etc/nginx/conf.d/default.conf <<'MAIN3_EOF'
-    include /etc/nginx/locations.conf;
+    include /etc/nginx/locations.active.conf;
     error_page 404 /404.html;
 }
 MAIN3_EOF
@@ -309,7 +375,7 @@ CATCH_EOF
   write_security_headers
 
   if [ "$FORCE_HTTPS" = "true" ]; then
-    echo '    if ($scheme = http) { return 301 https://$host$request_uri; }' >> /etc/nginx/conf.d/default.conf
+    echo '    if ($scheme = http) { return 301 https://@REDIRECT_HOST@$request_uri; }' >> /etc/nginx/conf.d/default.conf
   fi
 
   if [ -n "$WEB_HOSTNAME" ] && [ "$ALLOW_IP" != "true" ]; then
@@ -321,26 +387,28 @@ CATCH_EOF
     }
     # Programmatic creation uses the roomy api_create bucket (see locations.conf).
     location ^~ /api/v1/api/ {
-        limit_req zone=api_create burst=100 nodelay;
+        limit_req zone=api_create burst=600 nodelay;
         limit_req_status 429;
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-store" always;
-        proxy_pass http://api:8000;
+        proxy_pass http://api_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /api/ {
-        limit_req zone=api_general burst=120 nodelay;
+        limit_req zone=api_general burst=600 nodelay;
         limit_req_status 429;
-        limit_conn api_conn 30;
+        limit_conn api_conn 120;
         limit_conn_status 503;
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-store" always;
-        proxy_pass http://api:8000;
+        proxy_pass http://api_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
@@ -373,22 +441,22 @@ CATCH_EOF
         try_files $uri =404;
     }
     location /_next/ { try_files $uri =404; }
-    location / { return 302 https://@WEB_HOSTNAME@$request_uri; }
+    location / { return 302 @REDIRECT_SCHEME@://@WEB_HOSTNAME@$request_uri; }
 LIMIT_EOF
     if [ "$DOCS_ENABLED" = "true" ]; then
       cat >> /etc/nginx/conf.d/default.conf <<'LIMITDOCS_EOF'
     location /docs {
-        include /etc/nginx/security-headers.conf;
+        include /etc/nginx/security-headers-docs.conf;
         add_header Cache-Control "no-store" always;
-        proxy_pass http://api:8000/docs;
+        proxy_pass http://api_backend/docs;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /redoc {
-        include /etc/nginx/security-headers.conf;
+        include /etc/nginx/security-headers-docs.conf;
         add_header Cache-Control "no-store" always;
-        proxy_pass http://api:8000/redoc;
+        proxy_pass http://api_backend/redoc;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -396,7 +464,7 @@ LIMIT_EOF
     location = /openapi.json {
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-store" always;
-        proxy_pass http://api:8000/openapi.json;
+        proxy_pass http://api_backend/openapi.json;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
@@ -406,7 +474,7 @@ LIMITDOCS_EOF
   else
     if [ "$DOCS_ENABLED" = "true" ]; then
       cat >> /etc/nginx/conf.d/default.conf <<'FULL_EOF'
-    include /etc/nginx/locations.conf;
+    include /etc/nginx/locations.active.conf;
     error_page 404 /404.html;
 FULL_EOF
     else
@@ -417,41 +485,84 @@ FULL_EOF
         root /var/www/certbot;
         default_type text/plain;
     }
-    location = /api { try_files /api.html =404; }
-    location = /api/ { return 301 /api; }
+    location = /api {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        if (-f /web-config/maintenance.on) { return 503; }
+        error_page 503 /maintenance.html;
+        try_files /api.html =404;
+    }
+    location = /api/ {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        return 301 /api;
+    }
     # Programmatic creation uses the roomy api_create bucket (see locations.conf).
     location ^~ /api/v1/api/ {
-        limit_req zone=api_create burst=100 nodelay;
+        limit_req zone=api_create burst=600 nodelay;
         limit_req_status 429;
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-store" always;
-        proxy_pass http://api:8000;
+        proxy_pass http://api_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
     location /api/ {
-        limit_req zone=api_general burst=120 nodelay;
+        limit_req zone=api_general burst=600 nodelay;
         limit_req_status 429;
-        limit_conn api_conn 30;
+        limit_conn api_conn 120;
         limit_conn_status 503;
-        proxy_pass http://api:8000;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        proxy_pass http://api_backend;
         proxy_http_version 1.1;
+        proxy_set_header Connection "";
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    # The catch-all serves /admin too; keep the same no-store/noindex policy
+    # as the canonical-host configuration.
+    location ^~ /admin {
+        include /etc/nginx/security-headers.conf;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Cache-Control "no-store" always;
+        rewrite ^(.+)/$ $1 permanent;
+        try_files $uri $uri.html $uri/index.html =404;
     }
     location /_next/static/ {
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "public, max-age=31536000, immutable" always;
         try_files $uri =404;
     }
+    # Maintenance mode: the same two rules as in locations.conf (the notice
+    # page, and the flag file the api container keeps while the mode is on).
+    location = /maintenance.html {
+        internal;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        add_header Retry-After "300" always;
+    }
+    location = /404.html {
+        internal;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+    }
+    location = /setup {
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-cache" always;
+        try_files /setup.html =404;
+    }
     location / {
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-cache" always;
+        if (-f /web-config/maintenance.on) { return 503; }
+        error_page 503 /maintenance.html;
         rewrite ^(.+)/$ $1 permanent;
         try_files $uri $uri.html $uri/index.html =404;
     }
@@ -460,9 +571,14 @@ NODOCS_EOF
   fi
   echo "}" >> /etc/nginx/conf.d/default.conf
 
-  sed -i "s|@SERVER_NAME@|$SERVER_NAME|g; s|@WEB_HOSTNAME@|$WEB_HOSTNAME|g; s|@CERT@|$CERT|g; s|@KEY@|$KEY|g" /etc/nginx/conf.d/default.conf
+  sed -i "s|@SERVER_NAME@|$SERVER_NAME|g; s|@WEB_HOSTNAME@|$WEB_HOSTNAME|g; s|@REDIRECT_HOST@|$REDIRECT_HOST|g; s|@REDIRECT_SCHEME@|$REDIRECT_SCHEME|g; s|@CERT@|$CERT|g; s|@KEY@|$KEY|g" /etc/nginx/conf.d/default.conf
+  if [ "$EDGE_LIMITS_ENABLED" = "false" ]; then
+    sed -i -E '/^[[:space:]]*limit_req /d; /^[[:space:]]*limit_conn /d; /^[[:space:]]*limit_req_status /d; /^[[:space:]]*limit_conn_status /d' \
+      /etc/nginx/conf.d/default.conf
+  fi
 }
 
+prepare_locations
 generate_conf
 
 # The base nginx image ships worker_connections 1024 and no worker rlimit. A
@@ -477,7 +593,37 @@ if ! grep -q 'worker_rlimit_nofile' /etc/nginx/nginx.conf; then
 fi
 sed -i -E 's/keepalive_timeout[[:space:]]+65;/keepalive_timeout 15;/' /etc/nginx/nginx.conf
 
-nginx
+# api:8000 can be briefly unreachable right after the API container is
+# recreated (Docker assigns the frontend veth before the process is ready to
+# answer on it). Starting nginx immediately makes every first request a 502 and
+# leaves nginx's cached upstream failure state in place. Wait for a cheap
+# liveness response first; the compose dependency only checks API-local health.
+i=0
+while ! wget -q -O /dev/null --timeout=2 http://api:8000/api/v1/live 2>/dev/null; do
+  i=$((i + 1))
+  if [ "$i" -ge 30 ]; then
+    echo "API not reachable after 60s; starting nginx anyway" >&2
+    break
+  fi
+  sleep 2
+done
+
+# Foreground mode, as a background job of this script. In daemon mode nginx
+# reopens its log files on every reload against its own stdout, which is then
+# /dev/null; /var/log/nginx/access.log is a /dev/stdout symlink, so the
+# redacted access log silently vanished from `docker logs` after the first
+# certificate or config reload.
+nginx -g 'daemon off;' &
+NGINX_PID=$!
+# QUIT must be included: the base image sets STOPSIGNAL SIGQUIT, so that is
+# what `docker stop` sends. As PID 1 an unhandled signal is simply ignored and
+# the container is SIGKILLed after the stop timeout.
+trap 'kill -QUIT "$NGINX_PID" 2>/dev/null; wait "$NGINX_PID" 2>/dev/null || true; exit 0' TERM INT QUIT
+sleep 1
+if ! kill -0 "$NGINX_PID" 2>/dev/null; then
+  echo "nginx exited during startup" >&2
+  exit 1
+fi
 
 # 监控证书与配置变化并热重载
 # A certificate change is watched at its real path (/config/certs): while the
@@ -489,7 +635,15 @@ last_cert=$(stat -c %Y "$REAL_CERT" 2>/dev/null || echo 0)
 last_key=$(stat -c %Y "$REAL_KEY" 2>/dev/null || echo 0)
 last_conf=$(stat -c %Y "$WEB_CONFIG_FILE" 2>/dev/null || stat -c %Y "$CONFIG" 2>/dev/null || echo 0)
 while true; do
-  sleep 20
+  # sleep in the background: a trapped signal then interrupts `wait` at once
+  # instead of being held until the sleep finishes.
+  sleep 20 & wait $!
+  # nginx is a child now, so a crashed nginx must end the container for the
+  # restart policy to bring the site back.
+  if ! kill -0 "$NGINX_PID" 2>/dev/null; then
+    echo "nginx is not running" >&2
+    exit 1
+  fi
   now_cert=$(stat -c %Y "$REAL_CERT" 2>/dev/null || echo "$last_cert")
   now_key=$(stat -c %Y "$REAL_KEY" 2>/dev/null || echo "$last_key")
   now_conf=$(stat -c %Y "$WEB_CONFIG_FILE" 2>/dev/null || stat -c %Y "$CONFIG" 2>/dev/null || echo "$last_conf")

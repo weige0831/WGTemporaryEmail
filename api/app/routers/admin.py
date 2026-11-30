@@ -44,9 +44,11 @@ from app.config import reload_settings, settings
 from app.database import check_db_connection, get_db
 from app.models import Address, ApiToken, Attachment, Email, EmailRecipient
 from app.rate_limit import ip_rate_limit
+from app.short.tallies import live as short_tallies
 from app.runtime_config import (
     RESTART_REQUIRED_KEYS,
     apply_patch,
+    config_lock,
     mask_config,
     read_config,
     write_config,
@@ -116,28 +118,35 @@ def _cached_stats(key: str, producer):
 
 
 def _compute_dashboard_stats(db) -> dict:
-    """Table-wide tallies behind GET /admin/stats (cached, see above)."""
+    """Table-wide tallies behind GET /admin/stats (cached, see above).
+
+    Short-domain mailboxes and their mail are counted in like any other. Their
+    bytes stay apart, under ``short_domain``: that module has its own cap.
+    """
     now = datetime.utcnow()
+    short = short_tallies(db)
+    short['max_storage_mb'] = settings.SHORT_MAX_STORAGE_MB
     return {
         'domains': settings.DOMAINS,
         'disabled_domains': settings.DISABLED_DOMAINS,
         'private_domains': settings.PRIVATE_DOMAINS,
-        'total_addresses': db.query(func.count(Address.id)).scalar() or 0,
-        'active_addresses': db.query(func.count(Address.id)).filter(
+        'total_addresses': (db.query(func.count(Address.id)).scalar() or 0) + short['addresses_total'],
+        'active_addresses': (db.query(func.count(Address.id)).filter(
             or_(Address.expires_at > now, Address.expires_at.is_(None))
-        ).scalar() or 0,
-        'total_emails': db.query(func.count(Email.id)).scalar() or 0,
-        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(
+        ).scalar() or 0) + short['addresses_active'],
+        'total_emails': (db.query(func.count(Email.id)).scalar() or 0) + short['emails_stored'],
+        'unread_emails': (db.query(func.count(EmailRecipient.id)).filter(
             EmailRecipient.is_read.is_(False)
-        ).scalar() or 0,
-        'emails_24h': db.query(func.count(Email.id)).filter(
+        ).scalar() or 0) + short['unread_emails'],
+        'emails_24h': (db.query(func.count(Email.id)).filter(
             Email.received_at >= now - timedelta(hours=24)
-        ).scalar() or 0,
-        'total_attachments': db.query(func.count(Attachment.id)).scalar() or 0,
+        ).scalar() or 0) + short['emails_24h'],
+        'total_attachments': (db.query(func.count(Attachment.id)).scalar() or 0) + short['attachments'],
         'email_size_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
         'attachment_size_bytes': db.query(
             func.coalesce(func.sum(Attachment.size_bytes), 0)
         ).scalar() or 0,
+        'short_domain': short,
         'max_storage_mb': settings.MAX_STORAGE_MB,
         'address_lifetime_hours': settings.ADDRESS_LIFETIME_HOURS,
         'cleanup_interval_hours': settings.CLEANUP_INTERVAL_HOURS,
@@ -146,33 +155,40 @@ def _compute_dashboard_stats(db) -> dict:
 
 
 def _compute_live_counts(db) -> dict:
-    """Current-state numbers for the overview endpoint (cached, see above)."""
+    """Current-state numbers for the overview endpoint (cached, see above).
+
+    Mailbox and mail counts include the short-domain module; the byte figures
+    do not, for the reason given in _compute_dashboard_stats.
+    """
     now = datetime.utcnow()
+    short = short_tallies(db)
+    short['max_storage_mb'] = settings.SHORT_MAX_STORAGE_MB
     return {
-        'addresses_total': db.query(func.count(Address.id)).scalar() or 0,
-        'addresses_active': db.query(func.count(Address.id)).filter(
+        'addresses_total': (db.query(func.count(Address.id)).scalar() or 0) + short['addresses_total'],
+        'addresses_active': (db.query(func.count(Address.id)).filter(
             or_(Address.expires_at > now, Address.expires_at.is_(None))
-        ).scalar() or 0,
+        ).scalar() or 0) + short['addresses_active'],
         'addresses_permanent': db.query(func.count(Address.id)).filter(
             Address.address_type == 'permanent'
         ).scalar() or 0,
-        'emails_stored': db.query(func.count(Email.id)).scalar() or 0,
+        'emails_stored': (db.query(func.count(Email.id)).scalar() or 0) + short['emails_stored'],
         'emails_stored_permanent': db.query(func.count(func.distinct(Email.id))).join(
             EmailRecipient, EmailRecipient.email_id == Email.id
         ).join(Address, Address.id == EmailRecipient.address_id).filter(
             Address.address_type == 'permanent'
         ).scalar() or 0,
-        'unread_emails': db.query(func.count(EmailRecipient.id)).filter(
+        'unread_emails': (db.query(func.count(EmailRecipient.id)).filter(
             EmailRecipient.is_read.is_(False)
-        ).scalar() or 0,
-        'attachments': db.query(func.count(Attachment.id)).scalar() or 0,
+        ).scalar() or 0) + short['unread_emails'],
+        'attachments': (db.query(func.count(Attachment.id)).scalar() or 0) + short['attachments'],
         'storage_bytes': db.query(func.coalesce(func.sum(Email.size_bytes), 0)).scalar() or 0,
         'attachment_bytes': db.query(
             func.coalesce(func.sum(Attachment.size_bytes), 0)
         ).scalar() or 0,
-        'emails_24h': db.query(func.count(Email.id)).filter(
+        'emails_24h': (db.query(func.count(Email.id)).filter(
             Email.received_at >= now - timedelta(hours=24)
-        ).scalar() or 0,
+        ).scalar() or 0) + short['emails_24h'],
+        'short_domain': short,
     }
 
 _DOMAIN_RE = re.compile(
@@ -846,17 +862,18 @@ def add_domain(request: DomainAddRequest):
     """
     domain = _validate_domain_format(request.domain)
 
-    config = read_config()
-    domains = [d for d in (config.get('domains') or [])]
-    if domain in domains:
-        raise HTTPException(status_code=409, detail=f'域名已存在: {domain}')
-    if len(domains) >= _MAX_DOMAINS:
-        raise HTTPException(status_code=400, detail=f'域名数量已达上限 ({_MAX_DOMAINS})')
+    with config_lock():
+        config = read_config()
+        domains = [d for d in (config.get('domains') or [])]
+        if domain in domains:
+            raise HTTPException(status_code=409, detail=f'域名已存在: {domain}')
+        if len(domains) >= _MAX_DOMAINS:
+            raise HTTPException(status_code=400, detail=f'域名数量已达上限 ({_MAX_DOMAINS})')
 
-    config['domains'] = domains + [domain]
-    # A domain that was disabled, removed and re-added starts enabled.
-    config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
-    _commit_config(config)
+        config['domains'] = domains + [domain]
+        # A domain that was disabled, removed and re-added starts enabled.
+        config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
+        _commit_config(config)
     return {'added': domain, 'domains': settings.DOMAINS, 'check': check_domain_mx(domain)}
 
 
@@ -877,36 +894,37 @@ def add_domains_batch(request: DomainBatchAddRequest):
             detail=f'一次最多导入 {_MAX_BATCH_LINES} 行（收到 {len(entries)} 行）',
         )
 
-    config = read_config()
-    domains = list(config.get('domains') or [])
-    existing = set(domains)
+    with config_lock():
+        config = read_config()
+        domains = list(config.get('domains') or [])
+        existing = set(domains)
 
-    added: list = []
-    skipped: list = []
-    invalid: list = []
-    limited: list = []
-    seen: set = set()
+        added: list = []
+        skipped: list = []
+        invalid: list = []
+        limited: list = []
+        seen: set = set()
 
-    for raw, cleaned in entries:
-        if cleaned in seen:
-            continue
-        seen.add(cleaned)
-        entry_body = cleaned[2:] if cleaned.startswith('*.') else cleaned
-        if not entry_body or len(cleaned) > 253 or not _DOMAIN_RE.match(entry_body):
-            invalid.append(raw)
-            continue
-        if cleaned in existing:
-            skipped.append(cleaned)
-            continue
-        if len(domains) + len(added) >= _MAX_DOMAINS:
-            limited.append(cleaned)
-            continue
-        added.append(cleaned)
+        for raw, cleaned in entries:
+            if cleaned in seen:
+                continue
+            seen.add(cleaned)
+            entry_body = cleaned[2:] if cleaned.startswith('*.') else cleaned
+            if not entry_body or len(cleaned) > 253 or not _DOMAIN_RE.match(entry_body):
+                invalid.append(raw)
+                continue
+            if cleaned in existing:
+                skipped.append(cleaned)
+                continue
+            if len(domains) + len(added) >= _MAX_DOMAINS:
+                limited.append(cleaned)
+                continue
+            added.append(cleaned)
 
-    if added:
-        config['domains'] = domains + added
-        config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d not in added]
-        _commit_config(config)
+        if added:
+            config['domains'] = domains + added
+            config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d not in added]
+            _commit_config(config)
 
     # MX checks are DNS round trips, so they run in parallel and only for the
     # first few new domains; the panel can re-check any domain individually.
@@ -973,30 +991,31 @@ def update_domain_state(domain: str, request: DomainToggleRequest):
     """
     domain = _validate_domain_format(domain)
 
-    config = read_config()
-    domains = [d for d in (config.get('domains') or [])]
-    if domain not in domains:
-        raise HTTPException(status_code=404, detail=f'域名不存在: {domain}')
+    with config_lock():
+        config = read_config()
+        domains = [d for d in (config.get('domains') or [])]
+        if domain not in domains:
+            raise HTTPException(status_code=404, detail=f'域名不存在: {domain}')
 
-    disabled = [d for d in (config.get('disabled_domains') or []) if d in domains]
-    private = [d for d in (config.get('private_domains') or []) if d in domains]
+        disabled = [d for d in (config.get('disabled_domains') or []) if d in domains]
+        private = [d for d in (config.get('private_domains') or []) if d in domains]
 
-    if request.enabled is not None:
-        if request.enabled:
-            disabled = [d for d in disabled if d != domain]
-        elif domain not in disabled:
-            disabled.append(domain)
+        if request.enabled is not None:
+            if request.enabled:
+                disabled = [d for d in disabled if d != domain]
+            elif domain not in disabled:
+                disabled.append(domain)
 
-    if request.private is not None:
-        if request.private:
-            if domain not in private:
-                private.append(domain)
-        else:
-            private = [d for d in private if d != domain]
+        if request.private is not None:
+            if request.private:
+                if domain not in private:
+                    private.append(domain)
+            else:
+                private = [d for d in private if d != domain]
 
-    config['disabled_domains'] = disabled
-    config['private_domains'] = private
-    _commit_config(config)
+        config['disabled_domains'] = disabled
+        config['private_domains'] = private
+        _commit_config(config)
 
     logger.info(
         'Domain %s state: enabled=%s private=%s',
@@ -1021,17 +1040,18 @@ def remove_domain(domain: str, db: Session = Depends(get_db)):
     server stops accepting new mail for the domain within 15s."""
     domain = domain.strip().lower()
 
-    config = read_config()
-    domains = [d for d in (config.get('domains') or [])]
-    if domain not in domains:
-        raise HTTPException(status_code=404, detail=f'域名不存在: {domain}')
-    if len(domains) <= 1:
-        raise HTTPException(status_code=400, detail='不能删除最后一个域名')
+    with config_lock():
+        config = read_config()
+        domains = [d for d in (config.get('domains') or [])]
+        if domain not in domains:
+            raise HTTPException(status_code=404, detail=f'域名不存在: {domain}')
+        if len(domains) <= 1:
+            raise HTTPException(status_code=400, detail='不能删除最后一个域名')
 
-    config['domains'] = [d for d in domains if d != domain]
-    config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
-    config['private_domains'] = [d for d in (config.get('private_domains') or []) if d != domain]
-    _commit_config(config)
+        config['domains'] = [d for d in domains if d != domain]
+        config['disabled_domains'] = [d for d in (config.get('disabled_domains') or []) if d != domain]
+        config['private_domains'] = [d for d in (config.get('private_domains') or []) if d != domain]
+        _commit_config(config)
 
     affected = _entry_counts(db, domain)[0]
     return {
@@ -1062,13 +1082,13 @@ def update_config(patch: dict):
     only reads at startup (CORS, DB pool size, max message size): the change is
     saved, but the panel must tell the operator to restart the containers.
     """
-    current = read_config()
-    try:
-        changed = apply_patch(current, patch)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-    _commit_config(current)
+    with config_lock():
+        current = read_config()
+        try:
+            changed = apply_patch(current, patch)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        _commit_config(current)
     try:
         write_web_config()
     except Exception:
@@ -1412,9 +1432,10 @@ def apikey_regenerate():
     The key is returned only once - save it immediately.
     """
     new_key = secrets.token_urlsafe(24)
-    config = read_config()
-    config.setdefault('integration', {})['api_key'] = new_key
-    _commit_config(config)
+    with config_lock():
+        config = read_config()
+        config.setdefault('integration', {})['api_key'] = new_key
+        _commit_config(config)
     return {'api_key': new_key}
 
 

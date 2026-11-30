@@ -36,17 +36,24 @@ export function DomainBanner({ webHostname }: { webHostname: string }) {
     setVisible(false)
   }
 
+  // Stay on the scheme the visitor can actually load. A default HTTP
+  // deployment only has the bundled self-signed placeholder on 443; sending
+  // the banner link to https:// would show a certificate error.
+  const scheme =
+    typeof window !== "undefined" && window.location.protocol === "https:" ? "https" : "http"
+  const targetUrl = `${scheme}://${webHostname}/`
+
   return (
     <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-900 dark:text-amber-100">
       <div className="container mx-auto px-3 sm:px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm">
         <p className="truncate">
           {t("banner.text", { host: window.location.hostname })}{" "}
-          <a href={`https://${webHostname}/`} className="font-semibold underline break-all">
-            https://{webHostname}/
+          <a href={targetUrl} className="font-semibold underline break-all">
+            {targetUrl}
           </a>
         </p>
         <div className="flex items-center gap-3 shrink-0">
-          <a href={`https://${webHostname}/`} className="inline-flex items-center gap-1 font-semibold hover:underline whitespace-nowrap">
+          <a href={targetUrl} className="inline-flex items-center gap-1 font-semibold hover:underline whitespace-nowrap">
             {t("banner.goto")}
           </a>
           <button

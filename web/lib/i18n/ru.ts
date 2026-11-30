@@ -1,7 +1,7 @@
 import type { Dict } from "./en"
 
 export const ru: Partial<Dict> = {
-  nav: { about: "О сервисе", privacy: "Конфиденциальность", api: "API", permanentMailbox: "Постоянный ящик", tempMailbox: "Временный ящик" },
+  nav: { about: "О сервисе", privacy: "Конфиденциальность", api: "API", permanentMailbox: "Постоянный ящик", tempMailbox: "Временный ящик", shortMailbox: "Ящик на коротком домене" },
   home: {
     yourTempEmail: "Ваш временный email",
     readyDesc: "Ваш временный email готов. Он будет автоматически удалён через {time}.",

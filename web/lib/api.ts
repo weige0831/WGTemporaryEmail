@@ -1,7 +1,24 @@
+import { translate } from '@/lib/i18n'
+
 // Same-origin by default: in the integrated deployment nginx proxies
 // /api/* to the backend. For local development set
 // NEXT_PUBLIC_API_URL=http://127.0.0.1:8000 in .env.local
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
+
+/** `fetch`, except that the maintenance notice is recognised: while
+ * maintenance is on the API answers 503 with X-Maintenance-Mode, and a page
+ * that was already open then says so in the visitor's language instead of
+ * failing with a generic error. (A page loaded afterwards never gets that
+ * far: nginx answers it with the maintenance page.) */
+async function checkedFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const res = await fetch(input, init)
+  if (res.status === 503 && res.headers.get('x-maintenance-mode') === '1') {
+    const error: any = new Error(translate('maintenance.notice'))
+    error.status = 503
+    throw error
+  }
+  return res
+}
 
 export interface Domain {
   domains: string[]
@@ -73,7 +90,7 @@ export const api = {
     setup_key_required?: boolean
     permanent_email_retention_days?: number
   }> {
-    const res = await fetch(`${API_URL}/api/v1/setup/status`)
+    const res = await checkedFetch(`${API_URL}/api/v1/setup/status`)
     if (!res.ok) throw new Error('Failed to fetch setup status')
     return res.json()
   },
@@ -82,9 +99,12 @@ export const api = {
     username: string
     domain?: string
   }): Promise<{ id: string; email: string; token: string; address_type: string; created_at: string }> {
-    const res = await fetch(`${API_URL}/api/v1/permanent-addresses`, {
+    const res = await checkedFetch(`${API_URL}/api/v1/permanent-addresses`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // Only the bundled web panel sends this marker. When the operator
+      // disables API creation, direct API/Swagger calls are rejected while the
+      // web UI still works.
+      headers: { 'Content-Type': 'application/json', 'X-Web-Client': '1' },
       body: JSON.stringify(data),
     })
     if (!res.ok) {
@@ -103,21 +123,21 @@ export const api = {
   },
 
   async getAddressInfo(token: string): Promise<{ id: string; email: string; address_type: string; created_at: string; expires_at: string | null }> {
-    const res = await fetch(`${API_URL}/api/v1/${token}/info`)
+    const res = await checkedFetch(`${API_URL}/api/v1/${token}/info`)
     if (!res.ok) throw new Error('Failed to fetch address info')
     return res.json()
   },
 
   async getDomains(): Promise<Domain> {
-    const res = await fetch(`${API_URL}/api/v1/domains`)
+    const res = await checkedFetch(`${API_URL}/api/v1/domains`)
     if (!res.ok) throw new Error('Failed to fetch domains')
     return res.json()
   },
 
   async createAddress(data: AddressCreate = {}): Promise<AddressResponse> {
-    const res = await fetch(`${API_URL}/api/v1/addresses`, {
+    const res = await checkedFetch(`${API_URL}/api/v1/addresses`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'X-Web-Client': '1' },
       body: JSON.stringify(data),
     })
     if (!res.ok) {
@@ -151,7 +171,7 @@ export const api = {
     if (params.search) query.set('search', params.search)
     if (params.since) query.set('since', params.since)
 
-    const res = await fetch(`${API_URL}/api/v1/${token}/emails?${query}`)
+    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails?${query}`)
     if (!res.ok) {
       const error: any = new Error('Failed to fetch emails')
       error.status = res.status
@@ -169,7 +189,7 @@ export const api = {
 
   async getEmail(token: string, emailId: string, markRead = true): Promise<EmailDetail> {
     const query = markRead ? '' : '?mark_read=false'
-    const res = await fetch(`${API_URL}/api/v1/${token}/emails/${emailId}${query}`)
+    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails/${emailId}${query}`)
     if (!res.ok) {
       const error: any = new Error('Failed to fetch email')
       error.status = res.status
@@ -186,7 +206,7 @@ export const api = {
   },
 
   async deleteEmail(token: string, emailId: string): Promise<void> {
-    const res = await fetch(`${API_URL}/api/v1/${token}/emails/${emailId}`, {
+    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails/${emailId}`, {
       method: 'DELETE',
     })
     if (!res.ok) {
@@ -209,5 +229,134 @@ export const api = {
 
   getRawEmailUrl(token: string, emailId: string): string {
     return `${API_URL}/api/v1/${token}/emails/${emailId}/raw`
+  },
+}
+
+// ---------------------------------------------------------------------------
+// 短期域名临时邮箱模块（独立于上面的短效/长效邮箱）
+// The domain is never chosen here: the server's queue hands one out.
+// ---------------------------------------------------------------------------
+
+export interface ShortAddressResponse {
+  id: string
+  email: string
+  token: string
+  domain: string
+  created_at: string
+  expires_at: string
+}
+
+export interface ShortAddressInfo {
+  id: string
+  email: string
+  address_type: string
+  domain: string
+  created_at: string
+  expires_at: string
+}
+
+/** The queue's own refusals, from the `detail` object of a 429 / 503. */
+export interface ShortRefusal {
+  code: 'quota_exhausted' | 'pool_empty'
+  retry_after: number
+  message: string
+}
+
+/** Everything the shared inbox view needs from a mailbox API. */
+export interface InboxApi {
+  getAddressInfo(token: string): Promise<{ email: string }>
+  listEmails(
+    token: string,
+    params?: {
+      page?: number
+      per_page?: number
+      unread_only?: boolean
+      search?: string
+      since?: string
+    }
+  ): Promise<EmailListResponse>
+  getEmail(token: string, emailId: string, markRead?: boolean): Promise<EmailDetail>
+  deleteEmail(token: string, emailId: string): Promise<void>
+  getAttachmentUrl(token: string, emailId: string, attachmentId: string): string
+  getRawEmailUrl(token: string, emailId: string): string
+}
+
+async function shortFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await checkedFetch(`${API_URL}/api/v1/short${path}`, init)
+  if (!res.ok) {
+    const error: any = new Error('Short-domain request failed')
+    error.status = res.status
+    try {
+      const body = await res.json()
+      error.detail = body.detail
+      // The queue answers 429/503 with a structured detail; keep it whole so
+      // the page can show the seconds to wait instead of a generic message.
+      error.refusal = body.detail && typeof body.detail === 'object' ? (body.detail as ShortRefusal) : undefined
+      error.message =
+        (typeof body.detail === 'string' ? body.detail : body.detail?.message) || error.message
+    } catch (e) {
+      // 响应不是 JSON 时保留默认错误信息
+    }
+    throw error
+  }
+  if (res.status === 204) return undefined as T
+  return res.json()
+}
+
+export async function getShortAddressInfo(token: string): Promise<ShortAddressInfo> {
+  return shortFetch(`/${encodeURIComponent(token)}/info`)
+}
+
+export const shortApi: InboxApi & {
+  getStatus(): Promise<{ address_lifetime_hours: number }>
+  createAddress(): Promise<ShortAddressResponse>
+  deleteMailbox(token: string): Promise<void>
+} = {
+  getStatus() {
+    return shortFetch('/status')
+  },
+
+  createAddress() {
+    return shortFetch('/addresses', {
+      method: 'POST',
+      // The bundled panel's marker, as on the regular creation calls.
+      headers: { 'Content-Type': 'application/json', 'X-Web-Client': '1' },
+      // The body carries nothing on purpose: the queue picks the domain.
+      body: '{}',
+    })
+  },
+
+  getAddressInfo(token: string) {
+    return getShortAddressInfo(token)
+  },
+
+  listEmails(token, params = {}) {
+    const query = new URLSearchParams()
+    if (params.page) query.set('page', params.page.toString())
+    if (params.per_page) query.set('per_page', params.per_page.toString())
+    if (params.unread_only) query.set('unread_only', 'true')
+    if (params.search) query.set('search', params.search)
+    if (params.since) query.set('since', params.since)
+    return shortFetch(`/${encodeURIComponent(token)}/emails?${query}`)
+  },
+
+  getEmail(token, emailId, markRead = true) {
+    return shortFetch(`/${encodeURIComponent(token)}/emails/${emailId}${markRead ? '' : '?mark_read=false'}`)
+  },
+
+  deleteEmail(token, emailId) {
+    return shortFetch(`/${encodeURIComponent(token)}/emails/${emailId}`, { method: 'DELETE' })
+  },
+
+  deleteMailbox(token: string) {
+    return shortFetch(`/${encodeURIComponent(token)}`, { method: 'DELETE' })
+  },
+
+  getAttachmentUrl(token, emailId, attachmentId) {
+    return `${API_URL}/api/v1/short/${encodeURIComponent(token)}/emails/${emailId}/attachments/${attachmentId}`
+  },
+
+  getRawEmailUrl(token, emailId) {
+    return `${API_URL}/api/v1/short/${encodeURIComponent(token)}/emails/${emailId}/raw`
   },
 }

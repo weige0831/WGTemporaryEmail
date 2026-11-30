@@ -103,7 +103,50 @@ export default function AdminDashboard() {
           ? "secondary"
           : "success"
 
-  const kpis = data
+  // The short-domain module's share of the numbers above (absent on an older API).
+  const share = data?.live.short_domain
+  const moduleBytes = (share?.storage_bytes ?? 0) + (share?.attachment_bytes ?? 0)
+  const withShort = (text: string, count: number | undefined) =>
+    count ? `${text} · ${t("admin.includesShort", { n: count })}` : text
+
+  const primaryKpis = data
+    ? [
+        {
+          label: t("admin.activeAddresses"),
+          value: data.live.addresses_active,
+          sub: withShort(
+            t("admin.primaryActiveSub", {
+              total: data.live.addresses_total,
+              perm: data.live.addresses_permanent,
+            }),
+            share?.addresses_active,
+          ),
+          icon: Users,
+        },
+        {
+          label: t("admin.emails24h"),
+          value: data.live.emails_24h,
+          sub: withShort(t("admin.primary24hSub", { n: data.live.unread_emails }), share?.emails_24h),
+          icon: Inbox,
+        },
+        {
+          label: t("admin.totalEmails"),
+          value: data.live.emails_stored,
+          sub: t("admin.primaryStoredSub", {
+            size: formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes + moduleBytes),
+          }),
+          icon: Mail,
+        },
+        {
+          label: t("admin.permanentMailboxesLabel"),
+          value: data.live.addresses_permanent,
+          sub: t("admin.primaryPermanentSub", { n: data.live.emails_stored_permanent }),
+          icon: MailPlus,
+        },
+      ]
+    : []
+
+  const windowKpis = data
     ? [
         {
           label: t("admin.kpiCreated"),
@@ -121,18 +164,6 @@ export default function AdminDashboard() {
           icon: Inbox,
         },
         {
-          label: t("admin.kpiPermanentMailboxes"),
-          value: data.live.addresses_permanent,
-          sub: t("admin.kpiPermanentMailboxesSub", { n: data.live.emails_stored_permanent }),
-          icon: Users,
-        },
-        {
-          label: t("admin.kpiPermanentReceived"),
-          value: data.received.permanent,
-          sub: t("admin.kpiInWindow"),
-          icon: Mail,
-        },
-        {
           label: t("admin.kpiPurged"),
           value: data.purged.addresses + data.purged.emails,
           sub: t("admin.kpiPurgedSub", { a: data.purged.addresses, e: data.purged.emails }),
@@ -147,57 +178,148 @@ export default function AdminDashboard() {
       ]
     : []
 
+  const storageBytes = data ? data.live.storage_bytes + data.live.attachment_bytes : 0
+  const adaptivePolicyLabel = usage
+    ? usage.adaptive.browser_policy.rate_per_second > 0
+      ? `Web ${usage.adaptive.browser_policy.rate_per_second} / API ${usage.adaptive.policy.rate_per_second} req/s`
+      : t("admin.adaptiveNormal")
+    : "—"
+
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl sm:text-2xl font-bold">{t("admin.dashboard")}</h1>
-        <div className="flex flex-wrap gap-1 rounded-md border p-1">
-          {WINDOWS.map((w) => (
-            <button
-              key={w}
-              onClick={() => setSelected(w)}
-              className={
-                "px-3 py-1 text-sm rounded transition-colors " +
-                (w === selected
-                  ? "bg-primary text-primary-foreground"
-                  : "text-muted-foreground hover:bg-accent")
-              }
-            >
-              {t(WINDOW_LABEL[w])}
-            </button>
-          ))}
+    <div className="space-y-6">
+      <header className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h1 className="text-xl sm:text-2xl font-bold">{t("admin.dashboard")}</h1>
+          <p className="text-sm text-muted-foreground mt-1">{t("admin.dashboardSub")}</p>
         </div>
-      </div>
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          </span>
+          {t("admin.liveRefresh")}
+        </div>
+      </header>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
-        {kpis.map((k) => (
-          <Card key={k.label}>
-            <CardContent className="p-3 sm:p-4">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                <k.icon className="h-3.5 w-3.5 shrink-0" />
-                <span className="truncate">{k.label}</span>
-              </div>
-              <div className="text-lg sm:text-2xl font-bold mt-1 truncate">
-                {loading && !data ? "—" : k.value}
-              </div>
-              {k.sub && (
-                <div className="text-xs text-muted-foreground mt-1 truncate">{k.sub}</div>
-              )}
-            </CardContent>
-          </Card>
-        ))}
-      </div>
-
-      {/* 服务器与各项服务占用 */}
-      <div className="space-y-2">
-        <div>
-          <h2 className="text-base sm:text-lg font-semibold">{t("admin.systemSectionTitle")}</h2>
-          <p className="text-xs text-muted-foreground">{t("admin.systemSectionSub")}</p>
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-base sm:text-lg font-semibold">{t("admin.liveOverview")}</h2>
+            <p className="text-xs text-muted-foreground">{t("admin.liveOverviewSub")}</p>
+          </div>
+          {data && (
+            <Badge variant={data.live.db_ok ? "success" : "destructive"}>
+              <Database className="h-3 w-3 mr-1" />
+              {data.live.db_ok ? t("admin.dbHealthy") : t("admin.dbError")}
+            </Badge>
+          )}
         </div>
-        {usageError && <p className="text-sm text-destructive">{usageError}</p>}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
+          {primaryKpis.map((k, index) => (
+            <Card
+              key={k.label}
+              className={
+                "h-full " +
+                (index === 0
+                  ? "border-primary/40 bg-gradient-to-br from-primary/10 via-background to-background shadow-sm"
+                  : "")
+              }
+            >
+              <CardContent className="p-4 sm:p-5">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="text-sm font-medium text-muted-foreground">{k.label}</span>
+                  <span className="rounded-lg bg-primary/10 p-2 text-primary">
+                    <k.icon className="h-4 w-4" />
+                  </span>
+                </div>
+                <div className="mt-3 text-3xl sm:text-4xl font-bold tracking-tight tabular-nums">
+                  {loading && !data ? "—" : k.value}
+                </div>
+                {/* Wraps rather than truncates: with the short-domain share added, the
+                    line can be longer than a card at the four-column breakpoint. */}
+                <p className="mt-1 text-xs leading-5 text-muted-foreground break-words">{k.sub}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
+        <div className="xl:col-span-2 space-y-6">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold">{t("admin.windowStatsTitle")}</h2>
+              <p className="text-xs text-muted-foreground">{t("admin.windowStatsSub")}</p>
+            </div>
+            <div className="flex flex-wrap gap-1 rounded-md border p-1 w-fit">
+              {WINDOWS.map((w) => (
+                <button
+                  key={w}
+                  onClick={() => setSelected(w)}
+                  className={
+                    "px-3 py-1 text-sm rounded transition-colors " +
+                    (w === selected
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:bg-accent")
+                  }
+                >
+                  {t(WINDOW_LABEL[w])}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            {windowKpis.map((k) => (
+              <div key={k.label} className="rounded-xl border bg-card p-3">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <k.icon className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">{k.label}</span>
+                </div>
+                <div className="mt-2 text-xl font-bold tabular-nums">
+                  {loading && !data ? "—" : k.value}
+                </div>
+                <div className="text-[11px] text-muted-foreground truncate">{k.sub}</div>
+              </div>
+            ))}
+          </div>
+          {data?.from && (
+            <p className="text-xs text-muted-foreground">
+              {t("admin.windowRange", { from: data.from, to: data.to || "-" })}
+            </p>
+          )}
+
+          <div className="space-y-6">
+            <ActivityChartCard
+              title={t("admin.chartReceivedTitle")}
+              points={data?.series ?? []}
+              bucketDays={data?.series_bucket_days ?? 1}
+              from={data?.from ?? ""}
+              to={data?.to ?? ""}
+              peak={data?.peak_day ?? null}
+              peakField="emails_received"
+              barA={{ label: t("admin.trendReceived"), className: "bg-primary", value: (p) => p.emails_received }}
+              barB={{ label: t("admin.tipPermanentLabel"), className: "bg-emerald-500/60", value: (p) => p.permanent_emails_received }}
+              t={t}
+            />
+            <ActivityChartCard
+              title={t("admin.chartCreatedTitle")}
+              points={data?.series ?? []}
+              bucketDays={data?.series_bucket_days ?? 1}
+              from={data?.from ?? ""}
+              to={data?.to ?? ""}
+              peak={data?.peak_day ?? null}
+              peakField="addresses_created"
+              barA={{ label: t("admin.legendTemp"), className: "bg-muted-foreground/50", value: (p) => p.addresses_created }}
+              barB={{ label: t("admin.legendPermanentCreated"), className: "bg-emerald-500/60", value: (p) => p.permanent_created }}
+              t={t}
+            />
+          </div>
+        </div>
+
+        <aside className="space-y-6">
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center justify-between gap-2">
@@ -208,7 +330,7 @@ export default function AdminDashboard() {
                 <Badge variant={levelVariant}>{levelLabel}</Badge>
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-3">
+            <CardContent className="space-y-4">
               <UsageBar
                 label={t("admin.cpuUsage")}
                 value={usage ? `${usage.server.cpu_percent.toFixed(1)}%` : "—"}
@@ -226,19 +348,25 @@ export default function AdminDashboard() {
                 detail={usage ? `${usage.server.disk.percent.toFixed(1)}%` : undefined}
                 percent={usage?.server.disk.percent ?? 0}
               />
-              <Row
-                label={t("admin.loadAverage")}
-                value={usage ? `${usage.server.load1} / ${usage.server.load5} / ${usage.server.load15}` : "—"}
-                hint={usage ? `${usage.server.cpu_count} CPU` : undefined}
-              />
-              <Row
-                label={t("admin.adaptivePolicy")}
-                value={usage
-                  ? usage.adaptive.browser_policy.rate_per_second > 0
-                    ? `Web ${usage.adaptive.browser_policy.rate_per_second} / API ${usage.adaptive.policy.rate_per_second} req/s`
-                    : t("admin.adaptiveNormal")
-                  : "—"}
-              />
+              <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="rounded-lg bg-muted/40 p-3">
+                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{t("admin.loadAverage")}</div>
+                  <div className="mt-1 font-mono text-sm font-medium">
+                    {usage ? `${usage.server.load1} / ${usage.server.load5} / ${usage.server.load15}` : "—"}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {usage ? `${usage.server.cpu_count} CPU` : "—"}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-muted/40 p-3">
+                  <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{t("admin.adaptivePolicy")}</div>
+                  <div className="mt-1 text-xs font-medium leading-snug break-words">{adaptivePolicyLabel}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {usage ? `${t("admin.adaptiveActive")}: ${usage.adaptive.active_requests}` : "—"}
+                  </div>
+                </div>
+              </div>
+              {usageError && <p className="text-xs text-destructive">{usageError}</p>}
             </CardContent>
           </Card>
 
@@ -246,128 +374,50 @@ export default function AdminDashboard() {
             <CardHeader className="pb-3">
               <CardTitle className="text-base flex items-center gap-2">
                 <Activity className="h-4 w-4" />
-                {t("admin.apiProcess")}
+                {t("admin.serviceStatus")}
               </CardTitle>
+              <p className="text-xs text-muted-foreground">{t("admin.serviceStatusSub")}</p>
             </CardHeader>
-            <CardContent className="space-y-3">
-              <UsageBar
-                label={t("admin.processCpu")}
-                value={usage?.service.api.cpu_percent != null ? `${usage.service.api.cpu_percent.toFixed(1)}%` : "—"}
-                percent={usage?.service.api.cpu_percent ?? 0}
-              />
+            <CardContent className="space-y-2 text-sm">
               <Row
-                label={t("admin.processMemory")}
-                value={usage?.service.api.rss_bytes != null ? formatBytesZh(usage.service.api.rss_bytes) : "—"}
-                hint={usage?.service.api.threads != null ? `${usage.service.api.threads} ${t("admin.threads")}` : undefined}
-              />
-              <Row
-                label={t("admin.processUptime")}
+                label={t("admin.apiProcess")}
                 value={usage ? formatUptime(usage.service.api.uptime_seconds) : "—"}
-              />
-              <Row
-                label={t("admin.adaptiveActive")}
-                value={usage ? String(usage.adaptive.active_requests) : "—"}
-                hint={usage ? `${t("admin.adaptiveLevel")}: ${levelLabel}` : undefined}
-              />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Database className="h-4 w-4" />
-                {t("admin.databaseResources")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <Row
-                label={t("admin.databaseSize")}
-                value={usage?.service.database.size_bytes != null ? formatBytesZh(usage.service.database.size_bytes) : "—"}
+                hint={usage?.service.api.cpu_percent != null
+                  ? `CPU ${usage.service.api.cpu_percent.toFixed(1)}% · ${usage.service.api.rss_bytes != null ? formatBytesZh(usage.service.api.rss_bytes) : "—"}`
+                  : undefined}
               />
               <Row
                 label={t("admin.databaseConnections")}
                 value={usage?.service.database.connections != null ? String(usage.service.database.connections) : "—"}
-                hint={usage?.service.database.active_connections != null
-                  ? `${usage.service.database.active_connections} ${t("admin.databaseActive")}`
-                  : undefined}
+                hint={usage?.service.database.size_bytes != null ? formatBytesZh(usage.service.database.size_bytes) : undefined}
               />
               <Row
                 label={t("admin.storageUsed")}
-                value={data ? formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes) : "—"}
+                // Both kinds of mail here; the caps are listed per module in "Current state".
+                value={data ? formatBytesZh(storageBytes + moduleBytes) : "—"}
                 hint={data ? `${t("admin.emailsStoredShort")}: ${data.live.emails_stored}` : undefined}
               />
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base flex items-center gap-2">
-                <Inbox className="h-4 w-4" />
-                {t("admin.serviceData")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
               <Row
                 label={t("admin.mailboxesActive")}
                 value={data ? `${data.live.addresses_active} / ${data.live.addresses_total}` : "—"}
                 hint={data ? `${t("admin.permanentMailboxesShort")}: ${data.live.addresses_permanent}` : undefined}
               />
-              <Row
-                label={t("admin.emailsStoredShort")}
-                value={data ? String(data.live.emails_stored) : "—"}
-              />
-              <Row
-                label={t("admin.attachmentsShort")}
-                value={data ? String(data.live.attachments) : "—"}
-              />
-              <Row
-                label={t("admin.storageUsed")}
-                value={data ? formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes) : "—"}
-              />
             </CardContent>
           </Card>
-        </div>
+        </aside>
       </div>
 
-      {/* 收件与新建分开两张图：量级差得太多，同一比例尺下短的那根看不清 */}
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <ActivityChartCard
-          title={t("admin.chartReceivedTitle")}
-          points={data?.series ?? []}
-          bucketDays={data?.series_bucket_days ?? 1}
-          from={data?.from ?? ""}
-          to={data?.to ?? ""}
-          peak={data?.peak_day ?? null}
-          peakField="emails_received"
-          barA={{ label: t("admin.trendReceived"), className: "bg-primary", value: (p) => p.emails_received }}
-          barB={{ label: t("admin.tipPermanentLabel"), className: "bg-emerald-500/60", value: (p) => p.permanent_emails_received }}
-          t={t}
-        />
-        <ActivityChartCard
-          title={t("admin.chartCreatedTitle")}
-          points={data?.series ?? []}
-          bucketDays={data?.series_bucket_days ?? 1}
-          from={data?.from ?? ""}
-          to={data?.to ?? ""}
-          peak={data?.peak_day ?? null}
-          peakField="addresses_created"
-          barA={{ label: t("admin.legendTemp"), className: "bg-muted-foreground/50", value: (p) => p.addresses_created }}
-          barB={{ label: t("admin.legendPermanentCreated"), className: "bg-emerald-500/60", value: (p) => p.permanent_created }}
-          t={t}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <Card>
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <Card className="xl:col-span-2">
           <CardHeader className="pb-3">
             <CardTitle className="text-base flex items-center gap-2">
-              <HardDrive className="h-4 w-4" />
+              <Database className="h-4 w-4" />
               {t("admin.currentStateTitle")}
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
+          <CardContent>
             {data && (
-              <>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm">
                 <Row
                   label={t("admin.activeAddresses")}
                   value={`${data.live.addresses_active} / ${data.live.addresses_total}`}
@@ -386,13 +436,24 @@ export default function AdminDashboard() {
                 />
                 <Row
                   label={t("admin.storageLabel")}
-                  value={formatBytesZh(data.live.storage_bytes + data.live.attachment_bytes)}
+                  value={formatBytesZh(storageBytes)}
                   hint={
                     data.live.max_storage_mb > 0
                       ? t("admin.storageCap", { n: data.live.max_storage_mb })
                       : t("admin.storageNoCap")
                   }
                 />
+                {share && (
+                  <Row
+                    label={t("admin.shortStorage")}
+                    value={formatBytesZh(moduleBytes)}
+                    hint={
+                      share.max_storage_mb > 0
+                        ? t("admin.storageCap", { n: share.max_storage_mb })
+                        : t("admin.storageNoCap")
+                    }
+                  />
+                )}
                 <Row
                   label={t("admin.attachmentsTotal")}
                   value={`${data.live.attachments} · ${formatBytesZh(data.live.attachment_bytes)}`}
@@ -402,14 +463,14 @@ export default function AdminDashboard() {
                   value={formatUptime(data.live.uptime_seconds)}
                   hint={t("admin.lifetimeSub", { n: data.config.address_lifetime_hours })}
                 />
-              </>
+              </div>
             )}
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <CardTitle className="text-base flex items-center gap-2">
                 <Globe className="h-4 w-4" />
                 {t("admin.configuredDomains", { n: data?.live.domains.length ?? 0 })}

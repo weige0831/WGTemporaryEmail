@@ -1,9 +1,15 @@
 """In-memory sliding-window rate limiting.
 
 Used to protect the public API and the admin API from brute-force and
-resource-exhaustion abuse. The limiter is process-local: it is correct for
-the single-uvicorn-worker deployment this project uses (see docker-compose),
-but would need a shared store (e.g. Redis) if scaled horizontally.
+resource-exhaustion abuse.
+
+The limiter is process-local: each uvicorn worker keeps its own counters.
+With ``API_WORKERS=N`` the effective aggregate budget for a configured limit
+can therefore be up to N times that limit (requests are distributed by nginx
+across workers). This is deliberate: the deployment has no Redis/shared
+store, and the edge limits plus the CPU-aware gate remain the global
+backstops. The values are still useful per-client guards, but they are not an
+exact global quota.
 """
 
 import os

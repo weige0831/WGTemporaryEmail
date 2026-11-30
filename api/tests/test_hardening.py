@@ -184,6 +184,16 @@ class TestAttachmentFilenames:
         assert disposition.count('"') == 2, disposition  # only the quotes we emit
         assert 'in_jected.txt' in disposition
 
+    def test_control_bytes_cannot_break_the_header(self, client, db_session):
+        addr, email, att = self._attach(db_session, "a\x00b\r\nX-Injected: yes.txt")
+        res = client.get(f"/api/v1/{addr.token}/emails/{email.id}/attachments/{att.id}")
+        assert res.status_code == 200, res.text
+        disposition = res.headers["content-disposition"]
+        assert "\x00" not in disposition
+        assert "\r" not in disposition and "\n" not in disposition
+        assert disposition.count('"') == 2
+        assert "abX-Injected: yes.txt" in disposition
+
     def test_unknown_mime_type_is_served_as_binary(self, client, db_session):
         addr, email, att = self._attach(db_session, "page.html")
         db_session.query(Attachment).filter(Attachment.id == att.id).update(

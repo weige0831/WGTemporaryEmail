@@ -89,6 +89,15 @@ integration:
 
 注意：热更新改写 `config.yaml` 时 YAML 注释会丢失（值保持不变）。如需保留注释，直接手工编辑 `config.yaml` 后重启 API 容器即可。
 
+## 维护模式
+
+后台“设置”页最上方的“维护模式”开关，对应 `config.yaml` 里的 `maintenance.enabled`。打开并保存后立即生效，不需要重启：
+
+- **前台页面**：所有页面返回“服务维护中，暂不可用”（HTTP 503，带 `Retry-After`），按访客的浏览器语言显示（面板支持的语言之外显示中英文）。
+- **API**：访客的每个请求都返回 `503 {"detail": {"code": "maintenance", "message": "..."}}`；已经打开的页面会直接显示维护提示，而不是报错。`/api/v1/health` 仍然返回 200，并带 `"maintenance": true`。
+- **保持可用**：管理后台、健康检查、安装向导。所以随时可以在同一个开关上关闭维护模式；维护期间后台每一页顶部都有黄色横幅提醒。
+- **邮件**：MX 照常收信，维护期间不会丢信。
+
 ## 管理 API
 
 所有接口位于 `/api/v1/admin/*`，需要 `Authorization: Bearer <admin.token>`（或全局 API Key，放在 Bearer 或 X-API-Key 中）。项目令牌不能访问这些接口。

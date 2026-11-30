@@ -160,6 +160,45 @@ class TestIntegrationApiKey:
         assert "expected-key" not in body  # setup.key must be masked too
 
 
+class TestApiCreationSwitch:
+    """integration.allow_creation=false keeps the bundled web panel working.
+
+    The marker is not a cryptographic boundary (the static frontend is
+    public); these tests pin the intended API/web split and make sure the
+    dedicated programmatic routes cannot bypass the switch.
+    """
+
+    def test_web_creation_still_works_but_direct_calls_are_rejected(self, client, monkeypatch):
+        monkeypatch.setattr(settings, "ALLOW_API_CREATION", False)
+
+        assert client.post("/api/v1/addresses", json={}).status_code == 403
+        assert client.post(
+            "/api/v1/addresses", json={}, headers={"X-Web-Client": "1"}
+        ).status_code == 200
+        assert client.post(
+            "/api/v1/addresses",
+            json={},
+            headers={"X-API-Key": settings.INTEGRATION_API_KEY},
+        ).status_code == 403
+        assert client.post("/api/v1/api/temp-addresses", json={}).status_code == 403
+
+        username = f"webonly{uuid.uuid4().hex[:8]}"
+        assert client.post(
+            "/api/v1/permanent-addresses",
+            json={"username": username, "domain": "tempmail.example.com"},
+        ).status_code == 403
+        assert client.post(
+            "/api/v1/permanent-addresses",
+            json={"username": username, "domain": "tempmail.example.com"},
+            headers={"X-Web-Client": "1"},
+        ).status_code == 200
+        assert client.post(
+            "/api/v1/api/addresses",
+            json={"username": f"{username}x", "domain": "tempmail.example.com"},
+            headers={"X-API-Key": settings.INTEGRATION_API_KEY},
+        ).status_code == 403
+
+
 # --------------------------------------------------------------------------
 # token info endpoint used by the /mailbox login
 # --------------------------------------------------------------------------

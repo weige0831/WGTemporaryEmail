@@ -22,6 +22,7 @@ All projects are MIT licensed; original copyright notices are preserved. Thanks 
 - **Let's Encrypt automation** - one-click issuance from the admin panel, automatic renewal, MX and panel HTTPS share one certificate; renewed certs apply without restarting the MX
 - **Storage control** - `max_storage_mb` cap, oldest emails are cleaned automatically; per-address email limit
 - **Access control** - bind a panel domain and block IP/other-domain access to the user site; admin panel & API always stay reachable
+- **Maintenance mode** - one switch closes every page and API route for visitors with a notice in their language, while the admin panel and mail delivery stay up
 - **Security** - rate limiting, XSS sanitization, SQL via ORM, constant-time token compare, non-root containers, mandatory DB password, no weak defaults
 - **16 languages** - English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português, Русский, العربية (RTL), हिन्दी, Italiano, Türkçe, Bahasa Indonesia, Tiếng Việt
 
@@ -118,14 +119,16 @@ git pull
 # (idempotent; 007 uses CREATE INDEX CONCURRENTLY/VACUUM, so do NOT use psql -1)
 for f in db/migrations/006_drop_redundant_indexes.sql \
          db/migrations/007_domain_columns.sql \
-         db/migrations/008_autovacuum_tuning.sql; do
+         db/migrations/008_autovacuum_tuning.sql \
+         db/migrations/009_short_domains.sql \
+         db/migrations/010_short_domain_auto_disable.sql; do
   docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
 done
 docker compose build
 docker compose up -d --force-recreate
 ```
 
-Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start if the 1.6 `domain`/`domain_rev` columns are missing, instead of accepting mail that cannot be stored.
+Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start if the 1.6 `domain`/`domain_rev` columns are missing, instead of accepting mail that cannot be stored. Migration 009 only adds four new tables for the short-domain module and 010 one column to it; without them that module answers 503 and everything else keeps working. Apply 010 before the 1.6.16 images, since the module's endpoints read that column.
 
 On a small VPS, build the frontend on your workstation (`cd web && npm run build`) and deploy `web/out` with the prebuilt override (`docker-compose.prebuilt.yml`); see [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 
@@ -181,12 +184,36 @@ Besides auto-expiring temporary addresses the service offers **permanent mailbox
 - **Configuration**: `config.yaml` (admin token, DB password, global API key) and `.env`; keep copies somewhere safe - they are not in git.
 - **TLS**: `certs/` (`cert.pem`, `key.pem`); reissuable from the panel if lost.
 
+## Short-domain mailboxes (短期域名邮箱)
+
+A separate module for a pool of many domains (thousands). It is independent of the temporary and permanent mailboxes above: its own tables, its own settings (`shortmail` in config.yaml, edited on its own page), and none of their endpoints list or serve it.
+
+- An import is checked about a second after it lands, and the whole batch enters the pool together once checked.
+- **Domains** are added under `/admin/short-domains` or with `POST /api/v1/short/domains` (body `{"domains": ["a.com", "b.com"]}`, up to 5,000 per request) using an API token with the `short.domains.manage` scope.
+- **MX check**: every domain is checked every `shortmail.mx_check_minutes` (default 480 minutes). A domain is used only while every one of its MX records points at this server (`server.hostname`). The check works the switch itself: a domain whose records no longer point here is switched off (the page shows it as "MX wrong", switched off automatically) and looked at again at least every 30 minutes; once its records point here again it is switched back on. A domain the operator switched off is never checked and so never switched back on by the check; switching a domain on by hand sends it through the check first, and one whose MX still does not point here is switched off again at once.
+  - A domain that breaks is only noticed at its next check, so the interval is how long a dead domain can stay in use: with the default of 480 minutes that is up to 8 hours. A shorter interval (for example 60 minutes) costs one DNS lookup per domain per round.
+- **Creating a mailbox**: `POST /api/v1/short/addresses` or the page `/short`. The body takes nothing - a queue picks the least recently used domain, and each domain is handed out at most `shortmail.takes_per_domain_per_minute` times per natural minute.
+  - `429` with a `Retry-After` header once the quota of the current minute is used up (`{"detail": {"code": "quota_exhausted", "retry_after": N}}`); `503` when no domain is ready.
+  - Admission follows the regular creation routes, with the module's own switch `shortmail.allow_api_creation`: a supplied `X-API-Key` needs `temp.create`; without a key the switch must be on or the request must come from the web page.
+- **Reading mail** uses the returned mailbox token: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (also `/raw` and `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. The responses have the same shape as the regular mailbox endpoints.
+- Mailboxes expire after `shortmail.address_lifetime_hours` (default 12) and are deleted with their mail.
+- **Statistics**: the dashboard counts these mailboxes and their mail like any other (created, received, cleaned up), and shows their share next to the totals. Their storage is listed apart with the module's own cap (`shortmail.max_storage_mb`, 50 GB by default).
+- Needs `db/migrations/009_short_domains.sql` and `db/migrations/010_short_domain_auto_disable.sql`; see the Update section above.
+
 ## Admin panel & API
 
 - Admin token: `admin.token` in `config.yaml` (generated by `setup.sh` / the setup wizard)
 - Global API key: `integration.api_key` in `config.yaml` (same full access as the admin token, plus mailbox creation; project tokens are creation-only)
 - API reference with live one-click tests: `/api` (docs page), Swagger: `/docs`
 - See [docs/admin-panel.md](docs/admin-panel.md) and [docs/security.md](docs/security.md)
+
+### Maintenance mode
+
+`maintenance.enabled` in config.yaml, or the switch at the top of the admin panel's settings page, closes the site for visitors without stopping anything. It takes effect at once and can be switched off the same way.
+
+- **Pages** answer with a maintenance notice (HTTP 503 with `Retry-After`) in the visitor's language.
+- **API**: every visitor request gets `503 {"detail": {"code": "maintenance", "message": "..."}}`; `/api/v1/health` still answers 200 and reports `"maintenance": true`.
+- **Stays open**: the admin panel, the health checks and the setup wizard, so the mode can always be switched off again. The MX keeps accepting mail.
 
 ## Multi-language documentation
 
