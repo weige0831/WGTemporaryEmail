@@ -8,20 +8,26 @@ WGTemporaryEmail được tích hợp từ hai dự án mã nguồn mở xuất 
 
 | Dự án gốc | Vai trò | Mở rộng trong dự án này |
 |---|---|---|
-| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (FastAPI API + máy chủ MX Go + PostgreSQL) | API quản trị (`/api/v1/admin/*`) và bảng quản trị, trình hướng dẫn thiết lập lần đầu, tải lại cấu hình nóng, tải lại MX nóng, giới hạn dung lượng với dọn dẹp tự động, sửa lỗi (ví dụ `max_emails_per_address` bị mã cứng), tăng cường bảo mật |
-| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Frontend người dùng (Next.js 15) | Tích hợp vào `web/`, gọi API cùng nguồn gốc, xuất tĩnh qua nginx, bảng quản trị tiếng Trung `/admin`, trình hướng dẫn đầu tiên `/setup`, làm sạch XSS (DOMPurify), i18n 16 ngôn ngữ |
+| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (FastAPI API + máy chủ MX Go + PostgreSQL) | API quản trị (`/api/v1/admin/*`), trình hướng dẫn thiết lập lần đầu, cập nhật cấu hình nóng, hộp thư vĩnh viễn và hộp thư tên miền ngắn, token API, tên miền wildcard và riêng tư, giới hạn tốc độ với mức chấp nhận theo tải CPU, chế độ bảo trì, giới hạn dung lượng với dọn dẹp tự động, tăng cường bảo mật |
+| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Frontend người dùng (Next.js 15) | Tích hợp trong `web/`, gọi API cùng nguồn, bản xuất tĩnh do nginx phục vụ, bảng quản trị `/admin` bằng 16 ngôn ngữ, trình hướng dẫn `/setup`, làm sạch XSS (DOMPurify), i18n 16 ngôn ngữ |
 
 Tất cả các dự án đều theo giấy phép MIT, giữ nguyên thông báo bản quyền gốc. Cảm ơn [Lm36](https://github.com/Lm36) vì công việc tuyệt vời.
 
 ## Tính năng
 
 - **Máy chủ MX chuẩn RFC** - nhận thư từ mọi nhà cung cấp trên cổng 25
-- **Frontend người dùng** - hộp thư đến, tệp đính kèm, tải thư gốc, huy hiệu DKIM/SPF/DMARC, chế độ tối
-- **Bảng quản trị** (16 ngôn ngữ) - thống kê, quản lý thư/địa chỉ/tên miền, cập nhật cấu hình nóng, dọn dẹp thủ công
+- **Hộp thư tạm thời** - địa chỉ không cần đăng ký, tên người dùng tự chọn, hộp thư đến có tệp đính kèm, tải thư gốc, huy hiệu DKIM/SPF/DMARC, chế độ tối
+- **Hộp thư vĩnh viễn** - địa chỉ luôn được giữ; đăng nhập bằng token của nó từ mọi thiết bị
+- **Bể hộp thư tên miền ngắn** - hàng nghìn tên miền trong một bể; hàng đợi cấp cho mỗi hộp thư mới tên miền lâu không dùng nhất, và việc kiểm tra MX tự động tắt tên miền hỏng rồi bật lại khi phục hồi
+- **Tên miền** - chính xác, wildcard (`*.example.com`) và riêng tư; tắt một tên miền mà không ảnh hưởng địa chỉ hiện có; nhập hàng loạt; kiểm tra bản ghi MX
+- **API và token** - token theo phạm vi cho từng dự án, một khóa API toàn cục và tài liệu tham chiếu API có thử một chạm
+- **Bảng quản trị** (16 ngôn ngữ) - thống kê theo thời gian thực và theo giai đoạn, tải máy chủ, quản lý thư/địa chỉ/tên miền, giới hạn tốc độ, cập nhật cấu hình nóng, dọn dẹp thủ công
+- **Giới hạn tốc độ và bảo vệ tải** - giới hạn theo IP trong trang riêng, mức chấp nhận theo tải CPU và API đa worker giữ cho trang luôn phản hồi khi bị quá tải
 - **Trình hướng dẫn thiết lập lần đầu** - cấu hình tên miền, hostname, token quản trị và tên miền bảng ngay trên trình duyệt
 - **Tự động hóa Let's Encrypt** - cấp một chạm từ bảng, gia hạn tự động; MX và HTTPS bảng dùng chung một chứng chỉ, gia hạn không cần khởi động lại MX
-- **Kiểm soát dung lượng** - giới hạn `max_storage_mb`, thư cũ nhất tự bị xóa; kèm giới hạn thư trên mỗi địa chỉ
+- **Kiểm soát dung lượng** - giới hạn `max_storage_mb`, thư cũ nhất tự bị xóa; giới hạn thư trên mỗi địa chỉ; bể tên miền ngắn có giới hạn riêng
 - **Kiểm soát truy cập** - ràng buộc tên miền bảng và chặn truy cập trang người dùng qua IP/tên miền khác; bảng quản trị và API luôn truy cập được
+- **Chế độ bảo trì** - một công tắc đóng tất cả trang và tuyến API với khách truy cập, kèm thông báo bằng ngôn ngữ của họ, trong khi bảng quản trị và việc nhận thư vẫn hoạt động
 - **Bảo mật** - giới hạn tốc độ, làm sạch XSS, SQL qua ORM, so sánh token thời gian hằng, container không root, mật khẩu DB bắt buộc, không có mặc định yếu
 - **16 ngôn ngữ** - English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português, Русский, العربية (RTL), हिन्दी, Italiano, Türkçe, Bahasa Indonesia, Tiếng Việt
 
@@ -30,10 +36,11 @@ Tất cả các dự án đều theo giấy phép MIT, giữ nguyên thông báo
 ```
 Internet
   │
-  ├─ :25  ───────────────► mx     (SMTP Go, tải lại config.yaml mỗi 15 giây)
+  ├─ :25  ───────────────► mx     (Go SMTP, tải lại config.yaml mỗi 5 giây)
   │
   └─ :80 / :443 ────────► web    (nginx: frontend tĩnh + proxy ngược)
        ├─ /                  bảng người dùng (16 ngôn ngữ)
+       ├─ /short             hộp thư tên miền ngắn
        ├─ /admin             bảng quản trị (16 ngôn ngữ)
        ├─ /setup             trình hướng dẫn lần đầu
        ├─ /api/* ──────────► api    (FastAPI, chỉ mạng nội bộ)
@@ -92,7 +99,7 @@ ten-mien-cua-ban.       IN  MX  10 mail.ten-mien-cua-ban.
 
 1. Bảng quản trị → Cấu hình hệ thống → Tên miền truy cập bảng: điền ví dụ `mail.ten-mien-cua-ban` và trỏ bản ghi A của nó về máy chủ trong DNS
 2. Thẻ chứng chỉ TLS → nhập email của bạn → **Cấp / gia hạn chứng chỉ** (chứng chỉ SAN bao phủ cả hostname email lẫn tên miền bảng)
-3. Bật `tls.enabled` — MX khởi động STARTTLS ngay lập tức (không cần khởi động lại)
+3. Bật `tls.enabled`. Bảng quản trị khi đó sẽ báo rằng cần khởi động lại container MX để áp dụng; còn chứng chỉ thì được nhận mà không cần khởi động lại.
 4. HTTPS bảng tự động phục vụ trên cổng 443; gia hạn hoàn toàn tự động
 
 ### Kiểm soát truy cập
@@ -115,13 +122,21 @@ Bảng quản trị → Công tắc → **Cho phép truy cập bảng người d
 ```bash
 cd WGTemporaryEmail
 git pull
+# áp dụng các migration của cơ sở dữ liệu theo thứ tự (chạy hết cũng được: mỗi cái đều idempotent;
+# 006 và 007 dùng CONCURRENTLY / VACUUM, vì vậy KHÔNG dùng psql -1)
+for f in db/migrations/*.sql; do
+  docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
+done
 docker compose build
 docker compose up -d --force-recreate
-# apply database migrations (idempotent; only needed when upgrading an existing install)
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
 ```
 
-Các bản migration nằm trong `db/migrations/` và chạy lại vẫn an toàn. Chỉ cần khi nâng cấp bản cài đặt cũ hơn tính năng tương ứng; bản cài mới đã có đủ cấu trúc từ `db/init/schema.sql`.
+Các migration nằm trong `db/migrations/`, idempotent (chạy lại được) và chỉ cần khi cập nhật một bản cài đặt được tạo trước khi có tính năng tương ứng; bản cài mới nhận toàn bộ schema từ `db/init/schema.sql`. Có hai điều cần biết:
+
+- API từ chối khởi động nếu thiếu các cột `domain`/`domain_rev` của bản 1.6 (migration 007), thay vì nhận thư mà không thể lưu.
+- Module tên miền ngắn cần migration 009 và 010. Thiếu chúng, module đó trả về 503 còn mọi thứ khác vẫn hoạt động như trước; hãy áp dụng 010 trước các image 1.6.16, vì các endpoint của module đọc cột này.
+
+Trên VPS nhỏ, hãy build frontend trên máy của bạn (`cd web && npm run build`) và triển khai `web/out` với override dựng sẵn (`docker-compose.prebuilt.yml`); xem [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 
 ### Gỡ cài đặt
 
@@ -129,15 +144,67 @@ Các bản migration nằm trong `db/migrations/` và chạy lại vẫn an toà
 docker compose down -v   # -v cũng xóa toàn bộ dữ liệu thư
 ```
 
+## Tên miền
+
+Tên miền được cấu hình trong `config.yaml` và quản lý tại trang tên miền của bảng quản trị (thêm từng cái hoặc nhập hàng loạt, mỗi dòng một tên miền).
+
+- **Chính xác**: `your-domain.com` nhận thư cho `user@your-domain.com`.
+- **Wildcard**: `*.example.com` nhận thư của mọi tên miền con; địa chỉ được tạo trên tên miền con cụ thể. Cần bản ghi MX riêng: `*.example.com. IN MX 10 <mail host>`.
+- **Riêng tư**: tên miền riêng tư không xuất hiện trong `GET /api/v1/domains`, và chỉ token có phạm vi tương ứng mới có thể tạo địa chỉ trên đó.
+- **Đã tắt** (`disabled_domains`): chỉ chặn tạo địa chỉ mới; các địa chỉ hiện có vẫn nhận thư, nên một tên miền có thể được đưa ra khỏi phục vụ từ từ.
+- **Kiểm tra MX**: bảng quản trị truy vấn bản ghi MX của từng tên miền qua trình phân giải của chính máy chủ và so sánh với `server.hostname`, nên tên miền chưa cấu hình DNS sẽ lộ ra ngay.
+
+## Thống kê, giới hạn tốc độ và bảo vệ tải
+
+- **Thống kê**: bảng điều khiển hiển thị số liệu theo thời gian thực (địa chỉ đang hoạt động, thư đã lưu, thư trong 24 giờ qua) và thống kê theo giai đoạn 1 ngày, 7 ngày, 30 ngày, một năm hoặc toàn bộ thời gian (`GET /api/v1/admin/stats/overview?window=7d`). Bộ đếm được ghi ngay khi sự kiện xảy ra, nên số liệu vẫn còn sau khi dọn dẹp.
+- **Tải máy chủ**: bảng điều khiển hiển thị mức sử dụng CPU và bộ nhớ của máy chủ.
+- **Giới hạn tốc độ**: sáu giới hạn theo IP trong trang riêng, `/admin/rate-limits` - tạo địa chỉ, tạo địa chỉ vĩnh viễn, tạo qua API, thiết lập, quản trị và đọc thư; đặt 0 để tắt một giới hạn.
+- **Bảo vệ tải**: một tiến trình nền lấy mẫu tải CPU của máy chủ và điều chỉnh số yêu cầu từ script mà API chấp nhận (`adaptive.enabled`, `adaptive.start_cpu_percent`), nhờ đó trình duyệt vẫn nhận được phản hồi khi script làm máy chủ quá tải. Mặc định API chạy hai worker (`API_WORKERS`).
+
 ## Hộp thư vĩnh viễn và API tích hợp
 
-Ngoài địa chỉ tạm thời tự hết hạn, dịch vụ còn có **hộp thư vĩnh viễn**: địa chỉ được giữ mãi mãi, còn thư sẽ bị xóa sau thời gian lưu trữ (`tempmail.permanent_email_retention_days`, mặc định 30 ngày).
+Ngoài địa chỉ tạm thời tự hết hạn, dịch vụ còn có **hộp thư vĩnh viễn**: địa chỉ được giữ mãi mãi, còn thư sẽ bị xóa sau thời gian lưu trữ (`tempmail.permanent_email_retention_days`, mặc định 30 ngày). Số hộp thư vĩnh viễn có thể giới hạn bằng `tempmail.max_permanent_addresses` (0 = không giới hạn).
 
 - **Web**: `/mailbox` - chọn tên, lưu token truy cập, rồi đăng nhập bằng token đó từ bất kỳ thiết bị nào. Hộp thư hoạt động như hộp tạm thời (tìm kiếm, tự làm mới, HTML/văn bản, tệp đính kèm, tải thư gốc).
-- **API (có xác thực)**: `POST /api/v1/api/addresses` với tiêu đề `X-API-Key: <khóa tích hợp>` và nội dung `{"username": "...", "domain": "..."}`.
-- **Khóa tích hợp**: bảng quản trị -> Cấu hình -> **Khóa API tích hợp** (xem trạng thái / tạo lại; chỉ hiển thị một lần).
-- Số hộp thư vĩnh viễn có thể giới hạn bằng `tempmail.max_permanent_addresses` (0 = không giới hạn).
+- **API (có xác thực)**: tạo token có phạm vi tại bảng quản trị -> **Token API** (`temp.create` / `permanent.create`) và gửi nó dưới dạng `X-API-Key`.
+  - tạm thời: `POST /api/v1/api/temp-addresses`
+  - vĩnh viễn: `POST /api/v1/api/addresses` với nội dung `{"username": "...", "domain": "..."}`
+- **Khóa API toàn cục**: `integration.api_key` trong config.yaml có toàn quyền quản trị (cài đặt, tên miền, dọn dẹp, ...) và có thể tạo cả hai loại hộp thư. Gửi dưới dạng `Authorization: Bearer` hoặc `X-API-Key`. Token dự án chỉ dùng để tạo.
 - Tạo hộp thư trên web không cần khóa và bị giới hạn theo IP.
+
+### Công tắc chung cho việc tạo qua API
+
+- `integration.allow_creation` (mặc định true): tắt để chặn mọi việc tạo địa chỉ tạm thời bằng khóa API.
+- Khi công tắc tắt, trang web vẫn hoạt động: các trang dựng sẵn tự nhận diện, còn gọi API trực tiếp thì không. Nhờ vậy trang vẫn dùng được trong khi script bị chặn ở ngoài; đây không phải ranh giới bảo mật.
+
+## Hộp thư tên miền ngắn (短期域名邮箱)
+
+Một module riêng cho bể gồm nhiều tên miền (hàng nghìn). Nó độc lập với hộp thư tạm thời và vĩnh viễn: bảng riêng, cài đặt riêng (`shortmail` trong config.yaml, chỉnh ở trang riêng), và không endpoint nào của hai loại hộp thư kia liệt kê hay phục vụ nó.
+
+- Một lượt nhập được kiểm tra khoảng một giây sau khi đến, và cả lô cùng vào bể sau khi kiểm tra xong.
+- **Tên miền** được thêm tại `/admin/short-domains` hoặc qua `POST /api/v1/short/domains` (nội dung `{"domains": ["a.com", "b.com"]}`, tối đa 5.000 mỗi yêu cầu), bằng token có phạm vi `short.domains.manage`.
+- **Kiểm tra MX**: mỗi tên miền được kiểm tra mỗi `shortmail.mx_check_minutes` (mặc định 480 phút) và chỉ được dùng khi tất cả bản ghi MX của nó trỏ về máy chủ này (`server.hostname`). Việc kiểm tra tự thao tác công tắc: tên miền có bản ghi ngừng trỏ về đây sẽ bị tắt và được kiểm tra lại ít nhất mỗi 30 phút; khi bản ghi trỏ về đây lần nữa thì nó được bật lại. Tên miền bạn tắt thủ công sẽ không bao giờ được kiểm tra bật lại.
+  - Tên miền hỏng chỉ bị phát hiện ở lần kiểm tra kế tiếp, nên khoảng kiểm tra chính là thời gian tối đa nó còn có thể được dùng: tối đa 8 giờ với giá trị mặc định.
+- **Tạo hộp thư**: `POST /api/v1/short/addresses` hoặc trang `/short`. Nội dung trống: hàng đợi chọn tên miền lâu không dùng nhất, và mỗi tên miền được cấp tối đa `shortmail.takes_per_domain_per_minute` lần mỗi phút. Trả `429` kèm `Retry-After` khi hết hạn mức phút; `503` khi không có tên miền sẵn sàng. Việc chấp nhận giống các tuyến tạo thông thường, kèm công tắc riêng của module `shortmail.allow_api_creation`.
+- **Đọc thư**: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (cả `/raw` và `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. Phản hồi có cùng dạng với các endpoint hộp thư thông thường.
+- Hộp thư hết hạn sau `shortmail.address_lifetime_hours` (mặc định 12) và bị xóa cùng thư của nó.
+- **Thống kê**: bảng điều khiển tính các hộp thư này và thư của chúng như mọi hộp khác. Kho lưu trữ của chúng có giới hạn riêng (`shortmail.max_storage_mb`, mặc định 50 GB).
+- Cần `db/migrations/009_short_domains.sql` và `db/migrations/010_short_domain_auto_disable.sql`; xem phần Cập nhật ở trên.
+
+## Chế độ bảo trì
+
+`maintenance.enabled` trong config.yaml, hoặc công tắc ở đầu trang cài đặt của bảng quản trị, đóng trang web với khách truy cập mà không dừng bất cứ thứ gì. Có hiệu lực ngay và tắt cũng dễ như vậy.
+
+- **Các trang** phản hồi bằng thông báo bảo trì (HTTP 503 kèm `Retry-After`) theo ngôn ngữ của khách.
+- **API**: mọi yêu cầu của khách nhận `503 {"detail": {"code": "maintenance", "message": "..."}}`; `/api/v1/health` vẫn trả 200 và báo `"maintenance": true`.
+- **Vẫn mở**: bảng quản trị, kiểm tra sức khỏe và trình hướng dẫn thiết lập, để luôn có thể tắt chế độ. MX vẫn tiếp nhận thư.
+
+## Bảng quản trị và API
+
+- Token quản trị: `admin.token` trong `config.yaml` (do `setup.sh` hoặc trình hướng dẫn thiết lập tạo)
+- Khóa API toàn cục: `integration.api_key` trong `config.yaml` (cùng toàn quyền với token quản trị, cộng thêm việc tạo hộp thư; token dự án chỉ để tạo)
+- Tài liệu tham chiếu API có thử một chạm: `/api`; Swagger: `/docs`
+- Xem [docs/admin-panel.md](docs/admin-panel.md) và [docs/security.md](docs/security.md)
 
 ## Sao lưu và phục hồi
 
@@ -149,12 +216,6 @@ Ngoài địa chỉ tạm thời tự hết hạn, dịch vụ còn có **hộp 
 - **Cấu hình**: `config.yaml` (token quản trị, mật khẩu CSDL, khóa tích hợp) và `.env`; hãy sao lưu ở nơi an toàn, chúng không nằm trong git.
 - **TLS**: `certs/` (`cert.pem`, `key.pem`); có thể cấp lại từ bảng quản trị.
 
-## Bảng quản trị và API
-
-- Token quản trị: `admin.token` trong `config.yaml` (do `setup.sh` hoặc trình hướng dẫn tạo)
-- Tham chiếu API với kiểm thử trực tiếp một chạm: `/api`; Swagger: `/docs`
-- Xem [docs/admin-panel.md](docs/admin-panel.md) và [docs/security.md](docs/security.md)
-
 ## Tài liệu đa ngôn ngữ
 
 - [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [Italiano](README.it.md) · [Türkçe](README.tr.md) · [Bahasa Indonesia](README.id.md) · [Tiếng Việt](README.vi.md)
@@ -162,7 +223,7 @@ Ngoài địa chỉ tạm thời tự hết hạn, dịch vụ còn có **hộp 
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+Xem [CHANGELOG.md](CHANGELOG.md). Các gói mới nhất nằm ở [trang phát hành](https://github.com/weige0831/WGTemporaryEmail/releases).
 
 ## Giấy phép
 

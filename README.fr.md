@@ -8,20 +8,26 @@ WGTemporaryEmail est intégré à partir de deux excellents projets open source 
 
 | Projet d'origine | Rôle | Extensions apportées |
 |---|---|---|
-| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (API FastAPI + serveur MX en Go + PostgreSQL) | API d'administration (`/api/v1/admin/*`) et panneau admin, assistant de première configuration, rechargement à chaud de la configuration, rechargement à chaud du MX, limite de stockage avec nettoyage automatique, corrections de bugs (ex. `max_emails_per_address` était codé en dur), durcissement de la sécurité |
-| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Frontend utilisateur (Next.js 15) | Intégré dans `web/`, appels API même origine, export statique servi par nginx, panneau admin en chinois `/admin`, assistant initial `/setup`, assainissement XSS (DOMPurify), i18n en 16 langues |
+| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (API FastAPI + serveur MX en Go + PostgreSQL) | API d'administration (`/api/v1/admin/*`), assistant de première configuration, rechargement à chaud de la configuration, boîtes permanentes et à domaine court, jetons d'API, domaines génériques et privés, limites avec admission pilotée par le CPU, mode maintenance, plafond de stockage avec nettoyage automatique, durcissement de sécurité |
+| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Frontend utilisateur (Next.js 15) | Intégré dans `web/`, appels d'API de même origine, export statique servi par nginx, panneau d'administration `/admin` en 16 langues, assistant initial `/setup`, assainissement XSS (DOMPurify), i18n en 16 langues |
 
 Tous les projets sont sous licence MIT, avec les mentions de copyright d'origine préservées. Merci à [Lm36](https://github.com/Lm36) pour l'excellent travail.
 
 ## Fonctionnalités
 
 - **Serveur MX conforme RFC** - reçoit le courrier de n'importe quel fournisseur sur le port 25
-- **Frontend utilisateur** - boîte de réception, pièces jointes, téléchargement du courrier brut, badges DKIM/SPF/DMARC, mode sombre
-- **Panneau d'administration** (16 langues) - statistiques, gestion des e-mails/adresses/domaines, mise à jour à chaud de la configuration, nettoyage manuel
+- **Boîtes temporaires** - une adresse sans inscription, noms d'utilisateur personnalisés, boîte avec pièces jointes, téléchargement du courrier brut, badges DKIM/SPF/DMARC, mode sombre
+- **Boîtes permanentes** - une adresse qui reste ; connectez-vous avec son jeton depuis n'importe quel appareil
+- **Pool de boîtes à domaine court** - des milliers de domaines dans un seul pool ; une file attribue à chaque nouvelle boîte le domaine utilisé le moins récemment, et la vérification MX automatique désactive les domaines défaillants et les réactive
+- **Domaines** - exacts, génériques (`*.example.com`) et privés ; désactivez un domaine sans couper ses adresses existantes ; import par lot ; vérification de l'enregistrement MX
+- **API et jetons** - jetons à portée par projet, une clé d'API globale et une référence d'API avec tests en un clic
+- **Panneau d'administration** (16 langues) - statistiques en direct et par période, charge du serveur, gestion des e-mails/adresses/domaines, limites, mise à jour à chaud de la configuration, nettoyage manuel
+- **Limites et protection de charge** - limites par IP sur leur propre page, admission pilotée par le CPU et API multi-worker gardent le site réactif en charge
 - **Assistant de première configuration** - configurez domaines, nom d'hôte, jeton admin et domaine du panneau depuis le navigateur
 - **Automatisation Let's Encrypt** - émission en un clic depuis le panneau, renouvellement automatique ; le MX et le HTTPS du panneau partagent un certificat et les renouvellements ne nécessitent pas de redémarrage du MX
-- **Contrôle du stockage** - plafond `max_storage_mb`, les e-mails les plus anciens sont nettoyés automatiquement ; limite d'e-mails par adresse incluse
+- **Contrôle du stockage** - plafond `max_storage_mb`, les e-mails les plus anciens sont nettoyés automatiquement ; limite d'e-mails par adresse ; le pool de domaine court a son propre plafond
 - **Contrôle d'accès** - liez un domaine de panneau et bloquez l'accès au site utilisateur par IP/autres domaines ; le panneau admin et l'API restent toujours joignables
+- **Mode maintenance** - un seul interrupteur ferme toutes les pages et routes d'API aux visiteurs avec un avis dans leur langue, tandis que le panneau d'administration et la réception du courrier restent actifs
 - **Sécurité** - limitation de débit, assainissement XSS, SQL via ORM, comparaison de jetons en temps constant, conteneurs non root, mot de passe BD obligatoire, aucune valeur par défaut faible
 - **16 langues** - English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português, Русский, العربية (RTL), हिन्दी, Italiano, Türkçe, Bahasa Indonesia, Tiếng Việt
 
@@ -30,10 +36,11 @@ Tous les projets sont sous licence MIT, avec les mentions de copyright d'origine
 ```
 Internet
   │
-  ├─ :25  ───────────────► mx     (SMTP en Go, recharge config.yaml toutes les 15 s)
+  ├─ :25  ───────────────► mx     (Go SMTP, recharge config.yaml toutes les 5 s)
   │
   └─ :80 / :443 ────────► web    (nginx : frontend statique + reverse proxy)
        ├─ /                  panneau utilisateur (16 langues)
+       ├─ /short             boîtes à domaine court
        ├─ /admin             panneau d'administration (16 langues)
        ├─ /setup             assistant initial
        ├─ /api/* ──────────► api    (FastAPI, réseau interne uniquement)
@@ -92,7 +99,7 @@ Demandez aussi à votre hébergeur VPS de configurer le DNS inverse (PTR) de l'I
 
 1. Panneau admin → Configuration → Domaine d'accès au panneau : saisissez p. ex. `mail.votre-domaine` et pointez son enregistrement A vers le serveur dans le DNS
 2. Carte certificat TLS → saisissez votre e-mail → **Émettre / renouveler le certificat** (le certificat SAN couvre le nom d'hôte du courrier et le domaine du panneau)
-3. Activez `tls.enabled` : le MX démarre STARTTLS immédiatement (sans redémarrage)
+3. Activez `tls.enabled`. Le panneau indique alors qu'il faut redémarrer le conteneur MX pour l'appliquer ; le certificat lui-même est pris en compte sans redémarrage.
 4. Le HTTPS du panneau est servi automatiquement sur 443 ; le renouvellement est entièrement automatique
 
 ### Contrôle d'accès
@@ -115,13 +122,21 @@ Panneau admin → Interrupteurs → **Autoriser l'accès au panneau utilisateur 
 ```bash
 cd WGTemporaryEmail
 git pull
+# appliquez les migrations de la base de données dans l'ordre (toutes sans problème : chacune est idempotente ;
+# 006 et 007 utilisent CONCURRENTLY / VACUUM, donc n'utilisez PAS psql -1)
+for f in db/migrations/*.sql; do
+  docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
+done
 docker compose build
 docker compose up -d --force-recreate
-# apply database migrations (idempotent; only needed when upgrading an existing install)
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
 ```
 
-Les migrations se trouvent dans `db/migrations/` et sont idempotentes. Elles ne sont nécessaires que pour une installation antérieure à la fonction concernée ; une installation neuve obtient le schéma complet via `db/init/schema.sql`.
+Les migrations se trouvent dans `db/migrations/`, sont idempotentes (réutilisables) et ne servent qu'à mettre à jour une installation créée avant la fonction correspondante ; une installation neuve reçoit le schéma complet de `db/init/schema.sql`. Deux points à savoir :
+
+- L'API refuse de démarrer si les colonnes `domain`/`domain_rev` de la 1.6 manquent (migration 007), plutôt que d'accepter du courrier impossible à stocker.
+- Le module de domaine court a besoin des migrations 009 et 010. Sans elles, ce module répond 503 et tout le reste continue de fonctionner ; appliquez 010 avant les images 1.6.16, car les endpoints du module lisent cette colonne.
+
+Sur un petit VPS, compilez le frontend sur votre poste (`cd web && npm run build`) et déployez `web/out` avec la surcouche précompilée (`docker-compose.prebuilt.yml`) ; voir [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 
 ### Désinstallation
 
@@ -129,16 +144,67 @@ Les migrations se trouvent dans `db/migrations/` et sont idempotentes. Elles ne 
 docker compose down -v   # -v supprime aussi toutes les données de courrier
 ```
 
-- Le nombre de boîtes permanentes peut être limité via `tempmail.max_permanent_addresses` (0 = illimité).
+## Domaines
+
+Les domaines se configurent dans `config.yaml` et se gèrent sur la page des domaines du panneau d'administration (ajout unitaire ou import par lot, un par ligne).
+
+- **Exact** : `your-domain.com` reçoit le courrier de `user@your-domain.com`.
+- **Générique** : `*.example.com` reçoit le courrier de tout sous-domaine ; l'adresse est créée sur le sous-domaine concret. Il lui faut son propre enregistrement MX : `*.example.com. IN MX 10 <mail host>`.
+- **Privé** : un domaine privé n'apparaît pas dans `GET /api/v1/domains`, et seuls les jetons dotés de la portée correspondante peuvent y créer des adresses.
+- **Désactivé** (`disabled_domains`) : empêche la création de nouvelles adresses ; celles qui existent continuent de recevoir du courrier, ce qui permet de retirer un domaine progressivement.
+- **Vérification MX** : le panneau interroge l'enregistrement MX de chaque domaine via le résolveur du serveur lui-même et le compare à `server.hostname` ; un domaine dont le DNS n'est pas encore configuré se voit d'un coup d'œil.
+
+## Statistiques, limites et protection de charge
+
+- **Statistiques** : le tableau de bord affiche des chiffres en direct (adresses actives, courrier stocké, courrier des dernières 24 heures) et des statistiques par période d'un jour, 7 jours, 30 jours, un an ou tout (`GET /api/v1/admin/stats/overview?window=7d`). Les compteurs sont écrits au fil des événements, les chiffres survivent donc au nettoyage.
+- **Charge du serveur** : le tableau de bord affiche l'utilisation du CPU et de la mémoire du serveur.
+- **Limites** : six limites par IP sur leur propre page, `/admin/rate-limits` - création d'adresses, création d'adresses permanentes, création par API, configuration, administration et lecture des e-mails ; 0 désactive une limite.
+- **Protection de charge** : un échantillonneur en arrière-plan lit le CPU du serveur et adapte le nombre de requêtes de scripts que l'API admet (`adaptive.enabled`, `adaptive.start_cpu_percent`), si bien que les navigateurs continuent de recevoir une réponse quand les scripts saturent. L'API tourne par défaut avec deux workers (`API_WORKERS`).
 
 ## Boîtes permanentes et API d'intégration
 
-En plus des adresses temporaires qui expirent, le service propose des **boîtes permanentes** : l'adresse est conservée indéfiniment et ses messages sont supprimés après la durée de rétention (`tempmail.permanent_email_retention_days`, 30 jours par défaut).
+En plus des adresses temporaires qui expirent, le service propose des **boîtes permanentes** : l'adresse est conservée indéfiniment et ses messages sont supprimés après la période de rétention (`tempmail.permanent_email_retention_days`, 30 jours par défaut). Le nombre de boîtes permanentes se limite avec `tempmail.max_permanent_addresses` (0 = illimité).
 
 - **Web** : `/mailbox` - choisissez un identifiant, conservez le jeton d'accès, puis connectez-vous avec ce jeton depuis n'importe quel appareil. La boîte se comporte comme la temporaire (recherche, actualisation auto, HTML/texte, pièces jointes, téléchargement du message brut).
-- **API (authentifiée)** : `POST /api/v1/api/addresses` avec l'en-tête `X-API-Key: <clé d'intégration>` et le corps `{"username": "...", "domain": "..."}`.
-- **Clé d'intégration** : panneau d'administration -> Configuration -> **Clé d'API d'intégration** (état / régénération ; affichée une seule fois).
-- La création depuis le site ne demande pas de clé et est limitée par IP.
+- **API (authentifiée)** : créez un jeton à portée dans panneau d'administration -> **Jetons d'API** (`temp.create` / `permanent.create`) et envoyez-le comme `X-API-Key`.
+  - temporaire : `POST /api/v1/api/temp-addresses`
+  - permanente : `POST /api/v1/api/addresses` avec le corps `{"username": "...", "domain": "..."}`
+- **Clé d'API globale** : `integration.api_key` dans config.yaml dispose de l'accès complet d'administrateur (configuration, domaines, nettoyage, ...) et peut aussi créer les deux types de boîte. Envoyez-la comme `Authorization: Bearer` ou `X-API-Key`. Les jetons de projet ne servent qu'à créer.
+- Créer des boîtes depuis le site ne demande pas de clé et est limité par IP.
+
+### Interrupteur de création par API
+
+- `integration.allow_creation` (true par défaut) : désactivez-le pour arrêter toute création d'adresses temporaires par clé d'API.
+- Interrupteur désactivé, le site continue de fonctionner : les pages intégrées s'identifient, les appels directs à l'API non. Le site reste utilisable tout en écartant les scripts ; ce n'est pas une frontière de sécurité.
+
+## Boîtes à domaine court (短期域名邮箱)
+
+Un module à part pour un pool de nombreux domaines (des milliers). Il est indépendant des boîtes temporaires et permanentes : ses propres tables, ses propres réglages (`shortmail` dans config.yaml, modifiés sur sa propre page), et aucun de leurs endpoints ne le liste ni ne le sert.
+
+- Un import est vérifié environ une seconde après son arrivée, et tout le lot entre dans le pool ensemble une fois vérifié.
+- Les **domaines** s'ajoutent dans `/admin/short-domains` ou avec `POST /api/v1/short/domains` (corps `{"domains": ["a.com", "b.com"]}`, jusqu'à 5 000 par requête), avec un jeton doté de la portée `short.domains.manage`.
+- **Vérification MX** : chaque domaine est vérifié tous les `shortmail.mx_check_minutes` (480 minutes par défaut) et n'est utilisé que si tous ses enregistrements MX pointent vers ce serveur (`server.hostname`). La vérification actionne l'interrupteur : un domaine dont les enregistrements cessent de pointer ici est désactivé et revérifié au moins toutes les 30 minutes ; dès qu'ils pointent à nouveau ici, il est réactivé. Un domaine désactivé à la main n'est jamais réactivé par la vérification.
+  - Un domaine défaillant n'est repéré qu'à sa vérification suivante : l'intervalle est donc la durée maximale pendant laquelle il peut rester utilisé, jusqu'à 8 heures avec la valeur par défaut.
+- **Créer une boîte** : `POST /api/v1/short/addresses` ou la page `/short`. Le corps est vide : une file choisit le domaine utilisé le moins récemment, et chaque domaine est attribué au plus `shortmail.takes_per_domain_per_minute` fois par minute. `429` avec `Retry-After` quand le quota de la minute est épuisé ; `503` quand aucun domaine n'est prêt. L'admission suit les routes de création habituelles, avec l'interrupteur propre au module `shortmail.allow_api_creation`.
+- **Lire le courrier** : `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (aussi `/raw` et `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. Les réponses ont la même forme que les endpoints de boîte habituels.
+- Les boîtes expirent après `shortmail.address_lifetime_hours` (12 par défaut) et sont supprimées avec leur courrier.
+- **Statistiques** : le tableau de bord compte ces boîtes et leur courrier comme les autres. Leur stockage a un plafond qui lui est propre (`shortmail.max_storage_mb`, 50 Go par défaut).
+- Nécessite `db/migrations/009_short_domains.sql` et `db/migrations/010_short_domain_auto_disable.sql` ; voir la section Mettre à jour ci-dessus.
+
+## Mode maintenance
+
+`maintenance.enabled` dans config.yaml, ou l'interrupteur en haut de la page de réglages du panneau d'administration, ferme le site aux visiteurs sans rien arrêter. C'est immédiat et cela se désactive de la même façon.
+
+- Les **pages** répondent avec un avis de maintenance (HTTP 503 avec `Retry-After`) dans la langue du visiteur.
+- **API** : chaque requête d'un visiteur reçoit `503 {"detail": {"code": "maintenance", "message": "..."}}` ; `/api/v1/health` répond toujours 200 et signale `"maintenance": true`.
+- **Restent ouverts** : le panneau d'administration, les contrôles de santé et l'assistant de configuration, de sorte que le mode peut toujours être désactivé. Le MX continue d'accepter le courrier.
+
+## Panneau d'administration et API
+
+- Jeton d'administrateur : `admin.token` dans `config.yaml` (généré par `setup.sh` ou l'assistant de configuration)
+- Clé d'API globale : `integration.api_key` dans `config.yaml` (même accès complet que le jeton d'administrateur, plus la création de boîtes ; les jetons de projet ne servent qu'à créer)
+- Référence d'API avec tests en un clic : `/api` (page de documentation), Swagger : `/docs`
+- Voir [docs/admin-panel.md](docs/admin-panel.md) et [docs/security.md](docs/security.md)
 
 ## Sauvegarde et restauration
 
@@ -150,12 +216,6 @@ En plus des adresses temporaires qui expirent, le service propose des **boîtes 
 - **Configuration** : `config.yaml` (jeton admin, mot de passe de la base, clé d'intégration) et `.env` ; conservez-en une copie, ils ne sont pas dans git.
 - **TLS** : `certs/` (`cert.pem`, `key.pem`) ; réémissibles depuis le panneau.
 
-## Panneau d'administration et API
-
-- Jeton admin : `admin.token` dans `config.yaml` (généré par `setup.sh` ou l'assistant)
-- Référence API avec tests en direct en un clic : `/api` ; Swagger : `/docs`
-- Voir [docs/admin-panel.md](docs/admin-panel.md) et [docs/security.md](docs/security.md)
-
 ## Documentation multilingue
 
 - [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [Italiano](README.it.md) · [Türkçe](README.tr.md) · [Bahasa Indonesia](README.id.md) · [Tiếng Việt](README.vi.md)
@@ -163,7 +223,7 @@ En plus des adresses temporaires qui expirent, le service propose des **boîtes 
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+Voir [CHANGELOG.md](CHANGELOG.md). Les derniers paquets sont sur la [page des versions](https://github.com/weige0831/WGTemporaryEmail/releases).
 
 ## Licence
 

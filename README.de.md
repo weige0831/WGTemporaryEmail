@@ -8,20 +8,26 @@ WGTemporaryEmail ist aus zwei hervorragenden Open-Source-Projekten integriert un
 
 | Ausgangsprojekt | Rolle | Erweiterungen in diesem Projekt |
 |---|---|---|
-| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (FastAPI-API + Go-MX-Server + PostgreSQL) | Admin-API (`/api/v1/admin/*`) und Admin-Panel, Erststart-Assistent, Hot-Reload der Konfiguration, Hot-Reload des MX, Speicherlimit mit automatischer Bereinigung, Bugfixes (z. B. war `max_emails_per_address` fest verdrahtet), Sicherheitshärtung |
-| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Nutzer-Frontend (Next.js 15) | In `web/` integriert, Same-Origin-API-Aufrufe, statischer Export über nginx, chinesisches Admin-Panel `/admin`, Erststart-Assistent `/setup`, XSS-Bereinigung (DOMPurify), i18n in 16 Sprachen |
+| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (FastAPI-API + Go-MX-Server + PostgreSQL) | Admin-API (`/api/v1/admin/*`), Erststart-Assistent, Hot-Reload der Konfiguration, dauerhafte und Kurzdomain-Postfächer, API-Token, Wildcard- und private Domains, Rate-Limits mit CPU-gesteuerter Zulassung, Wartungsmodus, Speicherlimit mit automatischer Bereinigung, Sicherheitshärtung |
+| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Nutzer-Frontend (Next.js 15) | In `web/` integriert, API-Aufrufe über denselben Ursprung, statischer Export, von nginx ausgeliefert, Admin-Panel `/admin` in 16 Sprachen, Erststart-Assistent `/setup`, XSS-Bereinigung (DOMPurify), i18n in 16 Sprachen |
 
 Alle Projekte stehen unter der MIT-Lizenz; die ursprünglichen Urheberrechtshinweise bleiben erhalten. Danke an [Lm36](https://github.com/Lm36) für die großartige Arbeit.
 
 ## Funktionen
 
 - **RFC-konformer MX-Server** - empfängt Post von jedem Anbieter auf Port 25
-- **Nutzer-Frontend** - Posteingang, Anhänge, Download der Original-Mail, DKIM/SPF/DMARC-Badges, Dark Mode
-- **Admin-Panel** (16 Sprachen) - Statistiken, E-Mail-/Adress-/Domain-Verwaltung, Hot-Konfigurationsupdates, manuelle Bereinigung
+- **Temporäre Postfächer** - eine Adresse ohne Registrierung, eigene Benutzernamen, Posteingang mit Anhängen, Download der Original-Mail, DKIM/SPF/DMARC-Badges, Dark Mode
+- **Dauerhafte Postfächer** - eine Adresse, die bleibt; Anmeldung mit ihrem Token von jedem Gerät
+- **Pool Kurzdomain-Postfächer** - Tausende Domains in einem Pool; eine Warteschlange gibt jedem neuen Postfach die am längsten ungenutzte Domain, und die automatische MX-Prüfung schaltet ausgefallene Domains ab und wieder zu
+- **Domains** - exakt, Wildcard (`*.example.com`) und privat; eine Domain abschalten, ohne bestehende Adressen zu beeinträchtigen; Massenimport; MX-Record-Prüfung
+- **API und Token** - projektbezogene Token mit eingeschränkten Rechten, ein globaler API-Schlüssel und eine API-Referenz mit One-Click-Tests
+- **Admin-Panel** (16 Sprachen) - Live- und Zeitraum-Statistiken, Serverlast, E-Mail-/Adress-/Domain-Verwaltung, Rate-Limits, Hot-Konfigurationsupdates, manuelle Bereinigung
+- **Rate-Limiting und Lastschutz** - Per-IP-Limits auf einer eigenen Seite, CPU-gesteuerte Zulassung und eine Multi-Worker-API halten die Seite unter Last reagierend
 - **Erststart-Assistent** - Domains, Hostname, Admin-Token und Panel-Domain direkt im Browser einrichten
 - **Let's-Encrypt-Automatisierung** - Ein-Klick-Ausstellung im Admin-Panel, automatische Erneuerung; MX und Panel-HTTPS teilen sich ein Zertifikat, Erneuerungen erfordern keinen MX-Neustart
-- **Speicherkontrolle** - Limit `max_storage_mb`, älteste E-Mails werden automatisch gelöscht; zusätzlich E-Mail-Limit pro Adresse
+- **Speicherkontrolle** - Limit `max_storage_mb`, älteste E-Mails werden automatisch gelöscht; E-Mail-Limit pro Adresse; der Kurzdomain-Pool hat ein eigenes Limit
 - **Zugriffskontrolle** - Panel-Domain binden und IP-/Fremddomänen-Zugriff auf die Nutzerseite sperren; Admin-Panel und API bleiben immer erreichbar
+- **Wartungsmodus** - ein Schalter schließt alle Seiten und API-Routen für Besucher mit einem Hinweis in ihrer Sprache, während Admin-Panel und Mailempfang weiterlaufen
 - **Sicherheit** - Rate-Limiting, XSS-Bereinigung, SQL über ORM, Token-Vergleich in konstanter Zeit, Nicht-root-Container, DB-Passwort obligatorisch, keine schwachen Standardwerte
 - **16 Sprachen** - English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português, Русский, العربية (RTL), हिन्दी, Italiano, Türkçe, Bahasa Indonesia, Tiếng Việt
 
@@ -30,10 +36,11 @@ Alle Projekte stehen unter der MIT-Lizenz; die ursprünglichen Urheberrechtshinw
 ```
 Internet
   │
-  ├─ :25  ───────────────► mx     (Go-SMTP, lädt config.yaml alle 15 s neu)
+  ├─ :25  ───────────────► mx     (Go SMTP, lädt config.yaml alle 5 s neu)
   │
   └─ :80 / :443 ────────► web    (nginx: statisches Frontend + Reverse-Proxy)
        ├─ /                  Nutzer-Panel (16 Sprachen)
+       ├─ /short             Kurzdomain-Postfächer
        ├─ /admin             Admin-Panel (16 Sprachen)
        ├─ /setup             Erststart-Assistent
        ├─ /api/* ──────────► api    (FastAPI, nur internes Netz)
@@ -92,7 +99,7 @@ Bitte auch den VPS-Anbieter bitten, das Reverse-DNS (PTR) der Server-IP auf `mai
 
 1. Admin-Panel → Systemkonfiguration → Panel-Zugriffsdomain: z. B. `mail.deine-domain` eintragen und deren A-Record im DNS auf den Server zeigen lassen
 2. TLS-Zertifikatskarte → E-Mail eintragen → **Zertifikat ausstellen / erneuern** (das SAN-Zertifikat deckt Mail-Hostname und Panel-Domain ab)
-3. `tls.enabled` einschalten – der MX startet STARTTLS sofort (ohne Neustart)
+3. `tls.enabled` einschalten. Das Panel weist dann darauf hin, dass der MX-Container zur Anwendung neu gestartet werden muss; das Zertifikat selbst wird ohne Neustart übernommen.
 4. Panel-HTTPS wird automatisch auf 443 bereitgestellt; Erneuerung erfolgt vollautomatisch
 
 ### Zugriffskontrolle
@@ -115,13 +122,21 @@ Admin-Panel → Funktionsschalter → **Zugriff auf den Nutzerbereich per IP / a
 ```bash
 cd WGTemporaryEmail
 git pull
+# Datenbank-Migrationen der Reihe nach anwenden (alle ist in Ordnung: jede ist idempotent;
+# 006 und 007 nutzen CONCURRENTLY / VACUUM, also NICHT psql -1)
+for f in db/migrations/*.sql; do
+  docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
+done
 docker compose build
 docker compose up -d --force-recreate
-# apply database migrations (idempotent; only needed when upgrading an existing install)
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
 ```
 
-Migrationen liegen in `db/migrations/` und sind idempotent. Sie sind nur beim Upgrade einer Installation nötig, die älter als das jeweilige Feature ist; eine Neuinstallation erhält das vollständige Schema aus `db/init/schema.sql`.
+Die Migrationen liegen in `db/migrations/`, sind idempotent (gefahrlos wiederholbar) und nur nötig, wenn eine Installation aktualisiert wird, die vor der jeweiligen Funktion angelegt wurde; eine Neuinstallation bekommt das vollständige Schema aus `db/init/schema.sql`. Zwei Dinge gibt es zu wissen:
+
+- Die API startet nicht, wenn die Spalten `domain`/`domain_rev` der Version 1.6 fehlen (Migration 007), statt Mails anzunehmen, die nicht gespeichert werden können.
+- Das Kurzdomain-Modul braucht die Migrationen 009 und 010. Ohne sie antwortet dieses Modul mit 503, alles andere funktioniert weiter; wenden Sie 010 vor den 1.6.16-Images an, da die Endpunkte des Moduls diese Spalte lesen.
+
+Auf einem kleinen VPS bauen Sie das Frontend auf Ihrem Rechner (`cd web && npm run build`) und stellen `web/out` mit dem Prebuilt-Override (`docker-compose.prebuilt.yml`) bereit; siehe [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 
 ### Deinstallieren
 
@@ -129,15 +144,67 @@ Migrationen liegen in `db/migrations/` und sind idempotent. Sie sind nur beim Up
 docker compose down -v   # -v löscht auch alle Maildaten
 ```
 
+## Domains
+
+Domains werden in `config.yaml` konfiguriert und auf der Domain-Seite des Admin-Panels verwaltet (einzeln hinzufügen oder per Massenimport, eine pro Zeile).
+
+- **Exakt**: `your-domain.com` empfängt Mail für `user@your-domain.com`.
+- **Wildcard**: `*.example.com` empfängt Mail für jede Subdomain; die Adresse wird auf der konkreten Subdomain angelegt. Sie braucht einen eigenen MX-Record: `*.example.com. IN MX 10 <mail host>`.
+- **Privat**: eine private Domain wird von `GET /api/v1/domains` nicht aufgelistet, und nur ein Token mit passendem Scope kann darauf Adressen anlegen.
+- **Deaktiviert** (`disabled_domains`): verhindert nur das Anlegen neuer Adressen; bestehende empfangen weiter Mail, sodass eine Domain nach und nach außer Betrieb gehen kann.
+- **MX-Prüfung**: das Panel fragt den MX-Record jeder Domain über den Resolver des Servers selbst ab und vergleicht ihn mit `server.hostname`; eine Domain ohne eingerichtetes DNS fällt sofort auf.
+
+## Statistiken, Rate-Limits und Lastschutz
+
+- **Statistiken**: das Dashboard zeigt Live-Zahlen (aktive Adressen, gespeicherte Mails, Mails der letzten 24 Stunden) und Zeitraum-Statistiken für 1 Tag, 7 Tage, 30 Tage, ein Jahr oder alles (`GET /api/v1/admin/stats/overview?window=7d`). Die Zähler werden beim Ereignis geschrieben, die Zahlen überleben also die Bereinigung.
+- **Serverlast**: das Dashboard zeigt CPU- und Speicherauslastung des Servers.
+- **Rate-Limits**: sechs Per-IP-Limits auf einer eigenen Seite, `/admin/rate-limits` - Adresserstellung, Erstellung dauerhafter Adressen, API-Erstellung, Setup, Admin und Mail-Lesen; 0 schaltet ein Limit ab.
+- **Lastschutz**: ein Hintergrundprozess liest die Server-CPU und passt an, wie viele Skript-Anfragen die API zulässt (`adaptive.enabled`, `adaptive.start_cpu_percent`); Browser bekommen also weiter Antworten, wenn Skripte viel zu tun haben. Die API läuft standardmäßig mit zwei Workern (`API_WORKERS`).
+
 ## Dauerhafte Postfächer und Integrations-API
 
-Neben automatisch ablaufenden temporären Adressen gibt es **dauerhafte Postfächer**: Die Adresse bleibt dauerhaft erhalten, ihre E-Mails werden nach der Aufbewahrungsfrist (`tempmail.permanent_email_retention_days`, Standard 30 Tage) gelöscht.
+Neben automatisch ablaufenden temporären Adressen gibt es **dauerhafte Postfächer**: Die Adresse bleibt dauerhaft erhalten, ihre E-Mails werden nach der Aufbewahrungsfrist (`tempmail.permanent_email_retention_days`, standardmäßig 30 Tage) gelöscht. Die Anzahl dauerhafter Postfächer lässt sich mit `tempmail.max_permanent_addresses` begrenzen (0 = unbegrenzt).
 
 - **Web**: `/mailbox` - Benutzernamen wählen, Zugriffstoken speichern und sich damit von jedem Gerät anmelden. Der Posteingang verhält sich wie der temporäre (Suche, Auto-Aktualisierung, HTML/Text, Anhänge, Rohmail-Download).
-- **API (authentifiziert)**: `POST /api/v1/api/addresses` mit Header `X-API-Key: <Integrationsschlüssel>` und Body `{"username": "...", "domain": "..."}`.
-- **Integrationsschlüssel**: Admin-Panel -> Systemkonfiguration -> **Integrations-API-Schlüssel** (Status prüfen / neu erzeugen; wird nur einmal angezeigt).
-- Die Anzahl dauerhafter Postfächer lässt sich mit `tempmail.max_permanent_addresses` begrenzen (0 = unbegrenzt).
+- **API (authentifiziert)**: legen Sie ein Token mit eingeschränktem Scope unter Admin-Panel -> **API-Token** an (`temp.create` / `permanent.create`) und senden Sie es als `X-API-Key`.
+  - temporär: `POST /api/v1/api/temp-addresses`
+  - dauerhaft: `POST /api/v1/api/addresses` mit dem Body `{"username": "...", "domain": "..."}`
+- **Globaler API-Schlüssel**: `integration.api_key` in config.yaml hat vollen Admin-Zugriff (Einstellungen, Domains, Bereinigung, ...) und kann beide Postfach-Typen anlegen. Als `Authorization: Bearer` oder `X-API-Key` senden. Projekt-Token können nur erstellen.
 - Das Anlegen über die Webseite braucht keinen Schlüssel und ist pro IP begrenzt.
+
+### API-Erstellungsschalter
+
+- `integration.allow_creation` (standardmäßig true): schalten Sie es aus, um jede Erstellung temporärer Adressen per API-Schlüssel zu stoppen.
+- Bei ausgeschaltetem Schalter funktioniert die Webseite weiter: die mitgelieferten Seiten identifizieren sich, direkte API-Aufrufe nicht. So bleibt die Seite nutzbar, während Skripte draußen bleiben; es ist keine Sicherheitsgrenze.
+
+## Kurzdomain-Postfächer (短期域名邮箱)
+
+Ein eigenes Modul für einen Pool aus vielen Domains (Tausende). Es ist von den temporären und dauerhaften Postfächern unabhängig: eigene Tabellen, eigene Einstellungen (`shortmail` in config.yaml, auf einer eigenen Seite bearbeitet), und keines ihrer Endpunkte listet oder bedient es.
+
+- Ein Import wird etwa eine Sekunde nach dem Eintreffen geprüft, und der ganze Stapel kommt nach der Prüfung gemeinsam in den Pool.
+- **Domains** werden unter `/admin/short-domains` oder mit `POST /api/v1/short/domains` hinzugefügt (Body `{"domains": ["a.com", "b.com"]}`, bis zu 5.000 pro Anfrage), mit einem Token mit dem Scope `short.domains.manage`.
+- **MX-Prüfung**: jede Domain wird alle `shortmail.mx_check_minutes` geprüft (standardmäßig 480 Minuten) und nur verwendet, solange alle ihre MX-Records auf diesen Server zeigen (`server.hostname`). Die Prüfung bedient den Schalter selbst: Eine Domain, deren Records nicht mehr hierher zeigen, wird abgeschaltet und mindestens alle 30 Minuten erneut geprüft; sobald sie wieder hierher zeigen, wird sie zugeschaltet. Eine von Hand abgeschaltete Domain wird von der Prüfung nie wieder zugeschaltet.
+  - Eine ausgefallene Domain fällt erst bei ihrer nächsten Prüfung auf, das Intervall ist also die Zeit, die sie höchstens weiter in Gebrauch bleibt: mit dem Standard bis zu 8 Stunden.
+- **Postfach anlegen**: `POST /api/v1/short/addresses` oder die Seite `/short`. Der Body ist leer: eine Warteschlange wählt die am längsten ungenutzte Domain, und jede Domain wird höchstens `shortmail.takes_per_domain_per_minute` Mal pro Minute vergeben. `429` mit `Retry-After`, sobald das Kontingent der Minute aufgebraucht ist; `503`, wenn keine Domain bereit ist. Die Zulassung folgt den üblichen Erstellungsrouten, mit dem eigenen Schalter des Moduls `shortmail.allow_api_creation`.
+- **Mail lesen**: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (auch `/raw` und `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. Die Antworten haben dieselbe Form wie die üblichen Postfach-Endpunkte.
+- Postfächer laufen nach `shortmail.address_lifetime_hours` ab (standardmäßig 12) und werden mit ihren Mails gelöscht.
+- **Statistiken**: das Dashboard zählt diese Postfächer und ihre Mails wie alle anderen. Ihr Speicher hat ein eigenes Limit (`shortmail.max_storage_mb`, standardmäßig 50 GB).
+- Benötigt `db/migrations/009_short_domains.sql` und `db/migrations/010_short_domain_auto_disable.sql`; siehe Abschnitt Aktualisieren oben.
+
+## Wartungsmodus
+
+`maintenance.enabled` in config.yaml oder der Schalter oben auf der Einstellungsseite des Admin-Panels schließt die Seite für Besucher, ohne irgendetwas anzuhalten. Es wirkt sofort und lässt sich auf demselben Weg ausschalten.
+
+- **Seiten** antworten mit einem Wartungshinweis (HTTP 503 mit `Retry-After`) in der Sprache des Besuchers.
+- **API**: jede Anfrage eines Besuchers erhält `503 {"detail": {"code": "maintenance", "message": "..."}}`; `/api/v1/health` antwortet weiter mit 200 und meldet `"maintenance": true`.
+- **Bleiben offen**: Admin-Panel, Health-Checks und Setup-Assistent, damit der Modus immer ausgeschaltet werden kann. Der MX nimmt weiter Mail an.
+
+## Admin-Panel und API
+
+- Admin-Token: `admin.token` in `config.yaml` (von `setup.sh` bzw. dem Setup-Assistenten erzeugt)
+- Globaler API-Schlüssel: `integration.api_key` in `config.yaml` (derselbe volle Zugriff wie das Admin-Token, zusätzlich Postfach-Erstellung; Projekt-Token können nur erstellen)
+- API-Referenz mit One-Click-Tests: `/api` (Dokumentationsseite), Swagger: `/docs`
+- Siehe [docs/admin-panel.md](docs/admin-panel.md) und [docs/security.md](docs/security.md)
 
 ## Sicherung und Wiederherstellung
 
@@ -149,20 +216,14 @@ Neben automatisch ablaufenden temporären Adressen gibt es **dauerhafte Postfäc
 - **Konfiguration**: `config.yaml` (Admin-Token, DB-Passwort, Integrationsschlüssel) und `.env`; Kopien sicher aufbewahren - sie liegen nicht in git.
 - **TLS**: `certs/` (`cert.pem`, `key.pem`); bei Verlust im Panel neu ausstellbar.
 
-## Admin-Panel und API
-
-- Admin-Token: `admin.token` in `config.yaml` (erzeugt durch `setup.sh` oder den Assistenten)
-- API-Referenz mit Ein-Klick-Livetests: `/api`; Swagger: `/docs`
-- Siehe [docs/admin-panel.md](docs/admin-panel.md) und [docs/security.md](docs/security.md)
-
 ## Mehrsprachige Dokumentation
 
 - [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [Italiano](README.it.md) · [Türkçe](README.tr.md) · [Bahasa Indonesia](README.id.md) · [Tiếng Việt](README.vi.md)
-- [Deployment-Anleitung](docs/deployment.md) ([简体中文](docs/deployment.zh-CN.md)) · [Admin-Panel](docs/admin-panel.md) · [Sicherheit](docs/security.md)
+- [Deployment-Guide](docs/deployment.md) ([简体中文](docs/deployment.zh-CN.md)) · [Admin-Panel](docs/admin-panel.md) · [Sicherheit](docs/security.md)
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+Siehe [CHANGELOG.md](CHANGELOG.md). Die neuesten Pakete stehen auf der [Releases-Seite](https://github.com/weige0831/WGTemporaryEmail/releases).
 
 ## Lizenz
 

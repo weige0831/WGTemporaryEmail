@@ -8,20 +8,26 @@ WGTemporaryEmail está integrado a partir de dos excelentes proyectos de código
 
 | Proyecto de origen | Rol | Extensiones en este proyecto |
 |---|---|---|
-| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (API FastAPI + servidor MX en Go + PostgreSQL) | API de administración (`/api/v1/admin/*`) y panel admin, asistente de configuración inicial, recarga en caliente de la configuración, recarga en caliente del MX, límite de almacenamiento con limpieza automática, corrección de errores (p. ej. `max_emails_per_address` estaba fijo), refuerzo de seguridad |
-| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Frontend de usuario (Next.js 15) | Integrado en `web/`, llamadas API del mismo origen, exportación estática servida por nginx, panel admin en chino `/admin`, asistente inicial `/setup`, saneamiento XSS (DOMPurify), i18n de 16 idiomas |
+| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (API FastAPI + servidor MX en Go + PostgreSQL) | API de administración (`/api/v1/admin/*`), asistente de configuración inicial, recarga en caliente de la configuración, buzones permanentes y de dominio corto, tokens de API, dominios comodín y privados, límites con admisión según la CPU, modo de mantenimiento, límite de almacenamiento con limpieza automática, refuerzo de seguridad |
+| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | Frontend de usuario (Next.js 15) | Integrado en `web/`, llamadas a la API de mismo origen, exportación estática servida por nginx, panel de administración `/admin` en 16 idiomas, asistente inicial `/setup`, saneamiento XSS (DOMPurify), i18n en 16 idiomas |
 
 Todos los proyectos usan la licencia MIT y conservan los avisos de copyright originales. Gracias a [Lm36](https://github.com/Lm36) por el gran trabajo.
 
 ## Características
 
 - **Servidor MX conforme a RFC** - recibe correo de cualquier proveedor en el puerto 25
-- **Frontend de usuario** - bandeja de entrada, adjuntos, descarga del correo original, insignias DKIM/SPF/DMARC, modo oscuro
-- **Panel de administración** (16 idiomas) - estadísticas, gestión de correos/direcciones/dominios, actualización de configuración en caliente, limpieza manual
+- **Buzones temporales** - una dirección sin registro, nombres de usuario personalizados, bandeja con adjuntos, descarga del correo original, insignias DKIM/SPF/DMARC, modo oscuro
+- **Buzones permanentes** - una dirección que se conserva; inicia sesión con su token desde cualquier dispositivo
+- **Grupo de buzones de dominio corto** - miles de dominios en un solo grupo; una cola asigna a cada buzón nuevo el dominio usado menos recientemente, y la comprobación automática de MX desactiva los dominios caídos y los reactiva
+- **Dominios** - exactos, comodín (`*.example.com`) y privados; desactiva un dominio sin afectar a sus direcciones existentes; importación por lotes; comprobación del registro MX
+- **API y tokens** - tokens con permisos por proyecto, una clave de API global y una referencia de API con pruebas de un clic
+- **Panel de administración** (16 idiomas) - estadísticas en vivo y por periodo, carga del servidor, gestión de correos/direcciones/dominios, límites, actualización en caliente de la configuración, limpieza manual
+- **Límites y protección de carga** - límites por IP en su propia página, admisión según la CPU y una API con varios workers mantienen el sitio respondiendo bajo carga
 - **Asistente de configuración inicial** - configura dominios, hostname, token de admin y dominio del panel desde el navegador
 - **Automatización Let's Encrypt** - emisión con un clic desde el panel, renovación automática; el MX y el HTTPS del panel comparten un certificado y las renovaciones no requieren reiniciar el MX
-- **Control de almacenamiento** - límite `max_storage_mb`, los correos más antiguos se limpian automáticamente; también hay límite de correos por dirección
+- **Control de almacenamiento** - límite `max_storage_mb`, los correos más antiguos se limpian automáticamente; límite de correos por dirección; el grupo de dominio corto tiene un límite propio
 - **Control de acceso** - vincula un dominio del panel y bloquea el acceso al sitio de usuario por IP/otros dominios; el panel admin y la API siempre quedan accesibles
+- **Modo de mantenimiento** - un solo interruptor cierra todas las páginas y rutas de API para los visitantes con un aviso en su idioma, mientras el panel de administración y la recepción de correo siguen activos
 - **Seguridad** - limitación de velocidad, saneamiento XSS, SQL mediante ORM, comparación de tokens en tiempo constante, contenedores sin root, contraseña de BD obligatoria, sin valores por defecto débiles
 - **16 idiomas** - English, 简体中文, 繁體中文, 日本語, 한국어, Español, Français, Deutsch, Português, Русский, العربية (RTL), हिन्दी, Italiano, Türkçe, Bahasa Indonesia, Tiếng Việt
 
@@ -30,10 +36,11 @@ Todos los proyectos usan la licencia MIT y conservan los avisos de copyright ori
 ```
 Internet
   │
-  ├─ :25  ───────────────► mx     (SMTP en Go, recarga config.yaml cada 15 s)
+  ├─ :25  ───────────────► mx     (Go SMTP, recarga config.yaml cada 5 s)
   │
   └─ :80 / :443 ────────► web    (nginx: frontend estático + proxy inverso)
        ├─ /                  panel de usuario (16 idiomas)
+       ├─ /short             buzones de dominio corto
        ├─ /admin             panel de administración (16 idiomas)
        ├─ /setup             asistente inicial
        ├─ /api/* ──────────► api    (FastAPI, solo red interna)
@@ -92,7 +99,7 @@ Pide también a tu proveedor de VPS que configure el DNS inverso (PTR) de la IP 
 
 1. Panel admin → Configuración → Dominio de acceso al panel: rellena p. ej. `mail.tu-dominio` y apunta su registro A al servidor en el DNS
 2. Tarjeta de certificado TLS → introduce tu email → **Emitir / renovar certificado** (el certificado SAN cubre el hostname de correo y el dominio del panel)
-3. Activa `tls.enabled`: el MX inicia STARTTLS al instante (sin reiniciar)
+3. Activa `tls.enabled`. El panel indica entonces que hace falta reiniciar el contenedor MX para aplicarlo; el certificado en sí se aplica sin reinicio.
 4. El HTTPS del panel se sirve automáticamente en 443; la renovación es totalmente automática
 
 ### Control de acceso
@@ -115,13 +122,21 @@ Panel admin → Interruptores → **Permitir acceso al panel de usuario por IP /
 ```bash
 cd WGTemporaryEmail
 git pull
+# aplica las migraciones de la base de datos en orden (todas sin problema: cada una es idempotente;
+# 006 y 007 usan CONCURRENTLY / VACUUM, así que NO uses psql -1)
+for f in db/migrations/*.sql; do
+  docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
+done
 docker compose build
 docker compose up -d --force-recreate
-# apply database migrations (idempotent; only needed when upgrading an existing install)
-docker compose exec -T postgres psql -U tempmail -d tempmail < db/migrations/002_permanent_addresses.sql
 ```
 
-Las migraciones están en `db/migrations/` y son idempotentes. Solo hacen falta al actualizar una instalación anterior a la función correspondiente; una instalación nueva recibe el esquema completo de `db/init/schema.sql`.
+Las migraciones están en `db/migrations/`, son idempotentes (se pueden repetir) y solo hacen falta al actualizar una instalación creada antes de la función correspondiente; una instalación nueva obtiene el esquema completo de `db/init/schema.sql`. Hay dos cosas que conviene saber:
+
+- La API se niega a arrancar si faltan las columnas `domain`/`domain_rev` de la 1.6 (migración 007), en lugar de aceptar correo que no se puede guardar.
+- El módulo de dominio corto necesita las migraciones 009 y 010. Sin ellas ese módulo responde 503 y todo lo demás sigue funcionando; aplica 010 antes de las imágenes 1.6.16, porque los endpoints del módulo leen esa columna.
+
+En un VPS pequeño, compila el frontend en tu equipo (`cd web && npm run build`) y despliega `web/out` con el archivo de sobrescritura precompilado (`docker-compose.prebuilt.yml`); consulta [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 
 ### Desinstalar
 
@@ -129,15 +144,67 @@ Las migraciones están en `db/migrations/` y son idempotentes. Solo hacen falta 
 docker compose down -v   # -v también borra todos los datos de correo
 ```
 
+## Dominios
+
+Los dominios se configuran en `config.yaml` y se gestionan en la página de dominios del panel de administración (añadir uno o importar por lotes, uno por línea).
+
+- **Exacto**: `your-domain.com` recibe el correo de `user@your-domain.com`.
+- **Comodín**: `*.example.com` recibe el correo de cualquier subdominio; la dirección se crea en el subdominio concreto. Necesita su propio registro MX: `*.example.com. IN MX 10 <mail host>`.
+- **Privado**: un dominio privado no aparece en `GET /api/v1/domains` y solo un token con el permiso correspondiente puede crear direcciones en él.
+- **Desactivado** (`disabled_domains`): impide crear direcciones nuevas; las existentes siguen recibiendo correo, así que un dominio se puede retirar poco a poco.
+- **Comprobación de MX**: el panel consulta el registro MX de cada dominio a través del propio resolutor del servidor y lo compara con `server.hostname`, así que un dominio sin DNS configurar se ve de un vistazo.
+
+## Estadísticas, límites y protección de carga
+
+- **Estadísticas**: el panel muestra cifras en vivo (direcciones activas, correo almacenado, correo de las últimas 24 horas) y estadísticas por periodo de 1 día, 7 días, 30 días, un año o todo el tiempo (`GET /api/v1/admin/stats/overview?window=7d`). Los contadores se escriben cuando ocurren los eventos, así que las cifras sobreviven a la limpieza.
+- **Carga del servidor**: el panel muestra el uso de CPU y memoria del servidor.
+- **Límites**: seis límites por IP en su propia página, `/admin/rate-limits` - creación de direcciones, creación de direcciones permanentes, creación por API, configuración, administración y lectura de correo; 0 desactiva un límite.
+- **Protección de carga**: un proceso en segundo plano lee la CPU del servidor y adapta cuántas peticiones de scripts admite la API (`adaptive.enabled`, `adaptive.start_cpu_percent`), de modo que los navegadores siguen recibiendo respuesta cuando los scripts van a tope. La API ejecuta dos workers por defecto (`API_WORKERS`).
+
 ## Buzones permanentes y API de integración
 
-Además de las direcciones temporales que caducan, el servicio ofrece **buzones permanentes**: la dirección se conserva siempre y sus correos se eliminan tras el periodo de retención (`tempmail.permanent_email_retention_days`, 30 días por defecto).
+Además de las direcciones temporales que caducan, el servicio ofrece **buzones permanentes**: la dirección se conserva siempre y sus correos se eliminan tras el periodo de retención (`tempmail.permanent_email_retention_days`, 30 días por defecto). El número de buzones permanentes se puede limitar con `tempmail.max_permanent_addresses` (0 = sin límite).
 
 - **Web**: `/mailbox` - elige un nombre, guarda el token de acceso y entra con él desde cualquier dispositivo. La bandeja funciona como la temporal (búsqueda, autoactualización, HTML/texto, adjuntos, descarga del original).
-- **API (autenticada)**: `POST /api/v1/api/addresses` con la cabecera `X-API-Key: <clave de integración>` y el cuerpo `{"username": "...", "domain": "..."}`.
-- **Clave de integración**: panel de administración -> Configuración -> **Clave de API de integración** (ver estado / regenerar; se muestra una sola vez).
-- El número de buzones permanentes se puede limitar con `tempmail.max_permanent_addresses` (0 = sin límite).
+- **API (autenticada)**: crea un token con permisos en panel de administración -> **Tokens de API** (`temp.create` / `permanent.create`) y envíalo como `X-API-Key`.
+  - temporal: `POST /api/v1/api/temp-addresses`
+  - permanente: `POST /api/v1/api/addresses` con el cuerpo `{"username": "...", "domain": "..."}`
+- **Clave de API global**: `integration.api_key` en config.yaml tiene acceso completo de administrador (configuración, dominios, limpieza, ...) y también puede crear ambos tipos de buzón. Envíala como `Authorization: Bearer` o `X-API-Key`. Los tokens de proyecto solo sirven para crear.
 - Crear buzones desde la web no requiere clave y está limitado por IP.
+
+### Interruptor de creación por API
+
+- `integration.allow_creation` (true por defecto): desactívalo para detener toda creación de direcciones temporales con clave de API.
+- Con el interruptor apagado la web sigue funcionando: las páginas integradas se identifican, las llamadas directas a la API no. Así el sitio se puede usar mientras se deja fuera a los scripts; no es una barrera de seguridad.
+
+## Buzones de dominio corto (短期域名邮箱)
+
+Un módulo aparte para un grupo de muchos dominios (miles). Es independiente de los buzones temporales y permanentes: tiene sus propias tablas, su propia configuración (`shortmail` en config.yaml, que se edita en su propia página) y ninguno de sus endpoints lo lista ni lo sirve.
+
+- Una importación se comprueba aproximadamente un segundo después de llegar, y todo el lote entra en el grupo junto cuando se ha comprobado.
+- Los **dominios** se añaden en `/admin/short-domains` o con `POST /api/v1/short/domains` (cuerpo `{"domains": ["a.com", "b.com"]}`, hasta 5.000 por petición), usando un token con el permiso `short.domains.manage`.
+- **Comprobación de MX**: cada dominio se comprueba cada `shortmail.mx_check_minutes` (480 minutos por defecto) y solo se usa mientras todos sus registros MX apuntan a este servidor (`server.hostname`). La comprobación mueve el interruptor: un dominio cuyos registros dejan de apuntar aquí se desactiva y se vuelve a mirar al menos cada 30 minutos; cuando vuelven a apuntar aquí se reactiva. Un dominio desactivado a mano nunca lo reactiva la comprobación.
+  - Un dominio caído solo se detecta en su siguiente comprobación, así que el intervalo es el tiempo máximo que puede seguir usándose: hasta 8 horas con el valor por defecto.
+- **Crear un buzón**: `POST /api/v1/short/addresses` o la página `/short`. El cuerpo no lleva nada: una cola elige el dominio usado menos recientemente y cada dominio se entrega como máximo `shortmail.takes_per_domain_per_minute` veces por minuto. `429` con `Retry-After` cuando se agota la cuota del minuto; `503` cuando no hay ningún dominio listo. La admisión sigue las rutas de creación habituales, con el interruptor propio del módulo `shortmail.allow_api_creation`.
+- **Leer el correo**: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (también `/raw` y `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. Las respuestas tienen la misma forma que los endpoints de buzón habituales.
+- Los buzones caducan tras `shortmail.address_lifetime_hours` (12 por defecto) y se borran con su correo.
+- **Estadísticas**: el panel cuenta estos buzones y su correo como cualquier otro. Su almacenamiento tiene un límite propio (`shortmail.max_storage_mb`, 50 GB por defecto).
+- Necesita `db/migrations/009_short_domains.sql` y `db/migrations/010_short_domain_auto_disable.sql`; consulta la sección Actualizar de arriba.
+
+## Modo de mantenimiento
+
+`maintenance.enabled` en config.yaml, o el interruptor en la parte superior de la página de configuración del panel, cierra el sitio a los visitantes sin detener nada. Surte efecto al instante y se puede desactivar de la misma forma.
+
+- Las **páginas** responden con un aviso de mantenimiento (HTTP 503 con `Retry-After`) en el idioma del visitante.
+- **API**: cada petición de un visitante recibe `503 {"detail": {"code": "maintenance", "message": "..."}}`; `/api/v1/health` sigue respondiendo 200 e informa `"maintenance": true`.
+- **Siguen abiertos**: el panel de administración, las comprobaciones de estado y el asistente de configuración, de modo que el modo siempre se puede desactivar. El MX sigue aceptando correo.
+
+## Panel de administración y API
+
+- Token de administrador: `admin.token` en `config.yaml` (generado por `setup.sh` o el asistente de configuración)
+- Clave de API global: `integration.api_key` en `config.yaml` (el mismo acceso completo que el token de administrador, más la creación de buzones; los tokens de proyecto solo sirven para crear)
+- Referencia de API con pruebas de un clic: `/api` (página de documentación), Swagger: `/docs`
+- Consulta [docs/admin-panel.md](docs/admin-panel.md) y [docs/security.md](docs/security.md)
 
 ## Copia de seguridad y restauración
 
@@ -149,12 +216,6 @@ Además de las direcciones temporales que caducan, el servicio ofrece **buzones 
 - **Configuración**: `config.yaml` (token de admin, contraseña de la base, clave de integración) y `.env`; guárdalos aparte, no están en git.
 - **TLS**: `certs/` (`cert.pem`, `key.pem`); se pueden reemitir desde el panel.
 
-## Panel de administración y API
-
-- Token de admin: `admin.token` en `config.yaml` (generado por `setup.sh` o el asistente)
-- Referencia API con pruebas en vivo de un clic: `/api`; Swagger: `/docs`
-- Consulta [docs/admin-panel.md](docs/admin-panel.md) y [docs/security.md](docs/security.md)
-
 ## Documentación multilingüe
 
 - [English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md) · [Français](README.fr.md) · [Deutsch](README.de.md) · [Português](README.pt.md) · [Русский](README.ru.md) · [العربية](README.ar.md) · [हिन्दी](README.hi.md) · [Italiano](README.it.md) · [Türkçe](README.tr.md) · [Bahasa Indonesia](README.id.md) · [Tiếng Việt](README.vi.md)
@@ -162,7 +223,7 @@ Además de las direcciones temporales que caducan, el servicio ofrece **buzones 
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+Consulta [CHANGELOG.md](CHANGELOG.md). Los últimos paquetes están en la [página de versiones](https://github.com/weige0831/WGTemporaryEmail/releases).
 
 ## Licencia
 

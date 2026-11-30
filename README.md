@@ -8,19 +8,24 @@ WGTemporaryEmail is integrated from two excellent open source projects and exten
 
 | Source project | Role | Extensions in this project |
 |---|---|---|
-| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (FastAPI API + Go MX server + PostgreSQL) | Admin API (`/api/v1/admin/*`) & admin panel, first-run setup wizard, config hot-reload, MX config hot-reload, storage cap with auto-cleanup, bug fixes (e.g. `max_emails_per_address` was hardcoded), security hardening |
-| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | User frontend (Next.js 15) | Integrated into `web/`, same-origin API calls, static export served by nginx, Chinese admin panel `/admin`, first-run wizard `/setup`, XSS sanitization (DOMPurify), 16-language i18n |
+| [Lm36/tempmail-server](https://github.com/Lm36/tempmail-server) | Backend (FastAPI API + Go MX server + PostgreSQL) | Admin API (`/api/v1/admin/*`), first-run setup wizard, config hot-reload, permanent and short-domain mailboxes, API tokens, wildcard and private domains, rate limits with CPU-driven admission, maintenance mode, storage cap with auto-cleanup, security hardening |
+| [Lm36/mailbucket](https://github.com/Lm36/mailbucket) | User frontend (Next.js 15) | Integrated into `web/`, same-origin API calls, static export served by nginx, admin panel `/admin` in 16 languages, first-run wizard `/setup`, XSS sanitization (DOMPurify), 16-language i18n |
 
 All projects are MIT licensed; original copyright notices are preserved. Thanks to [Lm36](https://github.com/Lm36) for the great work.
 
 ## Features
 
 - **RFC-compliant MX server** - receives mail from any provider on port 25
-- **User frontend** - inbox, attachments, raw email download, DKIM/SPF/DMARC badges, dark mode
-- **Admin panel** (16 languages) - statistics, email/address/domain management, hot config updates, manual cleanup
+- **Temporary mailboxes** - an address without registration, custom usernames, inbox with attachments, raw email download, DKIM/SPF/DMARC badges, dark mode
+- **Permanent mailboxes** - an address that stays; sign in with its token from any device
+- **Short-domain mailbox pool** - thousands of domains in one pool; a queue hands each new mailbox the least recently used one, and automatic MX checks switch broken domains off and on
+- **Domains** - exact, wildcard (`*.example.com`) and private; disable a domain without cutting off its existing addresses; bulk import; MX record check
+- **API and tokens** - scoped project tokens, a global API key, and a live API reference with one-click tests
+- **Admin panel** (16 languages) - live and windowed statistics, host load, email/address/domain management, rate limits, hot config updates, manual cleanup
+- **Rate limiting and load protection** - per-IP limits on their own page, CPU-driven admission and a multi-worker API keep the site responsive under load
 - **First-run setup wizard** - configure domains, hostname, admin token and panel domain from the browser
 - **Let's Encrypt automation** - one-click issuance from the admin panel, automatic renewal, MX and panel HTTPS share one certificate; renewed certs apply without restarting the MX
-- **Storage control** - `max_storage_mb` cap, oldest emails are cleaned automatically; per-address email limit
+- **Storage control** - `max_storage_mb` cap, oldest emails are cleaned automatically; per-address email limit; the short-domain pool has a cap of its own
 - **Access control** - bind a panel domain and block IP/other-domain access to the user site; admin panel & API always stay reachable
 - **Maintenance mode** - one switch closes every page and API route for visitors with a notice in their language, while the admin panel and mail delivery stay up
 - **Security** - rate limiting, XSS sanitization, SQL via ORM, constant-time token compare, non-root containers, mandatory DB password, no weak defaults
@@ -31,10 +36,11 @@ All projects are MIT licensed; original copyright notices are preserved. Thanks 
 ```
 Internet
   │
-  ├─ :25  ───────────────► mx     (Go SMTP, hot-reloads config.yaml every 15s)
+  ├─ :25  ───────────────► mx     (Go SMTP, hot-reloads config.yaml every 5s)
   │
   └─ :80 / :443 ────────► web    (nginx: static frontend + reverse proxy)
        ├─ /                  user panel (mailbucket, 16 languages)
+       ├─ /short             short-domain mailboxes
        ├─ /admin             admin panel (16 languages)
        ├─ /setup             first-run wizard
        ├─ /api/* ──────────► api    (FastAPI, internal network only)
@@ -91,14 +97,14 @@ Also ask your VPS provider to set the reverse DNS (PTR) of the server IP to `mai
 
 ### Enable TLS / panel HTTPS
 
-1. Admin panel → 系统配置 → 面板访问域名: fill e.g. `mail.your-domain.com`, add its DNS A record to the server
-2. TLS card → enter your email → **签发 / 续期证书** (the SAN cert covers both the mail hostname and the panel domain)
-3. Toggle `tls.enabled` on — the MX starts STARTTLS immediately (no restart)
+1. Admin panel → System Configuration → **Panel access domain**: fill e.g. `mail.your-domain.com`, add its DNS A record to the server
+2. **TLS Certificate (Let's Encrypt)** card → enter your email → **Issue / renew certificate** (the SAN cert covers both the mail hostname and the panel domain)
+3. Toggle `tls.enabled` on. The panel then says that the MX container needs a restart to apply it; the certificate itself is picked up without one.
 4. Panel HTTPS is served on 443 automatically; renewals are fully automatic
 
 ### Access control
 
-Admin panel → 功能开关 → **允许通过 IP / 其他域名访问用户面板**:
+Admin panel → Feature Toggles → **Allow accessing the user panel via IP / other domains**:
 - ON (default): any host can reach the user panel
 - OFF: non-official domains and IPs are redirected to the official panel domain; `/admin`, `/api/*`, `/docs` and the ACME challenge stay reachable from any address so you can never lock yourself out
 
@@ -115,20 +121,19 @@ Admin panel → 功能开关 → **允许通过 IP / 其他域名访问用户面
 ```bash
 cd WGTemporaryEmail
 git pull
-# apply every migration newer than your installed version, in order
-# (idempotent; 007 uses CREATE INDEX CONCURRENTLY/VACUUM, so do NOT use psql -1)
-for f in db/migrations/006_drop_redundant_indexes.sql \
-         db/migrations/007_domain_columns.sql \
-         db/migrations/008_autovacuum_tuning.sql \
-         db/migrations/009_short_domains.sql \
-         db/migrations/010_short_domain_auto_disable.sql; do
+# apply the database migrations in order (all of them is fine: each is idempotent;
+# 006 and 007 use CONCURRENTLY / VACUUM, so do NOT use psql -1)
+for f in db/migrations/*.sql; do
   docker compose exec -T postgres psql -U tempmail -d tempmail < "$f"
 done
 docker compose build
 docker compose up -d --force-recreate
 ```
 
-Migrations live in `db/migrations/` and are idempotent (safe to re-run). They are only required when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. The API now refuses to start if the 1.6 `domain`/`domain_rev` columns are missing, instead of accepting mail that cannot be stored. Migration 009 only adds four new tables for the short-domain module and 010 one column to it; without them that module answers 503 and everything else keeps working. Apply 010 before the 1.6.16 images, since the module's endpoints read that column.
+Migrations live in `db/migrations/`, are idempotent (safe to re-run) and only needed when upgrading an installation created before the matching feature; a fresh install gets the full schema from `db/init/schema.sql`. Two things to know:
+
+- The API refuses to start if the 1.6 `domain`/`domain_rev` columns are missing (migration 007), instead of accepting mail that cannot be stored.
+- The short-domain module needs migrations 009 and 010. Without them that module answers 503 and everything else keeps working; apply 010 before the 1.6.16 images, since the module's endpoints read that column.
 
 On a small VPS, build the frontend on your workstation (`cd web && npm run build`) and deploy `web/out` with the prebuilt override (`docker-compose.prebuilt.yml`); see [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend).
 
@@ -138,67 +143,60 @@ On a small VPS, build the frontend on your workstation (`cd web && npm run build
 docker compose down -v   # -v also deletes all mail data
 ```
 
-- The number of permanent mailboxes can be capped with `tempmail.max_permanent_addresses` (0 = unlimited).
+## Domains
+
+Domains are configured in `config.yaml` and managed on the admin panel's domain page (single add or bulk import, one per line).
+
+- **Exact**: `your-domain.com` receives mail for `user@your-domain.com`.
+- **Wildcard**: `*.example.com` receives mail for any sub-domain; an address is created on the concrete sub-domain. It needs its own MX record: `*.example.com. IN MX 10 <mail host>`.
+- **Private**: a private domain is not listed by `GET /api/v1/domains`, and only a token with the matching scope can create addresses on it.
+- **Disabled** (`disabled_domains`): stops the creation of new addresses; the ones that exist keep receiving mail, so a domain can be retired gradually.
+- **MX check**: the panel looks up each domain's MX record through the server's own resolver and compares it with `server.hostname`, so a domain whose DNS is not set up yet is visible at a glance.
+
+## Statistics, rate limits and load protection
+
+- **Statistics**: the dashboard shows live numbers (active addresses, mail stored, mail of the last 24 hours) and windowed statistics for 1 day, 7 days, 30 days, a year or all time (`GET /api/v1/admin/stats/overview?window=7d`). The counters are written as events happen, so the figures survive cleanup.
+- **Host load**: the dashboard shows the server's CPU and memory usage.
+- **Rate limits**: six per-IP limits on their own page, `/admin/rate-limits` - address creation, permanent address creation, API creation, setup, admin and email read; 0 turns a limit off.
+- **Load protection**: a background sampler reads the host CPU and adapts how many script requests the API admits (`adaptive.enabled`, `adaptive.start_cpu_percent`), so browsers keep getting answers when scripts are busy. The API runs two workers by default (`API_WORKERS`).
 
 ## Permanent mailboxes & integration API
 
-Besides auto-expiring temporary addresses the service offers **permanent mailboxes**: the address is kept forever, while its emails are deleted after the retention period (`tempmail.permanent_email_retention_days`, default 30 days).
+Besides auto-expiring temporary addresses the service offers **permanent mailboxes**: the address is kept forever, while its emails are deleted after the retention period (`tempmail.permanent_email_retention_days`, default 30 days). The number of permanent mailboxes can be capped with `tempmail.max_permanent_addresses` (0 = unlimited).
 
 - **Web**: `/mailbox` - pick a username, save the access token, then sign in with that token from any device. The inbox behaves like the temporary one (search, auto-refresh, HTML/plain, attachments, raw download).
 - **API (authenticated)**: create a scoped token under admin panel -> **API Tokens** (`temp.create` / `permanent.create`) and send it as `X-API-Key`.
   - temporary: `POST /api/v1/api/temp-addresses`
   - permanent: `POST /api/v1/api/addresses` with body `{"username": "...", "domain": "..."}`
-- **Private domains**: mark a domain private in 域名管理; it disappears from `/api/v1/domains` and both temporary and permanent creation require a token with the matching scope.
 - **Global API key**: `integration.api_key` in config.yaml has full admin access (settings, domains, cleanup, ...) and can also create both mailbox types. Send it as `Authorization: Bearer` or `X-API-Key`. Project tokens are creation-only.
 - Creating mailboxes on the website itself needs no key and is rate limited per IP.
 
-## Backup & restore
+### API creation switch
 
-- **Database** (all addresses, emails and attachments):
-  ```bash
-  docker exec tempmail_db pg_dump -U tempmail tempmail | gzip > backup-$(date +%F).sql.gz
-  docker exec -i tempmail_db psql -U tempmail -d tempmail < backup.sql   # restore
-  ```
-- **Configuration**: `config.yaml` (admin token, DB password, global API key) and `.env`; keep copies somewhere safe - they are not in git.
-- **TLS**: `certs/` (`cert.pem`, `key.pem`); reissuable from the panel if lost.
-
-## Permanent mailboxes & integration API
-
-Besides auto-expiring temporary addresses the service offers **permanent mailboxes**: the address is kept forever, while its emails are deleted after the retention period (`tempmail.permanent_email_retention_days`, default 30 days).
-
-- **Web**: `/mailbox` - pick a username, save the access token, then sign in with that token from any device. The inbox behaves like the temporary one (search, auto-refresh, HTML/plain, attachments, raw download).
-- **API (authenticated)**: create a scoped token under admin panel -> **API Tokens** (`temp.create` / `permanent.create`) and send it as `X-API-Key`.
-  - temporary: `POST /api/v1/api/temp-addresses`
-  - permanent: `POST /api/v1/api/addresses` with body `{"username": "...", "domain": "..."}`
-- **Private domains**: mark a domain private in 域名管理; it disappears from `/api/v1/domains` and both temporary and permanent creation require a token with the matching scope.
-- **Global API key**: `integration.api_key` in config.yaml has full admin access (settings, domains, cleanup, ...) and can also create both mailbox types. Send it as `Authorization: Bearer` or `X-API-Key`. Project tokens are creation-only.
-- Creating mailboxes on the website itself needs no key and is rate limited per IP.
-
-## Backup & restore
-
-- **Database** (all addresses, emails and attachments):
-  ```bash
-  docker exec tempmail_db pg_dump -U tempmail tempmail | gzip > backup-$(date +%F).sql.gz
-  docker exec -i tempmail_db psql -U tempmail -d tempmail < backup.sql   # restore
-  ```
-- **Configuration**: `config.yaml` (admin token, DB password, global API key) and `.env`; keep copies somewhere safe - they are not in git.
-- **TLS**: `certs/` (`cert.pem`, `key.pem`); reissuable from the panel if lost.
+- `integration.allow_creation` (default true): turn it off to stop every API-key creation of temporary addresses.
+- With the switch off the website keeps working: the bundled pages identify themselves, direct API calls do not. This keeps the site usable while scripts are kept out; it is not a security boundary.
 
 ## Short-domain mailboxes (短期域名邮箱)
 
-A separate module for a pool of many domains (thousands). It is independent of the temporary and permanent mailboxes above: its own tables, its own settings (`shortmail` in config.yaml, edited on its own page), and none of their endpoints list or serve it.
+A separate module for a pool of many domains (thousands). It is independent of the temporary and permanent mailboxes: its own tables, its own settings (`shortmail` in config.yaml, edited on its own page), and none of their endpoints list or serve it.
 
 - An import is checked about a second after it lands, and the whole batch enters the pool together once checked.
-- **Domains** are added under `/admin/short-domains` or with `POST /api/v1/short/domains` (body `{"domains": ["a.com", "b.com"]}`, up to 5,000 per request) using an API token with the `short.domains.manage` scope.
-- **MX check**: every domain is checked every `shortmail.mx_check_minutes` (default 480 minutes). A domain is used only while every one of its MX records points at this server (`server.hostname`). The check works the switch itself: a domain whose records no longer point here is switched off (the page shows it as "MX wrong", switched off automatically) and looked at again at least every 30 minutes; once its records point here again it is switched back on. A domain the operator switched off is never checked and so never switched back on by the check; switching a domain on by hand sends it through the check first, and one whose MX still does not point here is switched off again at once.
-  - A domain that breaks is only noticed at its next check, so the interval is how long a dead domain can stay in use: with the default of 480 minutes that is up to 8 hours. A shorter interval (for example 60 minutes) costs one DNS lookup per domain per round.
-- **Creating a mailbox**: `POST /api/v1/short/addresses` or the page `/short`. The body takes nothing - a queue picks the least recently used domain, and each domain is handed out at most `shortmail.takes_per_domain_per_minute` times per natural minute.
-  - `429` with a `Retry-After` header once the quota of the current minute is used up (`{"detail": {"code": "quota_exhausted", "retry_after": N}}`); `503` when no domain is ready.
-  - Admission follows the regular creation routes, with the module's own switch `shortmail.allow_api_creation`: a supplied `X-API-Key` needs `temp.create`; without a key the switch must be on or the request must come from the web page.
-- **Reading mail** uses the returned mailbox token: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (also `/raw` and `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. The responses have the same shape as the regular mailbox endpoints.
+- **Domains** are added under `/admin/short-domains` or with `POST /api/v1/short/domains` (body `{"domains": ["a.com", "b.com"]}`, up to 5,000 per request), using a token with the `short.domains.manage` scope.
+- **MX check**: every domain is checked every `shortmail.mx_check_minutes` (default 480 minutes) and is used only while every one of its MX records points at this server (`server.hostname`). The check works the switch: a domain whose records stop pointing here is switched off and looked at again at least every 30 minutes; once they point here again it is switched back on. A domain switched off by hand is never switched back on by the check.
+  - A broken domain is only noticed at its next check, so the interval is how long it can stay in use: up to 8 hours with the default.
+- **Creating a mailbox**: `POST /api/v1/short/addresses` or the page `/short`. The body takes nothing: a queue picks the least recently used domain, and each domain is handed out at most `shortmail.takes_per_domain_per_minute` times per minute. `429` with `Retry-After` once the minute's quota is used up; `503` when no domain is ready. Admission follows the regular creation routes, with the module's own switch `shortmail.allow_api_creation`.
+- **Reading mail**: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}` (also `/raw` and `/attachments/{id}`), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. The responses have the same shape as the regular mailbox endpoints.
 - Mailboxes expire after `shortmail.address_lifetime_hours` (default 12) and are deleted with their mail.
-- **Statistics**: the dashboard counts these mailboxes and their mail like any other (created, received, cleaned up), and shows their share next to the totals. Their storage is listed apart with the module's own cap (`shortmail.max_storage_mb`, 50 GB by default).
+- **Statistics**: the dashboard counts these mailboxes and their mail like any other. Their storage has a cap of its own (`shortmail.max_storage_mb`, 50 GB by default).
 - Needs `db/migrations/009_short_domains.sql` and `db/migrations/010_short_domain_auto_disable.sql`; see the Update section above.
+
+## Maintenance mode
+
+`maintenance.enabled` in config.yaml, or the switch at the top of the admin panel's settings page, closes the site for visitors without stopping anything. It takes effect at once and can be switched off the same way.
+
+- **Pages** answer with a maintenance notice (HTTP 503 with `Retry-After`) in the visitor's language.
+- **API**: every visitor request gets `503 {"detail": {"code": "maintenance", "message": "..."}}`; `/api/v1/health` still answers 200 and reports `"maintenance": true`.
+- **Stays open**: the admin panel, the health checks and the setup wizard, so the mode can always be switched off again. The MX keeps accepting mail.
 
 ## Admin panel & API
 
@@ -207,13 +205,15 @@ A separate module for a pool of many domains (thousands). It is independent of t
 - API reference with live one-click tests: `/api` (docs page), Swagger: `/docs`
 - See [docs/admin-panel.md](docs/admin-panel.md) and [docs/security.md](docs/security.md)
 
-### Maintenance mode
+## Backup & restore
 
-`maintenance.enabled` in config.yaml, or the switch at the top of the admin panel's settings page, closes the site for visitors without stopping anything. It takes effect at once and can be switched off the same way.
-
-- **Pages** answer with a maintenance notice (HTTP 503 with `Retry-After`) in the visitor's language.
-- **API**: every visitor request gets `503 {"detail": {"code": "maintenance", "message": "..."}}`; `/api/v1/health` still answers 200 and reports `"maintenance": true`.
-- **Stays open**: the admin panel, the health checks and the setup wizard, so the mode can always be switched off again. The MX keeps accepting mail.
+- **Database** (all addresses, emails and attachments):
+  ```bash
+  docker exec tempmail_db pg_dump -U tempmail tempmail | gzip > backup-$(date +%F).sql.gz
+  docker exec -i tempmail_db psql -U tempmail -d tempmail < backup.sql   # restore
+  ```
+- **Configuration**: `config.yaml` (admin token, DB password, global API key) and `.env`; keep copies somewhere safe - they are not in git.
+- **TLS**: `certs/` (`cert.pem`, `key.pem`); reissuable from the panel if lost.
 
 ## Multi-language documentation
 
@@ -222,7 +222,7 @@ A separate module for a pool of many domains (thousands). It is independent of t
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md).
+See [CHANGELOG.md](CHANGELOG.md). The latest packages are on the [releases page](https://github.com/weige0831/WGTemporaryEmail/releases).
 
 ## License
 

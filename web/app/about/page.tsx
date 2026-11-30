@@ -1,6 +1,6 @@
 "use client"
 
-import { Mail, Github, Code, Shield, Zap, Trash2, HeartHandshake } from "lucide-react"
+import { Mail, Github, Code, Shield, Zap, Trash2, HeartHandshake, Pin, Globe, KeyRound, LayoutDashboard, Wrench, Gauge } from "lucide-react"
 import Link from "next/link"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { LanguageSwitcher } from "@/components/language-switcher"
@@ -19,6 +19,12 @@ export default function AboutPage() {
     { icon: Mail, title: t("about.feature4T"), desc: t("about.feature4D") },
     { icon: Code, title: t("about.feature5T"), desc: t("about.feature5D") },
     { icon: HeartHandshake, title: t("about.feature6T"), desc: t("about.feature6D") },
+    { icon: Pin, title: t("about.feature7T"), desc: t("about.feature7D") },
+    { icon: Globe, title: t("about.feature8T"), desc: t("about.feature8D") },
+    { icon: KeyRound, title: t("about.feature9T"), desc: t("about.feature9D") },
+    { icon: LayoutDashboard, title: t("about.feature10T"), desc: t("about.feature10D") },
+    { icon: Wrench, title: t("about.feature11T"), desc: t("about.feature11D") },
+    { icon: Gauge, title: t("about.feature12T"), desc: t("about.feature12D") },
   ]
 
   return (
@@ -47,7 +53,7 @@ export default function AboutPage() {
             <Link href="/" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.tempMailbox")}
             </Link>
-<Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
+            <Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
               {t("nav.shortMailbox")}
             </Link>
             <Link href="/mailbox" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">

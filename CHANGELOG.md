@@ -4,6 +4,45 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.18] - 2026-11-30
+
+### Changed
+
+- **The README describes the project as it is now.** The English README and
+  the fifteen translations were written for the state before the permanent
+  mailboxes, the short-domain pool, the API tokens and the maintenance mode
+  existed, and three of the translations carried the permanent-mailbox and
+  backup sections twice.
+  - The features list has fifteen points: the MX server, temporary and
+    permanent mailboxes, the short-domain pool, domains, API and tokens, the
+    admin panel in 16 languages, rate limiting and load protection, the setup
+    wizard, Let's Encrypt, storage control, access control, maintenance mode,
+    security and the 16 languages.
+  - New sections cover domains (exact, wildcard, private, disabled, MX check),
+    statistics and load protection, permanent mailboxes and the API creation
+    switch, short-domain mailboxes, maintenance mode, and the admin panel
+    with its tokens.
+  - The Update section applies every migration with a `db/migrations/*.sql`
+    loop, so a new migration needs no edit of the README. In the translations
+    that section was broken: a command was split in two around the migration
+    paragraph and only migration 002 was applied.
+  - The TLS guide says that turning `tls.enabled` on needs an MX restart (the
+    certificate itself is picked up without one), and the architecture diagram
+    shows the `/short` page and the five-second config reload of the MX.
+  - The English README names the panel controls in English instead of Chinese,
+    and every README links to the releases page for the packages.
+- **The About page shows the current feature set.** Six cards were added next
+  to the existing six - permanent mailboxes, short-domain mailboxes, API and
+  tokens, the admin panel in 16 languages, maintenance mode and load
+  protection - with text in all sixteen languages. The paragraph on what this
+  project adds no longer calls the admin panel Chinese-only: it lists the
+  panel in 16 languages, the permanent and short-domain mailboxes, the API
+  tokens, the setup wizard and the maintenance mode.
+
+There is no change to program logic in this release; the API only reports the
+new version number. Updating means replacing the web image (and the API image
+for the version number); no migration is needed.
+
 ## [1.6.17] - 2026-11-28
 
 ### Added
