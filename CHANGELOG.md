@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.23] - 2026-12-04
+
+### Changed
+
+- **`de5.net` is a suffix of the default dnshe category.** A domain whose name
+  ends with `de5.net` (on a dot boundary, as always: `cide5.net` is not
+  `de5.net`) belongs to dnshe, like the other suffixes of that category.
+  - This is the default, the list a config without `shortmail.categories`
+    runs with and the one the admin page shows for it. A list that was
+    saved is left as it is: add `de5.net` to it there to get the same.
+  - Domains are not stored with their category, so the change applies to
+    the whole pool at once.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.22] - 2026-12-04
 
 ### Added

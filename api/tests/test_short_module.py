@@ -530,6 +530,7 @@ class TestCategories:
         ("a.ipv64.net", "ipv64"), ("b.home64.de", "ipv64"), ("c.ipv64.de", "ipv64"),
         ("d.us.ci", "dnshe"), ("e.cc.cd", "dnshe"), ("f.ccwu.cc", "dnshe"),
         ("g.ddns.ge", "dnshe"), ("h.kz.ci", "dnshe"), ("i.xyz.cide5.net", "dnshe"),
+        ("j.de5.net", "dnshe"),
         ("plain.example", None),
     )
 
@@ -556,12 +557,14 @@ class TestCategories:
         # Any depth, and the suffix itself.
         assert classify("a.b.ipv64.net") == "ipv64" and classify("ipv64.net") == "ipv64"
         assert classify("deep.xyz.cide5.net") == "dnshe"
+        assert classify("a.b.de5.net") == "dnshe" and classify("de5.net") == "dnshe"
         # On a dot boundary only: the letters of a suffix elsewhere in the name
         # do not count, which is what telling the ending apart is for.
         assert classify("xipv64.net") is None
         assert classify("status.circle") is None            # contains "us.ci"
         assert classify("a.us.ci.example") is None          # us.ci, but not at the end
         assert classify("x.us.ci.ipv64.net") == "ipv64"     # ends with ipv64.net, not with us.ci
+        assert classify("cide5.net") is None                # de5.net, but "ci" is not a dot
         assert classify("A.IPV64.NET") == "ipv64"
         assert classify("") is None
 
@@ -578,12 +581,12 @@ class TestCategories:
     def test_the_list_filters_by_category_and_by_suffix(self, client, db_session):
         self._pool(db_session)
         listing, names = partial(self._listing, client), self._names
-        assert listing()["total"] == 12
+        assert listing()["total"] == 13
         assert names(listing(category="ipv64")) == [
             "a.ipv64.net", "b.home64.de", "c.ipv64.de", "off.ipv64.net", "x.us.ci.ipv64.net",
         ]
         assert names(listing(category="dnshe")) == [
-            "d.us.ci", "e.cc.cd", "f.ccwu.cc", "g.ddns.ge", "h.kz.ci", "i.xyz.cide5.net",
+            "d.us.ci", "e.cc.cd", "f.ccwu.cc", "g.ddns.ge", "h.kz.ci", "i.xyz.cide5.net", "j.de5.net",
         ]
         assert names(listing(uncategorized="true")) == ["plain.example"]
         # The search looks for a part of the name, the suffix filter for its ending.
@@ -625,7 +628,7 @@ class TestCategories:
     def test_stats_count_every_category_and_suffix(self, client, db_session):
         self._pool(db_session)
         body = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
-        assert body["domains_total"] == 12 and body["uncategorized"] == 1
+        assert body["domains_total"] == 13 and body["uncategorized"] == 1
         assert [c["name"] for c in body["categories"]] == ["ipv64", "dnshe"]
         ipv64, dnshe = body["categories"]
         assert (ipv64["total"], ipv64["ready"]) == (5, 4)      # off.ipv64.net is switched off
@@ -634,10 +637,10 @@ class TestCategories:
             {"suffix": "ipv64.net", "total": 3}, {"suffix": "home64.de", "total": 1},
             {"suffix": "ipv64.de", "total": 1},
         ]
-        assert (dnshe["total"], dnshe["ready"]) == (6, 6)
+        assert (dnshe["total"], dnshe["ready"]) == (7, 7)
         assert dnshe["suffixes"] == DEFAULT_SHORT_CATEGORIES[1]["suffixes"]
         # x.us.ci.ipv64.net is already claimed by ipv64, so us.ci counts one domain here.
-        assert [s["total"] for s in dnshe["suffix_counts"]] == [1, 1, 1, 1, 1, 1]
+        assert [s["total"] for s in dnshe["suffix_counts"]] == [1] * 7
 
     def test_the_token_api_filters_the_same_way(self, client, db_session):
         self._pool(db_session)
@@ -696,7 +699,7 @@ class TestCategories:
         assert " AND NOT (" not in sql, sql
         # A category that comes after another one leaves out its domains.
         second = str(categories._category_select(cats[1], cats).compile(dialect=postgresql.dialect()))
-        assert second.count(" AND NOT (") == 8, second          # in each of the 8 counts
+        assert second.count(" AND NOT (") == 9, second          # in each of the 9 counts
         outside = str(select(categories.uncategorized_condition(cats)).compile(dialect=postgresql.dialect()))
         assert "NOT (short_domains.domain = " in outside and " OR " in outside, outside
 

@@ -755,7 +755,7 @@ export interface ShortCategory {
 /** The categories a config without `shortmail.categories` runs with. */
 export const SHORT_DEFAULT_CATEGORIES: ShortCategory[] = [
   { name: 'ipv64', suffixes: ['ipv64.net', 'home64.de', 'ipv64.de'] },
-  { name: 'dnshe', suffixes: ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'] },
+  { name: 'dnshe', suffixes: ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net', 'de5.net'] },
 ]
 
 export interface ShortDomainFilter {

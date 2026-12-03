@@ -267,7 +267,7 @@ shortmail:
     - name: ipv64
       suffixes: [ipv64.net, home64.de, ipv64.de]
     - name: dnshe
-      suffixes: [us.ci, cc.cd, ccwu.cc, ddns.ge, kz.ci, xyz.cide5.net]
+      suffixes: [us.ci, cc.cd, ccwu.cc, ddns.ge, kz.ci, xyz.cide5.net, de5.net]
 
 # 维护模式：开启后前台页面和 API 对访客都返回“服务维护中，暂不可用”（HTTP 503）。
 # 后台、健康检查照常可用，邮件照常接收。也可以在后台“设置”页开关，立即生效。
