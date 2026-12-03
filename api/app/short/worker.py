@@ -250,6 +250,7 @@ def check_due_domains(db=None) -> int:
         db.commit()
 
         # Only the lookups run in threads; the database is touched here.
+        started = time.monotonic()
         names = [row.domain for row in due]
         with ThreadPoolExecutor(
             max_workers=min(CHECK_CONCURRENCY, len(names)), thread_name_prefix='short-mx'
@@ -257,6 +258,7 @@ def check_due_domains(db=None) -> int:
             verdicts = list(pool.map(_safe_lookup, names))
 
         finished = datetime.utcnow()
+        spent = time.monotonic() - started
         rows, wrong, unresolved, newly_ready, off, on = [], 0, 0, 0, 0, 0
         for row, verdict in zip(due, verdicts):
             fields = verdict_fields(
@@ -279,8 +281,8 @@ def check_due_domains(db=None) -> int:
 
         logger.info(
             'Short-domain MX check: %d checked, %d not pointing here, %d switched off, %d unanswered, '
-            '%d newly usable, %d switched back on',
-            len(due), wrong, off, unresolved, newly_ready, on,
+            '%d newly usable, %d switched back on, in %.1f s',
+            len(due), wrong, off, unresolved, newly_ready, on, spent,
         )
         return len(due)
     except Exception:

@@ -696,36 +696,67 @@ class TestCategories:
             assert categories.categories() == DEFAULT_SHORT_CATEGORIES
             assert [row["category"] for row in self._listing(client)["items"]] == ["ipv64"]
 
-    def test_the_suffix_matches_are_valid_for_postgresql(self):
-        """The matching only runs on PostgreSQL in production (the tests use
-        SQLite), so it is compiled with that dialect too."""
+    def test_the_sql_filters_follow_the_rule_and_run_on_postgresql(self):
+        """The filters of the list only run on PostgreSQL in production (the
+        tests use SQLite), so they are compiled with that dialect too."""
         from sqlalchemy.dialects import postgresql
 
         cats = categories.validate_categories(DEFAULT_SHORT_CATEGORIES)
-        compiled = categories._category_select(cats[0], cats).compile(dialect=postgresql.dialect())
-        sql = str(compiled)
-        # The category, its ready rows, then one per suffix.
-        assert sql.count("CASE WHEN") == 5, sql
-        # Every suffix is two parameters: the name that is the suffix, and the
-        # pattern of a name that ends with it - with no wildcard behind it.
-        assert sql.count("short_domains.domain = %(domain_") == 18, sql
-        assert sql.count("short_domains.domain ILIKE %(domain_") == 18, sql
-        patterns = {v for v in compiled.params.values() if isinstance(v, str)}
-        likes = sorted(v for v in patterns if v.startswith("%"))
-        assert likes == sorted("%." + suffix for suffix in cats[0]["suffixes"]), likes
-        plain = sorted(v for v in patterns if not v.startswith("%"))
-        assert plain == sorted(cats[0]["suffixes"]), plain
-        assert "ESCAPE '\\\\'" in sql, sql
-        assert " AND NOT (" not in sql, sql
-        # A category that comes after another one leaves out its domains.
-        second = str(categories._category_select(cats[1], cats).compile(dialect=postgresql.dialect()))
-        assert second.count(" AND NOT (") == 9, second          # in each of the 9 counts
-        # A category after two others leaves the domains of both out, in one NOT.
-        third = str(categories._category_select(cats[2], cats).compile(dialect=postgresql.dialect()))
-        assert third.count(" AND NOT (") == 9, third
-        assert third.count("CASE WHEN") == 9, third
+        for index, category in enumerate(cats):
+            own = len(category['suffixes'])
+            earlier = sum(len(before['suffixes']) for before in cats[:index])
+            compiled = select(
+                categories.category_condition(category['name'], cats)
+            ).compile(dialect=postgresql.dialect())
+            sql, params = str(compiled), compiled.params
+            # Every suffix of this category and of the ones before it is two
+            # comparisons: the name that is the suffix, and the pattern of a
+            # name that ends with it, with no wildcard behind it.
+            assert sql.count('short_domains.domain = %(domain_') == own + earlier, sql
+            assert sql.count('short_domains.domain LIKE %(domain_') == own + earlier, sql
+            # Names are stored in lower case: LIKE is enough, and faster.
+            assert 'ILIKE' not in sql, sql
+            assert sql.count("ESCAPE '\\\\'") == own + earlier, sql
+            patterns = sorted(v for v in params.values() if isinstance(v, str))
+            suffixes = [s for before in cats[:index + 1] for s in before['suffixes']]
+            assert patterns == sorted(suffixes + ['%.' + s for s in suffixes]), patterns
+            # A category that comes after other ones leaves out their domains,
+            # in one NOT.
+            assert sql.count(' AND NOT (') == (1 if index else 0), sql
         outside = str(select(categories.uncategorized_condition(cats)).compile(dialect=postgresql.dialect()))
-        assert "NOT (short_domains.domain = " in outside and " OR " in outside, outside
+        assert 'NOT (short_domains.domain = ' in outside and ' OR ' in outside, outside
+        assert 'ILIKE' not in outside and ' LIKE ' in outside, outside
+
+    def test_the_stats_agree_with_the_lists(self, client, db_session):
+        """The stats file the names in Python and the lists filter them in
+        SQL: both must say the same about every part of the pool."""
+        self._pool(db_session)
+        listing, names = partial(self._listing, client), self._names
+        stats = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
+        listed = {c['name']: c for c in stats['categories']}
+        for category in DEFAULT_SHORT_CATEGORIES:
+            counted = listed[category['name']]
+            assert counted['total'] == listing(category=category['name'])['total']
+            assert counted['ready'] == listing(category=category['name'], status='ready')['total']
+            for item in counted['suffix_counts']:
+                found = listing(category=category['name'], suffix=item['suffix'])['total']
+                assert item['total'] == found, (category['name'], item['suffix'], item['total'], found)
+        assert stats['uncategorized'] == listing(uncategorized='true')['total']
+        # The status of the public page says the same about what is ready.
+        offered = {c['name']: c['suffixes'] for c in client.get('/api/v1/short/status').json()['categories']}
+        for category in DEFAULT_SHORT_CATEGORIES:
+            with_ready = [
+                item['suffix'] for item in listed[category['name']]['suffix_counts']
+                if listing(category=category['name'], suffix=item['suffix'], status='ready')['total']
+            ]
+            assert offered.get(category['name'], []) == with_ready
+
+    def test_names_are_stored_in_lower_case_so_the_filters_can_match_with_like(self, client, db_session):
+        res = client.post(f"{ADMIN_ROOT}/domains", json={"domains": ["MiXeD.Example."]}, headers=ADMIN)
+        assert res.status_code == 200 and res.json()["added"] == 1, res.text
+        # What is typed is lowered too, so a name stored lowered is found.
+        assert self._names(self._listing(client, search="MIXED")) == ["mixed.example"]
+        assert self._names(self._listing(client, suffix="EXAMPLE")) == ["mixed.example"]
 
     def test_saving_the_category_list(self, client, config_file):
         def saving(categories_value):

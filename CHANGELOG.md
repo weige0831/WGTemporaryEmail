@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.28] - 2026-12-04
+
+### Changed
+
+- **Counting the pool by category no longer scans the pool once per
+  category.** On a pool of 25,000 domains in four categories the admin stats
+  took 1.1 seconds on every refresh of its page (every 15 seconds while it is
+  open), and the public `/short` status, which every page load asks for, 0.95
+  seconds each time its ten-second cache ran out. The names are now read
+  once and filed in Python, by the rule itself: about 50 milliseconds for
+  either on that pool. It grows with the size of the pool, not with the
+  number of categories and suffixes.
+  - The lists are still filtered in SQL. Their matches are `LIKE` on names
+    stored in lower case instead of `ILIKE`, about twice as fast (the list of
+    the domains in no category: 128 ms on that pool).
+  - The log line of an MX check says how long the pass took.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.27] - 2026-12-04
 
 ### Changed
