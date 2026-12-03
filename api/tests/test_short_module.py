@@ -33,11 +33,14 @@ ADMIN_ROOT = "/api/v1/admin/short"
 
 @pytest.fixture(autouse=True)
 def _fresh_queue():
-    """The queue's short-lived memory of a refusal must not leak between tests."""
+    """The queue's short-lived memory of a refusal and the cached list of the
+    public page must not leak between tests."""
     queue.forget_refusal()
+    categories.forget_offered()
     common._schema['ok'] = False
     yield
     queue.forget_refusal()
+    categories.forget_offered()
     common._schema['ok'] = False
 
 
@@ -764,6 +767,8 @@ class TestNarrowedCreation:
         assert seventh.status_code == 429 and 1 <= int(seventh.headers["Retry-After"]) <= 60
         assert seventh.json()["detail"]["code"] == "quota_exhausted"
         assert 'in the category "ipv64"' in seventh.json()["detail"]["message"]
+        # The refusal names what it was about, for a page to say in its own words.
+        assert seventh.json()["detail"]["category"] == "ipv64" and "suffix" not in seventh.json()["detail"]
         # The rest of the pool is untouched by that, and stays available.
         after = self._create(client)
         assert after.status_code == 200 and after.json()["domain"] in ("d.us.ci", "plain.example")
@@ -808,6 +813,7 @@ class TestNarrowedCreation:
         assert 'in the category "dnshe"' in res.json()["detail"]["message"]
         res = self._create(client, suffix="nothing.test")
         assert res.status_code == 503 and 'ending with "nothing.test"' in res.json()["detail"]["message"]
+        assert res.json()["detail"]["suffix"] == "nothing.test" and "category" not in res.json()["detail"]
         # That says nothing about the rest of the pool.
         assert self._create(client).status_code == 200
 
@@ -836,7 +842,11 @@ class TestNarrowedCreation:
         self._pool(db_session)
         for _ in range(10):
             assert self._create(client).status_code == 200
-        assert self._create(client).status_code == 429
+        whole_pool = self._create(client)
+        assert whole_pool.status_code == 429 and whole_pool.json()["detail"] == {
+            "code": "quota_exhausted", "retry_after": int(whole_pool.headers["Retry-After"]),
+            "message": "Every short domain has used its quota for this minute; retry at the next minute",
+        }
 
         with _queries_on(db_session, "short_domains") as statements:
             assert self._create(client, category="ipv64").status_code == 429
@@ -1263,9 +1273,76 @@ class TestMailAccess:
             assert client.get(f"/api/v1/short/{expired.token}/{path}").status_code == 404
         assert client.get("/api/v1/short/" + uuid.uuid4().hex + "/info").status_code == 404
 
-    def test_status_is_public_and_minimal(self, client):
+    def test_status_is_public_and_says_nothing_before_there_is_a_pool(self, client):
         res = client.get("/api/v1/short/status")
-        assert res.status_code == 200 and res.json() == {"address_lifetime_hours": 12}
+        assert res.status_code == 200
+        assert res.json() == {"address_lifetime_hours": 12, "categories": []}
+
+
+class TestStatusOffersWhatCanBeUsed:
+    """GET /api/v1/short/status lists the categories and suffixes with a ready
+    domain, and nothing else about the pool."""
+
+    def _status(self, client):
+        res = client.get("/api/v1/short/status")
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    def test_only_what_has_a_ready_domain_is_listed(self, client, db_session):
+        for name in ("a.ipv64.net", "b.home64.de", "c.us.ci"):
+            _domain(db_session, name)
+        # Nothing a mailbox can be created on: left out, with the counts.
+        _domain(db_session, "d.ipv64.de", enabled=False)
+        _domain(db_session, "e.cc.cd", mx_ok=False)
+        _domain(db_session, "f.example")
+        assert self._status(client) == {
+            "address_lifetime_hours": 12,
+            "categories": [
+                {"name": "ipv64", "suffixes": ["ipv64.net", "home64.de"]},
+                {"name": "dnshe", "suffixes": ["us.ci"]},
+            ],
+        }
+
+    def test_a_category_without_ready_domains_is_left_out(self, client, db_session):
+        _domain(db_session, "one.example")
+        assert self._status(client)["categories"] == []
+
+    def test_the_list_is_counted_once_every_few_seconds(self, client, db_session, monkeypatch):
+        _domain(db_session, "a.ipv64.net")
+        with _queries_on(db_session, "short_domains") as statements:
+            self._status(client)
+        assert [s for s in statements if "short_domains" in s]
+
+        # Every page load asks for it: the same answer without the database.
+        with _queries_on(db_session, "short_domains") as statements:
+            again = self._status(client)
+        assert not [s for s in statements if "short_domains" in s]
+        assert again["categories"] == [{"name": "ipv64", "suffixes": ["ipv64.net"]}]
+
+        # It follows the pool and the categories, a little later.
+        _domain(db_session, "b.home64.de")
+        assert self._status(client)["categories"][0]["suffixes"] == ["ipv64.net"]
+        categories.forget_offered()
+        assert self._status(client)["categories"][0]["suffixes"] == ["ipv64.net", "home64.de"]
+
+        monkeypatch.setattr(categories, "OFFERED_CACHE_SECONDS", 0)
+        _domain(db_session, "c.ipv64.de")
+        assert self._status(client)["categories"][0]["suffixes"] == ["ipv64.net", "home64.de", "ipv64.de"]
+
+    def test_another_category_list_is_counted_at_once(self, client, db_session, monkeypatch):
+        _domain(db_session, "a.own.test")
+        assert self._status(client)["categories"] == []
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [{"name": "own", "suffixes": ["own.test"]}])
+        assert self._status(client)["categories"] == [{"name": "own", "suffixes": ["own.test"]}]
+
+    def test_the_page_still_opens_before_the_migration(self, client, monkeypatch):
+        from sqlalchemy.exc import OperationalError
+
+        def missing(db):
+            raise OperationalError("SELECT ... FROM short_domains", {}, "no such table: short_domains")
+
+        monkeypatch.setattr(categories, "offered", missing)
+        assert self._status(client) == {"address_lifetime_hours": 12, "categories": []}
 
 
 class TestAdminMailboxLookup:

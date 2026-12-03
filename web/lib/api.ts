@@ -234,7 +234,8 @@ export const api = {
 
 // ---------------------------------------------------------------------------
 // 短期域名临时邮箱模块（独立于上面的短效/长效邮箱）
-// The domain is never chosen here: the server's queue hands one out.
+// The queue hands the domain out; a request may only narrow it to a category
+// or to a domain suffix (ShortChoice), never name one.
 // ---------------------------------------------------------------------------
 
 export interface ShortAddressResponse {
@@ -255,11 +256,32 @@ export interface ShortAddressInfo {
   expires_at: string
 }
 
-/** The queue's own refusals, from the `detail` object of a 429 / 503. */
+/** A category a visitor may ask a mailbox on, with the suffixes that have a
+ * ready domain (GET /api/v1/short/status). */
+export interface ShortPublicCategory {
+  name: string
+  suffixes: string[]
+}
+
+export interface ShortStatus {
+  address_lifetime_hours: number
+  categories: ShortPublicCategory[]
+}
+
+/** One of the two, or neither for the whole pool. */
+export interface ShortChoice {
+  category?: string
+  suffix?: string
+}
+
+/** The queue's own refusals, from the `detail` object of a 429 / 503. For a
+ * request with a choice, `category` or `suffix` says which one it was. */
 export interface ShortRefusal {
   code: 'quota_exhausted' | 'pool_empty'
   retry_after: number
   message: string
+  category?: string
+  suffix?: string
 }
 
 /** Everything the shared inbox view needs from a mailbox API. */
@@ -308,21 +330,22 @@ export async function getShortAddressInfo(token: string): Promise<ShortAddressIn
 }
 
 export const shortApi: InboxApi & {
-  getStatus(): Promise<{ address_lifetime_hours: number }>
-  createAddress(): Promise<ShortAddressResponse>
+  getStatus(): Promise<ShortStatus>
+  createAddress(choice?: ShortChoice): Promise<ShortAddressResponse>
   deleteMailbox(token: string): Promise<void>
 } = {
   getStatus() {
     return shortFetch('/status')
   },
 
-  createAddress() {
+  createAddress(choice = {}) {
     return shortFetch('/addresses', {
       method: 'POST',
       // The bundled panel's marker, as on the regular creation calls.
       headers: { 'Content-Type': 'application/json', 'X-Web-Client': '1' },
-      // The body carries nothing on purpose: the queue picks the domain.
-      body: '{}',
+      // Without a choice the queue picks from the whole pool; with one, from
+      // the ready domains of that category or ending with that suffix.
+      body: JSON.stringify({ category: choice.category, suffix: choice.suffix }),
     })
   },
 

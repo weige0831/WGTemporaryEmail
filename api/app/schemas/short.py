@@ -21,9 +21,17 @@ def _iso_z(dt: Optional[datetime]) -> Optional[str]:
     return dt.strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3] + 'Z' if dt else None
 
 
+class ShortPublicCategory(BaseModel):
+    """What a visitor may ask a mailbox on: a category, with the suffixes
+    that have a ready domain. No counts: those are the panel's."""
+    name: str
+    suffixes: List[str]
+
+
 class ShortStatusResponse(BaseModel):
     """Public module status: only what the page needs to show."""
     address_lifetime_hours: int
+    categories: List[ShortPublicCategory]
 
 
 class ShortAddressCreate(BaseModel):

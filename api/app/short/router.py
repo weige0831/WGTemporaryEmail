@@ -13,6 +13,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.api_tokens import (
@@ -37,7 +38,7 @@ from app.schemas import (
     ShortDomainToggleRequest,
     ShortStatusResponse,
 )
-from app.short import categories, domains, mailboxes
+from app.short import categories, domains, mailboxes, tallies
 from app.short.common import STATUSES, allow_api_creation, ensure_ready, lifetime_hours
 
 # The module's own per-IP limits (shortmail.create_per_minute / read_per_minute).
@@ -57,8 +58,18 @@ def _is_web_client(value: Optional[str]) -> bool:
 
 @router.get('/status', response_model=ShortStatusResponse)
 def short_status(db: Session = Depends(get_db)):
-    """What the page needs to show before a mailbox exists."""
-    return ShortStatusResponse(address_lifetime_hours=lifetime_hours())
+    """What the page needs to show before a mailbox exists: the lifetime, and
+    the categories and suffixes that have a ready domain to create on."""
+    try:
+        listed = categories.offered(db)
+    except SQLAlchemyError as exc:
+        # The page must still open before the module's migration (009) is
+        # applied; creation then says what is missing.
+        if not tallies.missing_table(exc):
+            raise
+        db.rollback()
+        listed = []
+    return ShortStatusResponse(address_lifetime_hours=lifetime_hours(), categories=listed)
 
 
 @router.post('/addresses', response_model=ShortAddressResponse, dependencies=[Depends(create_rate_limit)])

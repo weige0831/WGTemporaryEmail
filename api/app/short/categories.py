@@ -12,6 +12,8 @@ so an edit applies at once and the module needs no migration for it.
 
 import logging
 import re
+import threading
+import time
 from typing import List, Optional, Tuple
 
 from fastapi import HTTPException
@@ -207,10 +209,10 @@ def filters(
 
 def creation_filter(
     category: Optional[str], suffix: Optional[str], cats: Optional[List[dict]] = None,
-) -> Tuple[list, str, str]:
+) -> Tuple[list, str, dict]:
     """What a creation request asks the queue to pick from: a list of SQL
-    conditions, a key that tells one such request from another, and the ending
-    of the sentence that says which domains were meant.
+    conditions, a key that tells one such request from another, and the scope
+    (``{'category': name}`` or ``{'suffix': name}``) that a refusal names.
 
     One of ``category`` (the domains of that category) or ``suffix`` (the
     domains whose name ends with it), each narrowed to what is ready by the
@@ -230,7 +232,7 @@ def creation_filter(
                 status_code=422,
                 detail=f'Unknown category: {category[:MAX_NAME_LENGTH]}. Categories: {names}',
             )
-        return [condition], 'category:' + category, f' in the category "{category}"'
+        return [condition], 'category:' + category, {'category': category}
     if suffix is not None:
         name = normalize_suffix(suffix)
         if name is None:
@@ -239,8 +241,8 @@ def creation_filter(
                 detail='suffix must be the ending of a domain name: letters, digits, dots and hyphens '
                        f'only, up to {MAX_SUFFIX_LENGTH} characters',
             )
-        return [suffix_condition(name)], 'suffix:' + name, f' ending with "{name}"'
-    return [], '', ''
+        return [suffix_condition(name)], 'suffix:' + name, {'suffix': name}
+    return [], '', {}
 
 
 def _amount(*condition) -> object:
@@ -283,3 +285,52 @@ def stats(db, cats: Optional[List[dict]] = None) -> dict:
         if cats else db.execute(select(func.count(ShortDomain.id))).one()
     )
     return {'categories': out, 'uncategorized': int(outside[0] or 0)}
+
+
+# --- What the public page offers ---
+
+# How long the list for the public page is reused. Every visitor's page load
+# asks for it, and counting means a pass over the pool for each category.
+OFFERED_CACHE_SECONDS = 10.0
+
+_offered_lock = threading.Lock()
+_offered = {'key': None, 'at': 0.0, 'value': []}
+
+
+def forget_offered() -> None:
+    """Drop the cached list of the public page."""
+    with _offered_lock:
+        _offered['key'] = None
+
+
+def offered(db) -> List[dict]:
+    """The categories a visitor may ask a mailbox on, each with the suffixes
+    that have a ready domain: ``[{'name', 'suffixes'}]``, without the counts.
+
+    Only what can be used now is listed, so the page never offers a category
+    or a suffix that creation would have to refuse.
+    """
+    cats = categories()
+    key = [(item['name'], tuple(item['suffixes'])) for item in cats]
+    with _offered_lock:
+        state = dict(_offered)
+    if state['key'] == key and time.monotonic() - state['at'] < OFFERED_CACHE_SECONDS:
+        return state['value']
+
+    ready = (ShortDomain.enabled.is_(True), ShortDomain.mx_ok.is_(True))
+    value = []
+    for category in cats:
+        member = category_condition(category['name'], cats)
+        # One row: the ready domains of the category, then for each suffix the
+        # ready domains of the category that end with it.
+        columns = [_amount(member, *ready)]
+        columns += [_amount(member, _ends_with(suffix), *ready) for suffix in category['suffixes']]
+        counted = [int(amount or 0) for amount in db.execute(select(*columns).select_from(ShortDomain)).one()]
+        if counted[0]:
+            value.append({
+                'name': category['name'],
+                'suffixes': [s for s, n in zip(category['suffixes'], counted[1:]) if n],
+            })
+    with _offered_lock:
+        _offered.update(key=key, at=time.monotonic(), value=value)
+    return value

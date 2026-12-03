@@ -11,7 +11,13 @@ import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { DomainBanner } from "@/components/domain-banner"
 import InboxView from "@/components/inbox-view"
-import { api, getShortAddressInfo, shortApi, type ShortAddressResponse } from "@/lib/api"
+import {
+  api,
+  getShortAddressInfo,
+  shortApi,
+  type ShortAddressResponse,
+  type ShortPublicCategory,
+} from "@/lib/api"
 import { copyToClipboard } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 import { SiteHeader } from "@/components/site-header"
@@ -39,6 +45,11 @@ export default function ShortMailboxPage() {
   const { t } = useI18n()
   const [session, setSession] = useState<Session | null>(null)
   const [lifetimeHours, setLifetimeHours] = useState(12)
+  // What /status offers for the next mailbox: only the categories, and the
+  // suffixes in them, that have a ready domain.
+  const [choices, setChoices] = useState<ShortPublicCategory[]>([])
+  // The select's value: "" for the whole pool, "c:<category>" or "s:<suffix>".
+  const [pick, setPick] = useState("")
   const [webHostname, setWebHostname] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
@@ -50,6 +61,16 @@ export default function ShortMailboxPage() {
   const forget = () => {
     localStorage.removeItem(STORAGE_KEY)
     setSession(null)
+  }
+
+  const loadStatus = async () => {
+    try {
+      const status = await shortApi.getStatus()
+      setLifetimeHours(status.address_lifetime_hours)
+      setChoices(status.categories || [])
+    } catch {
+      // 显示默认有效期；下拉框不出现
+    }
   }
 
   useEffect(() => {
@@ -65,11 +86,7 @@ export default function ShortMailboxPage() {
       } catch {
         // 后端不可达时照常渲染
       }
-      try {
-        setLifetimeHours((await shortApi.getStatus()).address_lifetime_hours)
-      } catch {
-        // 显示默认有效期
-      }
+      await loadStatus()
       const saved = localStorage.getItem(STORAGE_KEY)
       if (!saved) return
       try {
@@ -100,11 +117,22 @@ export default function ShortMailboxPage() {
     return () => clearInterval(timer)
   }, [session])
 
+  // The select's value is the request's choice: a category, a suffix, or
+  // neither for the whole pool.
+  const choiceOf = (value: string) =>
+    value.startsWith("c:") ? { category: value.slice(2) } : value.startsWith("s:") ? { suffix: value.slice(2) } : {}
+  // A choice that is not offered any more (its last domain went away) falls
+  // back to the whole pool.
+  const currentPick =
+    pick && choices.some((item) => `c:${item.name}` === pick || item.suffixes.some((suffix) => `s:${suffix}` === pick))
+      ? pick
+      : ""
+
   const handleCreate = async () => {
     setError("")
     setBusy(true)
     try {
-      const data: ShortAddressResponse = await shortApi.createAddress()
+      const data: ShortAddressResponse = await shortApi.createAddress(choiceOf(currentPick))
       const next: Session = {
         email: data.email,
         token: data.token,
@@ -114,11 +142,21 @@ export default function ShortMailboxPage() {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
       setSession(next)
     } catch (e: any) {
-      // The queue explains itself: how long to wait, or that no domain is ready.
+      // The queue explains itself: how long to wait, or that no domain is
+      // ready; of a choice it also says which category or suffix.
+      const target = e.refusal?.category
+        ? t("short.pickCategoryTarget", { name: e.refusal.category })
+        : e.refusal?.suffix
       if (e.refusal?.code === "quota_exhausted") {
-        setError(t("short.quotaExhausted", { sec: e.refusal.retry_after }))
+        setError(
+          target
+            ? t("short.pickQuotaExhausted", { target, sec: e.refusal.retry_after })
+            : t("short.quotaExhausted", { sec: e.refusal.retry_after }),
+        )
       } else if (e.refusal?.code === "pool_empty") {
-        setError(t("short.poolEmpty"))
+        setError(target ? t("short.pickPoolEmpty", { target }) : t("short.poolEmpty"))
+        // What was chosen may be gone: offer what there is now.
+        if (target) void loadStatus()
       } else if (e.status === 403) {
         setError(t("short.creationDisabled"))
       } else if (e.status === 429) {
@@ -165,6 +203,33 @@ export default function ShortMailboxPage() {
       else setError(t("short.deleteFailed"))
     }
   }
+
+  // Shown when there is something to choose: the categories /status lists,
+  // each with its suffixes. "New mailbox" follows the same choice.
+  const pickSelect = choices.length > 0 && (
+    <div className="space-y-1">
+      <label className="text-sm font-medium">{t("short.pickLabel")}</label>
+      <select
+        aria-label={t("short.pickLabel")}
+        value={currentPick}
+        onChange={(e) => setPick(e.target.value)}
+        disabled={busy}
+        className="w-full min-h-[44px] rounded-md border border-input bg-background px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring [&>option]:text-foreground [&>option]:bg-background"
+      >
+        <option value="">{t("short.pickAny")}</option>
+        {choices.map((item) => (
+          <optgroup key={item.name} label={item.name}>
+            <option value={`c:${item.name}`}>{t("short.pickCategory", { name: item.name })}</option>
+            {item.suffixes.map((suffix) => (
+              <option key={suffix} value={`s:${suffix}`}>
+                {suffix}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+    </div>
+  )
 
   const copyText = async (value: string) => {
     try {
@@ -230,6 +295,7 @@ export default function ShortMailboxPage() {
                       {mounted ? t("short.expiresIn", { time: timeUntil(session.expires_at) }) : ""}
                     </span>
                   </div>
+                  {pickSelect}
                 </CardContent>
               </Card>
 
@@ -259,7 +325,9 @@ export default function ShortMailboxPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  {/* No domain or username to choose: the queue decides. */}
+                  {/* The queue decides which domain; a visitor may narrow it to a
+                      category or a suffix, never name one. */}
+                  {pickSelect}
                   <Button onClick={handleCreate} disabled={busy} className="w-full min-h-[44px] text-base">
                     {busy ? t("short.creating") : t("short.createBtn")}
                   </Button>
@@ -267,6 +335,9 @@ export default function ShortMailboxPage() {
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     {t("short.tokenNote")}
                   </p>
+                  {choices.length > 0 && (
+                    <p className="text-xs text-muted-foreground">{t("short.pickHint")}</p>
+                  )}
                 </CardContent>
               </Card>
 

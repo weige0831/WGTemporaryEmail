@@ -4,6 +4,33 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.22] - 2026-12-04
+
+### Added
+
+- **The short-domain page lets a visitor choose what a new mailbox is created
+  on.** `/short` has a select, "Domain of the new mailbox": any domain (the
+  whole pool, as before), any domain of one category, or one suffix. It lists
+  only the categories and suffixes that have a ready domain; with no
+  categories configured, the page is as it was.
+  - `GET /api/v1/short/status` answers the lifetime and that list
+    (`categories: [{name, suffixes}]`, without counts). It is counted once
+    every ten seconds per API worker, since every page load asks for it.
+  - "New mailbox" follows the same choice. A refusal of a choice names it
+    ("Every domain of category ipv64 has been used up for this minute", "No
+    domain of home64.de is available right now"), and the list is fetched
+    again, since what was chosen may be gone.
+  - A 429 or 503 of a request with a choice carries `category` or `suffix` in
+    its `detail`, so any client can name it the same way.
+  - The page no longer says that there is nothing to choose.
+
+### Fixed
+
+- The READMEs' "Creating a mailbox" bullet still said that the body takes
+  nothing; it is empty, or names a `category` or a `suffix`.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.21] - 2026-12-04
 
 ### Changed

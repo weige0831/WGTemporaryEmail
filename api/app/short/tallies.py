@@ -39,7 +39,7 @@ def _count(db) -> dict:
     }
 
 
-def _missing_table(exc: Exception) -> bool:
+def missing_table(exc: Exception) -> bool:
     code = getattr(getattr(exc, 'orig', None), 'pgcode', None)
     return code in ('42P01', '42703') or 'no such table' in str(exc)
 
@@ -49,7 +49,7 @@ def live(db) -> dict:
     try:
         return _count(db)
     except SQLAlchemyError as exc:
-        if not _missing_table(exc):
+        if not missing_table(exc):
             raise
         db.rollback()
         return dict.fromkeys(FIELDS + ('storage_bytes', 'attachment_bytes'), 0)

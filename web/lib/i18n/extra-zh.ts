@@ -4,7 +4,7 @@ import type { DeepPartial, Dict } from "./en"
 export const extraZhCN: DeepPartial<Dict> = {
   short: {
     title: "短期域名邮箱",
-    desc: "域名由系统从轮换的域名池中自动分配，无需也无法选择。",
+    desc: "域名从轮换的域名池里为你分配：可以交给队列随机取，也可以限定到某个分类或域名后缀。",
     createTitle: "创建邮箱",
     createBtn: "创建邮箱",
     creating: "创建中...",
@@ -24,6 +24,13 @@ export const extraZhCN: DeepPartial<Dict> = {
     deleteMailbox: "删除邮箱",
     domain: "域名",
     expiresIn: "{time} 后过期",
+    pickLabel: "新邮箱的域名",
+    pickAny: "随机（整个域名池）",
+    pickCategory: "{name} 分类下任意域名",
+    pickHint: "可选。不选时从整个域名池里取；选了就只从该分类或该后缀的可用域名里取。",
+    pickCategoryTarget: "分类 {name}",
+    pickQuotaExhausted: "{target} 的域名在本分钟内的额度都已用完，请在 {sec} 秒后重试。",
+    pickPoolEmpty: "{target} 当前没有可用的域名，请换一个选择或稍后再试。",
   },
   banner: {
     text: "你正在通过 {host} 访问，建议改用正式域名：",
@@ -724,7 +731,7 @@ export const extraZhCN: DeepPartial<Dict> = {
     confirmDestructive: "此操作会修改或删除数据，确定继续吗？",
     binaryResponse: "二进制响应（{n} 字节），无法以文本显示。",
     fillParams: "请在上方填写参数后运行测试。",
-    descShortStatus: "短期域名模块：该模块邮箱的有效期。",
+    descShortStatus: "短期域名模块：邮箱的有效期，以及当前可以创建邮箱的分类和后缀。",
     descShortCreate: "在短期域名上创建邮箱。请求体可以为空，也可以带 category（取该分类下的可用域名）或 suffix（取以此结尾的可用域名）之一：由队列在这些域名里分配，每个域名每个自然分钟的分配次数有限。本分钟额度用完返回 429 并带 Retry-After；没有这样的可用域名返回 503；两者同时给、分类不存在，或带 domain/username 返回 422。",
     descShortList: "列出短期域名邮箱的邮件，结构与常规邮箱的邮件列表相同。",
     descShortDetail: "短期域名邮箱中一封邮件的完整内容。",
@@ -748,7 +755,7 @@ export const extraZhCN: DeepPartial<Dict> = {
 export const extraZhTW: DeepPartial<Dict> = {
   short: {
     title: "短期網域信箱",
-    desc: "網域由系統從輪換的網域池中自動分配，無需也無法選擇。",
+    desc: "網域從輪替的網域池裡為你分配：可以交給佇列隨機取，也可以限定到某個分類或網域後綴。",
     createTitle: "建立信箱",
     createBtn: "建立信箱",
     creating: "建立中...",
@@ -768,6 +775,13 @@ export const extraZhTW: DeepPartial<Dict> = {
     deleteMailbox: "刪除信箱",
     domain: "網域",
     expiresIn: "{time} 後到期",
+    pickLabel: "新信箱的網域",
+    pickAny: "隨機（整個網域池）",
+    pickCategory: "{name} 分類下任一網域",
+    pickHint: "可選。不選時從整個網域池裡取；選了就只從該分類或該後綴的可用網域裡取。",
+    pickCategoryTarget: "分類 {name}",
+    pickQuotaExhausted: "{target} 的網域在本分鐘內的額度都已用完，請在 {sec} 秒後重試。",
+    pickPoolEmpty: "{target} 目前沒有可用的網域，請換一個選擇或稍後再試。",
   },
   banner: {
     text: "你正在透過 {host} 存取，建議改用正式網域：",
@@ -1468,7 +1482,7 @@ export const extraZhTW: DeepPartial<Dict> = {
     confirmDestructive: "此操作會修改或刪除資料，確定繼續嗎？",
     binaryResponse: "二進位回應（{n} 位元組），無法以文字顯示。",
     fillParams: "請在上方填寫參數後執行測試。",
-    descShortStatus: "短期網域模組：該模組信箱的有效期限。",
+    descShortStatus: "短期網域模組：信箱的有效期限，以及目前可以建立信箱的分類和後綴。",
     descShortCreate: "在短期網域上建立信箱。請求內容可以為空，也可以帶 category（取該分類下的可用網域）或 suffix（取以此結尾的可用網域）之一：由佇列在這些網域裡分配，每個網域每個自然分鐘的分配次數有限。本分鐘額度用完回傳 429 並帶 Retry-After；沒有這樣的可用網域回傳 503；兩者同時給、分類不存在，或帶 domain/username 回傳 422。",
     descShortList: "列出短期網域信箱的郵件，結構與一般信箱的郵件列表相同。",
     descShortDetail: "短期網域信箱中一封郵件的完整內容。",

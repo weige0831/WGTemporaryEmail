@@ -14,7 +14,9 @@ after new domains become ready.
 A creation request may narrow the choice to one category or to domains ending
 with one suffix. The pick and the quota are the same then, among the ready
 domains that match; a refusal is remembered per request kind, since one
-category can be used up while the rest of the pool is not.
+category can be used up while the rest of the pool is not. A refusal says
+which category or suffix it was about (``category`` or ``suffix`` in the
+detail), so a page can name it.
 """
 
 import threading
@@ -39,10 +41,19 @@ CODE_EMPTY = 'pool_empty'
 
 _lock = threading.Lock()
 # The refusal of the whole pool, which covers every narrowed request too.
-_refused = {'minute': -1, 'limit': 0, 'at': 0.0, 'status': 0, 'code': ''}
+_refused = {'minute': -1, 'limit': 0, 'at': 0.0, 'status': 0, 'code': '', 'scope': {}}
 # Refusals of single categories or suffixes, by the key the request gave.
 _scoped = {}
 _scoped_minute = -1
+
+
+def _ending(scope: dict) -> str:
+    """The ending of the sentence that says which domains were meant."""
+    if 'category' in scope:
+        return f' in the category "{scope["category"]}"'
+    if 'suffix' in scope:
+        return f' ending with "{scope["suffix"]}"'
+    return ''
 
 
 def current_minute() -> int:
@@ -54,7 +65,9 @@ def seconds_until_next_minute() -> int:
     return 60 - int(time.time() % 60)
 
 
-def _refuse(status: int, code: str, what: str = '') -> HTTPException:
+def _refuse(status: int, code: str, scope: Optional[dict] = None) -> HTTPException:
+    scope = scope or {}
+    what = _ending(scope)
     retry_after = seconds_until_next_minute()
     message = (
         f'Every short domain{what} has used its quota for this minute; retry at the next minute'
@@ -63,7 +76,7 @@ def _refuse(status: int, code: str, what: str = '') -> HTTPException:
     )
     return HTTPException(
         status_code=status,
-        detail={'code': code, 'retry_after': retry_after, 'message': message},
+        detail={'code': code, 'retry_after': retry_after, 'message': message, **scope},
         headers={'Retry-After': str(retry_after)},
     )
 
@@ -95,12 +108,14 @@ def _cached_scoped(key: str, minute: int, limit: int) -> Optional[dict]:
     return state if state is not None and _current(state, minute, limit) else None
 
 
-def _remember_refusal(minute: int, limit: int, status: int, code: str) -> None:
+def _remember_refusal(minute: int, limit: int, status: int, code: str, scope: dict) -> None:
     with _lock:
-        _refused.update(minute=minute, limit=limit, at=time.monotonic(), status=status, code=code)
+        _refused.update(
+            minute=minute, limit=limit, at=time.monotonic(), status=status, code=code, scope=scope,
+        )
 
 
-def _remember_scoped(key: str, minute: int, limit: int, status: int, code: str) -> None:
+def _remember_scoped(key: str, minute: int, limit: int, status: int, code: str, scope: dict) -> None:
     global _scoped_minute
     with _lock:
         # Keys come from requests: start over when the minute changes, and
@@ -110,16 +125,19 @@ def _remember_scoped(key: str, minute: int, limit: int, status: int, code: str) 
             _scoped_minute = minute
         _scoped[key] = {
             'minute': minute, 'limit': limit, 'at': time.monotonic(), 'status': status, 'code': code,
+            'scope': scope,
         }
 
 
-def take_domain(db, condition: Optional[List] = None, key: str = '', what: str = '') -> ShortDomain:
+def take_domain(
+    db, condition: Optional[List] = None, key: str = '', scope: Optional[dict] = None,
+) -> ShortDomain:
     """Take one domain out of the queue and charge it against its quota.
 
     With ``condition`` the domain comes from the ready domains that satisfy it
     (one category, or domains ending with one suffix); ``key`` then tells this
-    kind of request from another and ``what`` completes the message of a
-    refusal (' in the category "x"').
+    kind of request from another, and ``scope`` names that category or suffix
+    in the message of a refusal.
 
     The row stays locked until the caller commits, so the mailbox insert and
     the quota update succeed or fail together. Raises 429 when every ready
@@ -127,13 +145,14 @@ def take_domain(db, condition: Optional[List] = None, key: str = '', what: str =
     """
     minute = current_minute()
     limit = takes_per_minute()
+    scope = scope or {}
 
     cached = _cached_refusal(minute, limit)
     # The whole pool being used up or empty covers every part of it.
     if cached is None and key:
         cached = _cached_scoped(key, minute, limit)
     if cached is not None:
-        raise _refuse(cached['status'], cached['code'], what)
+        raise _refuse(cached['status'], cached['code'], cached.get('scope'))
 
     ready = (ShortDomain.enabled.is_(True), ShortDomain.mx_ok.is_(True))
     quota_left = or_(ShortDomain.take_minute != minute, ShortDomain.take_count < limit)
@@ -152,10 +171,10 @@ def take_domain(db, condition: Optional[List] = None, key: str = '', what: str =
         any_ready = db.query(ShortDomain.id).filter(*ready, *matching).first() is not None
         status, code = (429, CODE_EXHAUSTED) if any_ready else (503, CODE_EMPTY)
         if key:
-            _remember_scoped(key, minute, limit, status, code)
+            _remember_scoped(key, minute, limit, status, code, scope)
         else:
-            _remember_refusal(minute, limit, status, code)
-        raise _refuse(status, code, what)
+            _remember_refusal(minute, limit, status, code, {})
+        raise _refuse(status, code, scope)
 
     row.take_count = row.take_count + 1 if row.take_minute == minute else 1
     row.take_minute = minute
