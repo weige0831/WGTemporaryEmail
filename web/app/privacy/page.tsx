@@ -1,11 +1,9 @@
 "use client"
 
-import { Mail, Github, Database, Clock, ShieldCheck, EyeOff } from "lucide-react"
-import Link from "next/link"
-import { ThemeToggle } from "@/components/theme-toggle"
-import { LanguageSwitcher } from "@/components/language-switcher"
+import { Github, Database, Clock, ShieldCheck, EyeOff } from "lucide-react"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { useI18n } from "@/lib/i18n"
+import { SiteHeader } from "@/components/site-header"
 
 const REPO_URL = "https://github.com/weige0831/WGTemporaryEmail"
 
@@ -15,38 +13,7 @@ export default function PrivacyPage() {
   return (
     <div className="min-h-screen bg-background">
       {/* Header */}
-      <header className="border-b">
-        <div className="container mx-auto px-3 sm:px-4 py-2 sm:py-4 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link href="/" className="flex items-center gap-1.5 sm:gap-2 mr-auto">
-            <Mail className="h-5 w-5 sm:h-6 sm:w-6 text-primary" />
-            <h1 className="text-base sm:text-2xl font-bold whitespace-nowrap">WGTemporaryEmail</h1>
-          </Link>
-          <div className="flex items-center gap-1 sm:gap-2">
-            <LanguageSwitcher />
-            <ThemeToggle />
-          </div>
-          <nav className="flex items-center gap-3 sm:gap-4 order-3 w-full sm:w-auto justify-center sm:justify-end sm:order-none pt-1 sm:pt-0">
-            <Link href="/about" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.about")}
-            </Link>
-            <Link href="/privacy" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.privacy")}
-            </Link>
-            <Link href="/api" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.api")}
-            </Link>
-            <Link href="/" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.tempMailbox")}
-            </Link>
-<Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.shortMailbox")}
-            </Link>
-            <Link href="/mailbox" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.permanentMailbox")}
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
 
       <main className="container mx-auto px-4 py-8">
         <div className="max-w-4xl mx-auto space-y-6">

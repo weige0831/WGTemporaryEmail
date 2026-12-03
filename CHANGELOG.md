@@ -4,6 +4,21 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.19] - 2026-12-03
+
+### Fixed
+
+- **One header for every user page.** Each page carried its own copy of the
+  navigation and the copies had drifted apart: the temporary-mailbox page,
+  the short-domain page and the permanent-mailbox page had no link back to
+  the temporary mailbox, and only the last two of them marked the page that
+  was open.
+  - The six user pages (temporary, short-domain and permanent mailboxes,
+    About, Privacy, API) now share one header with the same six links.
+  - The link of the open page is marked on every page, in the style the two
+    pages already used (blue, medium weight), and carries
+    `aria-current="page"` for screen readers.
+
 ## [1.6.18] - 2026-11-30
 
 ### Changed

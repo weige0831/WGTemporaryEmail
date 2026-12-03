@@ -1,16 +1,14 @@
 "use client"
 
 import { useMemo, useState } from "react"
-import Link from "next/link"
-import { Mail, Play, Copy, CheckCircle2, XCircle } from "lucide-react"
+import { Play, Copy, CheckCircle2, XCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
-import { ThemeToggle } from "@/components/theme-toggle"
-import { LanguageSwitcher } from "@/components/language-switcher"
 import { copyToClipboard } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
+import { SiteHeader } from "@/components/site-header"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ""
 
@@ -694,38 +692,7 @@ export default function ApiDocsPage() {
   return (
     <div className="min-h-screen bg-background">
       {/* Header */}
-      <header className="border-b">
-        <div className="container mx-auto px-3 sm:px-4 py-2 sm:py-4 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Link href="/" className="flex items-center gap-1.5 sm:gap-2 mr-auto">
-            <Mail className="h-5 w-5 sm:h-6 sm:w-6 text-primary" />
-            <h1 className="text-base sm:text-2xl font-bold whitespace-nowrap">WGTemporaryEmail</h1>
-          </Link>
-          <div className="flex items-center gap-1 sm:gap-2">
-            <LanguageSwitcher />
-            <ThemeToggle />
-          </div>
-          <nav className="flex items-center gap-3 sm:gap-4 order-3 w-full sm:w-auto justify-center sm:justify-end sm:order-none pt-1 sm:pt-0">
-            <Link href="/about" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.about")}
-            </Link>
-            <Link href="/privacy" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.privacy")}
-            </Link>
-            <Link href="/api" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.api")}
-            </Link>
-            <Link href="/" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.tempMailbox")}
-            </Link>
-<Link href="/short" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.shortMailbox")}
-            </Link>
-            <Link href="/mailbox" className="text-xs sm:text-sm text-muted-foreground hover:text-foreground whitespace-nowrap">
-              {t("nav.permanentMailbox")}
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
 
       <main className="container mx-auto px-4 py-8">
         <div className="max-w-4xl mx-auto space-y-6">
