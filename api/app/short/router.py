@@ -58,18 +58,23 @@ def _is_web_client(value: Optional[str]) -> bool:
 
 @router.get('/status', response_model=ShortStatusResponse)
 def short_status(db: Session = Depends(get_db)):
-    """What the page needs to show before a mailbox exists: the lifetime, and
-    the categories and suffixes that have a ready domain to create on."""
+    """What the page needs to show before a mailbox exists: the lifetime, the
+    categories and suffixes that have a ready domain to create on, and whether
+    the domains in no category have one."""
     try:
-        listed = categories.offered(db)
+        offered = categories.offered(db)
     except SQLAlchemyError as exc:
         # The page must still open before the module's migration (009) is
         # applied; creation then says what is missing.
         if not tallies.missing_table(exc):
             raise
         db.rollback()
-        listed = []
-    return ShortStatusResponse(address_lifetime_hours=lifetime_hours(), categories=listed)
+        offered = {'categories': [], 'uncategorized': False}
+    return ShortStatusResponse(
+        address_lifetime_hours=lifetime_hours(),
+        categories=offered['categories'],
+        uncategorized=offered['uncategorized'],
+    )
 
 
 @router.post('/addresses', response_model=ShortAddressResponse, dependencies=[Depends(create_rate_limit)])
@@ -81,20 +86,22 @@ def create_short_address(
 ):
     """Create a mailbox on a short domain. The queue picks the domain.
 
-    The request body carries nothing, or one of two ways to narrow the pick:
+    The request body carries nothing, or one of three ways to narrow the pick:
     `category` chooses among the ready domains of that category of
     `shortmail.categories`, `suffix` among the ready domains whose name ends
-    with it. Sending both, an unknown category, or ``domain`` or ``username``,
-    is a 422. Each domain is handed out at most
+    with it, and `uncategorized` (true) among the ready domains that belong
+    to no category. Giving more than one of them, an unknown category, or
+    `domain` or `username`, is a 422. Each domain is handed out at most
     ``shortmail.takes_per_domain_per_minute`` times per natural minute.
 
     **Responses:**
     - `429` with `Retry-After`: every ready domain in question has used its
       quota for this minute; retry at the next minute. Body
-      `{"detail": {"code": "quota_exhausted", "retry_after": N}}`
+      `{"detail": {"code": "quota_exhausted", "retry_after": N}}`, with the
+      `category` or `suffix` asked for, or `"uncategorized": true`
     - `503`: no domain is ready (none added, all disabled, or none passed the
-      MX check), or none of them is in the category or ends with the suffix.
-      Body `{"detail": {"code": "pool_empty", "retry_after": N}}
+      MX check), or none of them is in the category, ends with the suffix, or
+      is in no category. Body `{"detail": {"code": "pool_empty", "retry_after": N}}`
 
     **Admission** mirrors the regular creation routes, with the module's own
     switch ``shortmail.allow_api_creation``: a supplied `X-API-Key` must carry
@@ -119,7 +126,7 @@ def create_short_address(
         )
 
     # Admission first: the categories are told only to a caller that may create.
-    pick = categories.creation_filter(request.category, request.suffix)
+    pick = categories.creation_filter(request.category, request.suffix, request.uncategorized)
     address = mailboxes.create_mailbox(db, pick)
     return ShortAddressResponse(
         id=address.id,

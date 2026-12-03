@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import List, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_serializer
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer
 
 from app.schemas.email import EmailSummary
 
@@ -32,18 +32,22 @@ class ShortStatusResponse(BaseModel):
     """Public module status: only what the page needs to show."""
     address_lifetime_hours: int
     categories: List[ShortPublicCategory]
+    # A ready domain is in no category: the page may offer those too.
+    uncategorized: bool = False
 
 
 class ShortAddressCreate(BaseModel):
     """The queue picks the domain. A request may narrow the choice to the
-    domains of one ``category``, or to those whose name ends with one
-    ``suffix`` (one of the two), never to a single name by ``domain`` or to a
-    local part by ``username``."""
+    domains of one ``category``, to those whose name ends with one ``suffix``,
+    or to those in no category (``uncategorized``) -- one of the three, never
+    to a single name by ``domain`` or to a local part by ``username``."""
     # extra="forbid" is the "no choosing a domain" rule itself: sending
     # `domain` or `username` is a 422, not a silently ignored field.
     model_config = ConfigDict(extra='forbid')
     category: Optional[str] = Field(None, max_length=40)
     suffix: Optional[str] = Field(None, max_length=63)
+    # A real true or false only: "true" in quotes is not quietly taken for it.
+    uncategorized: Optional[StrictBool] = None
 
 
 class ShortAddressResponse(BaseModel):

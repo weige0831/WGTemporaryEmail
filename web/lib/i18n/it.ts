@@ -74,7 +74,7 @@ export const it: Partial<Dict> = {
     feature7T: "Caselle permanenti",
     feature7D: "Un indirizzo che resta: salva il suo token e accedi da qualsiasi dispositivo",
     feature8T: "Caselle a dominio corto",
-    feature8D: "Assegnate da un insieme di molti domini, scadono da sole",
+    feature8D: "Una casella su un dominio indipendente tutto suo, assegnata da un pool rotativo e che scade da sola",
     feature9T: "API e token",
     feature9D: "Token con permessi per progetto, una chiave API globale e un riferimento API con prove con un clic",
     feature10T: "Pannello di amministrazione in 16 lingue",

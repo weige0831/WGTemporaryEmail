@@ -74,7 +74,7 @@ export const de: Partial<Dict> = {
     feature7T: "Permanente Postfächer",
     feature7D: "Eine Adresse, die bleibt: Token aufbewahren und von jedem Gerät aus anmelden",
     feature8T: "Kurzdomain-Postfächer",
-    feature8D: "Aus einem Pool vieler Domains vergeben, laufen von selbst ab",
+    feature8D: "Ein Postfach auf einer eigenständigen, eigenen Domain, aus einem rotierenden Pool vergeben und von selbst ablaufend",
     feature9T: "API-Token",
     feature9D: "Projektbezogene Token, ein globaler API-Schlüssel und eine API-Referenz mit One-Click-Tests",
     feature10T: "Admin-Panel in 16 Sprachen",

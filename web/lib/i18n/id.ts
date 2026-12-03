@@ -74,7 +74,7 @@ export const id: Partial<Dict> = {
     feature7T: "Kotak surat permanen",
     feature7D: "Alamat yang tetap ada: simpan token-nya dan masuk dari perangkat mana pun",
     feature8T: "Kotak domain pendek",
-    feature8D: "Dibagikan dari pool berisi banyak domain, kedaluwarsa dengan sendirinya",
+    feature8D: "Kotak surat di domain mandiri sendiri, dibagikan dari pool yang bergilir dan kedaluwarsa dengan sendirinya",
     feature9T: "API dan token",
     feature9D: "Token dengan scope per proyek, kunci API global, dan referensi API dengan uji coba sekali klik",
     feature10T: "Panel admin dalam 16 bahasa",

@@ -234,8 +234,9 @@ export const api = {
 
 // ---------------------------------------------------------------------------
 // 短期域名临时邮箱模块（独立于上面的短效/长效邮箱）
-// The queue hands the domain out; a request may only narrow it to a category
-// or to a domain suffix (ShortChoice), never name one.
+// The queue hands the domain out; a request may only narrow it to a category,
+// to a domain suffix or to the domains in no category (ShortChoice), never
+// name one.
 // ---------------------------------------------------------------------------
 
 export interface ShortAddressResponse {
@@ -266,22 +267,27 @@ export interface ShortPublicCategory {
 export interface ShortStatus {
   address_lifetime_hours: number
   categories: ShortPublicCategory[]
+  /** A ready domain is in no category: the page may offer those too. */
+  uncategorized: boolean
 }
 
-/** One of the two, or neither for the whole pool. */
+/** One of the three, or none for the whole pool. */
 export interface ShortChoice {
   category?: string
   suffix?: string
+  uncategorized?: boolean
 }
 
 /** The queue's own refusals, from the `detail` object of a 429 / 503. For a
- * request with a choice, `category` or `suffix` says which one it was. */
+ * request with a choice, `category`, `suffix` or `uncategorized` says which
+ * one it was. */
 export interface ShortRefusal {
   code: 'quota_exhausted' | 'pool_empty'
   retry_after: number
   message: string
   category?: string
   suffix?: string
+  uncategorized?: boolean
 }
 
 /** Everything the shared inbox view needs from a mailbox API. */
@@ -344,8 +350,9 @@ export const shortApi: InboxApi & {
       // The bundled panel's marker, as on the regular creation calls.
       headers: { 'Content-Type': 'application/json', 'X-Web-Client': '1' },
       // Without a choice the queue picks from the whole pool; with one, from
-      // the ready domains of that category or ending with that suffix.
-      body: JSON.stringify({ category: choice.category, suffix: choice.suffix }),
+      // the ready domains of that category, ending with that suffix, or in no
+      // category.
+      body: JSON.stringify({ category: choice.category, suffix: choice.suffix, uncategorized: choice.uncategorized }),
     })
   },
 

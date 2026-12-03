@@ -74,7 +74,7 @@ export const fr: Partial<Dict> = {
     feature7T: "Boîtes permanentes",
     feature7D: "Une adresse qui reste : conservez son jeton et connectez-vous depuis n'importe quel appareil",
     feature8T: "Boîtes à domaine court",
-    feature8D: "Distribuées depuis un pool de nombreux domaines, elles expirent d'elles-mêmes",
+    feature8D: "Une boîte sur un domaine indépendant qui lui est propre, tirée d'un pool rotatif et expirant d'elle-même",
     feature9T: "API et jetons",
     feature9D: "Jetons à portée par projet, une clé d'API globale et une référence d'API avec tests en un clic",
     feature10T: "Panneau d'administration en 16 langues",

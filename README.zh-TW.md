@@ -181,12 +181,14 @@ docker compose down -v   # -v 會同時刪除所有郵件資料
 
 一個獨立的模組，用於管理大量網域（數千個）組成的網域池。它與上面的臨時信箱、長效信箱相互獨立：有自己的資料表、自己的設定（config.yaml 中的 `shortmail`，在自己的頁面上修改），其他端點不會列出或提供它。
 
+網域池裡的每個網域都是一個獨立的可註冊網域，它們的後綴都收錄在 Public Suffix List（PSL）裡。所以這裡的每個信箱都是獨立網域上的地址，而不是大家共用的同一個網域下的又一個地址。
+
 - 匯入後約 1 秒開始檢查，整批檢查完後一起進入網域池。
 - **網域**在 `/admin/short-domains` 新增，或用 `POST /api/v1/short/domains`（內容 `{"domains": ["a.com", "b.com"]}`，單次最多 5,000 個），需要帶 `short.domains.manage` 權限的權杖。
-- **分類**：`shortmail.categories` 依網域後綴為網域分組：網域以某個分類的任一後綴結尾就歸入該分類（必須在點的邊界上，名稱中間恰好含有相同的字母不算），同時符合多個分類時以清單中靠前的為準。`/admin/short-domains` 的清單可以按分類、單一後綴、狀態或網域名稱的一部分搜尋來篩選，也可以從某一列只看那一個網域。建立信箱時同樣可以限定範圍：`POST /api/v1/short/addresses` 的請求內容可帶 `category` 或 `suffix`（二選一）。儲存後立即生效，不需要遷移。使用者頁面 `/short` 提供同樣的選擇：列出目前有可用網域的分類和後綴（來自 `GET /api/v1/short/status`），或者隨機。
+- **分類**：`shortmail.categories` 依網域後綴為網域分組：網域以某個分類的任一後綴結尾就歸入該分類（必須在點的邊界上，名稱中間恰好含有相同的字母不算），同時符合多個分類時以清單中靠前的為準。`/admin/short-domains` 的清單可以按分類、單一後綴、狀態或網域名稱的一部分搜尋來篩選，也可以從某一列只看那一個網域。建立信箱時同樣可以限定範圍：`POST /api/v1/short/addresses` 的請求內容可帶 `category`、`suffix` 或 `uncategorized`（三選一）。儲存後立即生效，不需要遷移。使用者頁面 `/short` 提供同樣的選擇：列出目前有可用網域的分類和後綴、未分類的網域（來自 `GET /api/v1/short/status`），或者隨機。
 - **MX 檢查**：每個網域每 `shortmail.mx_check_minutes`（預設 480 分鐘）檢查一次，只有所有 MX 記錄都指向本機（`server.hostname`）時才會被使用。檢查本身會操作開關：記錄不再指向本機的網域被停用，之後至少每 30 分鐘複查一次；記錄恢復後自動啟用。手動停用的網域不會被檢查自動重新啟用。
   - 網域失效只會在下一次檢查時被發現，所以這個間隔就是失效網域最長還會被使用的時間：預設最長 8 小時。
-- **建立信箱**：`POST /api/v1/short/addresses` 或頁面 `/short`。內容可以為空，也可以帶 `category` 或 `suffix`（見「分類」）來限定範圍：佇列取出最久未使用的網域，每個網域每分鐘最多被分配 `shortmail.takes_per_domain_per_minute` 次。本分鐘額度用完時回傳 `429` 並帶 `Retry-After`；沒有可用網域時回傳 `503`。准入規則與常規建立端點一致，使用模組自己的開關 `shortmail.allow_api_creation`。
+- **建立信箱**：`POST /api/v1/short/addresses` 或頁面 `/short`。內容可以為空，也可以帶 `category`、`suffix`（見「分類」）或 `uncategorized`（`true`：未分類的網域）三者之一來限定範圍：佇列取出最久未使用的網域，每個網域每分鐘最多被分配 `shortmail.takes_per_domain_per_minute` 次。本分鐘額度用完時回傳 `429` 並帶 `Retry-After`；沒有可用網域時回傳 `503`。准入規則與常規建立端點一致，使用模組自己的開關 `shortmail.allow_api_creation`。
 - **讀取郵件**：`GET /api/v1/short/{token}/emails`、`GET /api/v1/short/{token}/emails/{id}`（還有 `/raw` 和 `/attachments/{id}`）、`GET /api/v1/short/{token}/info`、`DELETE /api/v1/short/{token}`。回應的結構與常規信箱端點相同。
 - 信箱在 `shortmail.address_lifetime_hours`（預設 12 小時）後過期，並連同郵件一起刪除。
 - **統計**：儀表板把這些信箱和郵件與其他信箱一樣統計。它們的儲存有獨立的上限（`shortmail.max_storage_mb`，預設 50 GB）。

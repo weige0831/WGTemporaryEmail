@@ -270,6 +270,8 @@ shortmail:
       suffixes: [us.ci, cc.cd, ccwu.cc, ddns.ge, kz.ci, xyz.cide5.net, de5.net]
     - name: Dynu
       suffixes: [accesscam.org, camdvr.org, ddnsgeek.com, freeddns.org, gleeze.com, kozow.com, ooguy.com]
+    - name: dynv6
+      suffixes: [dynv6.net]
 
 # 维护模式：开启后前台页面和 API 对访客都返回“服务维护中，暂不可用”（HTTP 503）。
 # 后台、健康检查照常可用，邮件照常接收。也可以在后台“设置”页开关，立即生效。

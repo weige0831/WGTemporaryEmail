@@ -74,7 +74,7 @@ export const zhCN: Partial<Dict> = {
     feature7T: "长效邮箱",
     feature7D: "地址长期保留，保存好令牌即可在任何设备上登录",
     feature8T: "短期域名邮箱",
-    feature8D: "从域名池中自动分配，到期自动失效",
+    feature8D: "每次都分到一个独立域名上的邮箱，从轮换的域名池里分配，到期自动失效",
     feature9T: "API 与令牌",
     feature9D: "按项目划分的令牌、全局 API 密钥，以及支持一键测试的在线 API 文档",
     feature10T: "16 语言管理面板",

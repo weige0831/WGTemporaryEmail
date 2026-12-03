@@ -74,7 +74,7 @@ export const vi: Partial<Dict> = {
     feature7T: "Hộp thư vĩnh viễn",
     feature7D: "Địa chỉ luôn được giữ: lưu token của nó và đăng nhập từ mọi thiết bị",
     feature8T: "Hộp thư tên miền ngắn",
-    feature8D: "Được cấp từ một bể gồm nhiều tên miền, tự hết hạn",
+    feature8D: "Hộp thư trên một tên miền độc lập riêng, cấp từ vùng luân phiên và tự hết hạn",
     feature9T: "API và token",
     feature9D: "Token theo phạm vi cho từng dự án, một khóa API toàn cục và tài liệu tham chiếu API có thử một chạm",
     feature10T: "Bảng quản trị 16 ngôn ngữ",

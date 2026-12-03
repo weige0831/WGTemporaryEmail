@@ -74,7 +74,7 @@ export const pt: Partial<Dict> = {
     feature7T: "Caixas permanentes",
     feature7D: "Um endereço que fica: guarde o token dele e entre de qualquer dispositivo",
     feature8T: "Caixas de domínio curto",
-    feature8D: "Entregues a partir de um conjunto de muitos domínios, expiram por si",
+    feature8D: "Uma caixa num domínio independente próprio, entregue de um pool rotativo e que expira por si",
     feature9T: "API e tokens",
     feature9D: "Tokens com escopo por projeto, uma chave de API global e uma referência de API com testes de um clique",
     feature10T: "Painel administrativo em 16 idiomas",

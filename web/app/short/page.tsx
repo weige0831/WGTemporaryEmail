@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
 import {
-  Mail, Copy, CheckCircle2, KeyRound, Clock, Plus, Trash2, AlertTriangle,
+  Mail, Copy, CheckCircle2, KeyRound, Clock, Plus, Trash2, AlertTriangle, Globe,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,6 +16,7 @@ import {
   getShortAddressInfo,
   shortApi,
   type ShortAddressResponse,
+  type ShortChoice,
   type ShortPublicCategory,
 } from "@/lib/api"
 import { copyToClipboard } from "@/lib/utils"
@@ -46,9 +47,12 @@ export default function ShortMailboxPage() {
   const [session, setSession] = useState<Session | null>(null)
   const [lifetimeHours, setLifetimeHours] = useState(12)
   // What /status offers for the next mailbox: only the categories, and the
-  // suffixes in them, that have a ready domain.
+  // suffixes in them, that have a ready domain; and whether the domains in
+  // no category have one.
   const [choices, setChoices] = useState<ShortPublicCategory[]>([])
-  // The select's value: "" for the whole pool, "c:<category>" or "s:<suffix>".
+  const [outside, setOutside] = useState(false)
+  // The select's value: "" for the whole pool, "c:<category>", "s:<suffix>"
+  // or "u:" for the domains in no category.
   const [pick, setPick] = useState("")
   const [webHostname, setWebHostname] = useState("")
   const [busy, setBusy] = useState(false)
@@ -68,6 +72,7 @@ export default function ShortMailboxPage() {
       const status = await shortApi.getStatus()
       setLifetimeHours(status.address_lifetime_hours)
       setChoices(status.categories || [])
+      setOutside(Boolean(status.uncategorized))
     } catch {
       // 显示默认有效期；下拉框不出现
     }
@@ -117,16 +122,23 @@ export default function ShortMailboxPage() {
     return () => clearInterval(timer)
   }, [session])
 
-  // The select's value is the request's choice: a category, a suffix, or
-  // neither for the whole pool.
-  const choiceOf = (value: string) =>
-    value.startsWith("c:") ? { category: value.slice(2) } : value.startsWith("s:") ? { suffix: value.slice(2) } : {}
-  // A choice that is not offered any more (its last domain went away) falls
-  // back to the whole pool.
-  const currentPick =
-    pick && choices.some((item) => `c:${item.name}` === pick || item.suffixes.some((suffix) => `s:${suffix}` === pick))
-      ? pick
-      : ""
+  // The select's value is the request's choice: a category, a suffix, the
+  // domains in no category, or none of them for the whole pool.
+  const choiceOf = (value: string): ShortChoice =>
+    value === "u:"
+      ? { uncategorized: true }
+      : value.startsWith("c:")
+        ? { category: value.slice(2) }
+        : value.startsWith("s:")
+          ? { suffix: value.slice(2) }
+          : {}
+  // A choice that is not offered any more (its last ready domain went away)
+  // falls back to the whole pool.
+  const offered = (value: string) =>
+    value === "u:"
+      ? outside
+      : choices.some((item) => `c:${item.name}` === value || item.suffixes.some((suffix) => `s:${suffix}` === value))
+  const currentPick = pick && offered(pick) ? pick : ""
 
   const handleCreate = async () => {
     setError("")
@@ -144,19 +156,28 @@ export default function ShortMailboxPage() {
     } catch (e: any) {
       // The queue explains itself: how long to wait, or that no domain is
       // ready; of a choice it also says which category or suffix.
-      const target = e.refusal?.category
-        ? t("short.pickCategoryTarget", { name: e.refusal.category })
-        : e.refusal?.suffix
-      if (e.refusal?.code === "quota_exhausted") {
+      const refusal = e.refusal
+      const target = refusal?.category
+        ? t("short.pickCategoryTarget", { name: refusal.category })
+        : refusal?.suffix
+      if (refusal?.code === "quota_exhausted") {
         setError(
-          target
-            ? t("short.pickQuotaExhausted", { target, sec: e.refusal.retry_after })
-            : t("short.quotaExhausted", { sec: e.refusal.retry_after }),
+          refusal.uncategorized
+            ? t("short.pickUncategorizedQuotaExhausted", { sec: refusal.retry_after })
+            : target
+              ? t("short.pickQuotaExhausted", { target, sec: refusal.retry_after })
+              : t("short.quotaExhausted", { sec: refusal.retry_after }),
         )
-      } else if (e.refusal?.code === "pool_empty") {
-        setError(target ? t("short.pickPoolEmpty", { target }) : t("short.poolEmpty"))
+      } else if (refusal?.code === "pool_empty") {
+        setError(
+          refusal.uncategorized
+            ? t("short.pickUncategorizedPoolEmpty")
+            : target
+              ? t("short.pickPoolEmpty", { target })
+              : t("short.poolEmpty"),
+        )
         // What was chosen may be gone: offer what there is now.
-        if (target) void loadStatus()
+        if (target || refusal.uncategorized) void loadStatus()
       } else if (e.status === 403) {
         setError(t("short.creationDisabled"))
       } else if (e.status === 429) {
@@ -205,8 +226,9 @@ export default function ShortMailboxPage() {
   }
 
   // Shown when there is something to choose: the categories /status lists,
-  // each with its suffixes. "New mailbox" follows the same choice.
-  const pickSelect = choices.length > 0 && (
+  // each with its suffixes, then the domains in no category. "New mailbox"
+  // follows the same choice.
+  const pickSelect = (choices.length > 0 || outside) && (
     <div className="space-y-1">
       <label className="text-sm font-medium">{t("short.pickLabel")}</label>
       <select
@@ -227,6 +249,7 @@ export default function ShortMailboxPage() {
             ))}
           </optgroup>
         ))}
+        {outside && <option value="u:">{t("short.pickUncategorized")}</option>}
       </select>
     </div>
   )
@@ -335,9 +358,28 @@ export default function ShortMailboxPage() {
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     {t("short.tokenNote")}
                   </p>
-                  {choices.length > 0 && (
+                  {(choices.length > 0 || outside) && (
                     <p className="text-xs text-muted-foreground">{t("short.pickHint")}</p>
                   )}
+                </CardContent>
+              </Card>
+
+              {/* What is different about these mailboxes: each is an address on
+                  a domain of its own. */}
+              <Card>
+                <CardHeader className="pb-3">
+                  <CardTitle className="text-base flex items-center gap-2">
+                    <Globe className="h-4 w-4 text-primary" />
+                    {t("short.introTitle")}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  <p>{t("short.introLead")}</p>
+                  <ul className="list-disc pl-5 space-y-2 text-muted-foreground">
+                    <li>{t("short.introQueue")}</li>
+                    <li>{t("short.lifetimeNote", { hours: lifetimeHours })}</li>
+                    <li>{t("short.tokenNote")}</li>
+                  </ul>
                 </CardContent>
               </Card>
 

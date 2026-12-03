@@ -74,7 +74,7 @@ export const ko: Partial<Dict> = {
     feature7T: "영구 메일함",
     feature7D: "주소가 계속 유지됩니다. 토큰을 저장해 두면 어느 기기에서든 로그인할 수 있습니다",
     feature8T: "단기 도메인 메일함",
-    feature8D: "여러 도메인 풀에서 자동으로 할당되며 기한이 지나면 자동으로 만료됩니다",
+    feature8D: "순환하는 풀에서 독립된 도메인을 배정받으며, 기한이 지나면 자동으로 만료됩니다",
     feature9T: "API와 토큰",
     feature9D: "프로젝트별 범위 토큰, 전역 API 키, 원클릭 테스트가 가능한 API 참조 문서",
     feature10T: "16개 언어 관리 패널",

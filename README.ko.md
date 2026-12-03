@@ -181,12 +181,14 @@ docker compose down -v   # -v는 모든 메일 데이터도 삭제
 
 수많은 도메인(수천 개)을 풀로 관리하는 별도의 모듈입니다. 위의 임시·영구 메일함과 독립적이며, 자체 테이블과 자체 설정(config.yaml의 `shortmail`, 전용 페이지에서 편집)을 갖고, 다른 엔드포인트는 이 모듈을 나열하거나 제공하지 않습니다.
 
+풀의 각 도메인은 저마다 독립된 등록 가능 도메인이며, 그 접미사는 Public Suffix List(PSL)에 등재되어 있습니다. 따라서 여기서 만든 메일함은 모두 독립된 도메인 위의 주소이지, 모든 사용자가 함께 쓰는 도메인 위의 또 하나의 주소가 아닙니다.
+
 - 가져오기는 등록 약 1초 후 검사되며, 검사가 끝난 배치 전체가 함께 풀에 들어갑니다.
 - **도메인**은 `/admin/short-domains`에서 추가하거나, `short.domains.manage` 범위의 토큰으로 `POST /api/v1/short/domains`(본문 `{"domains": ["a.com", "b.com"]}`, 한 번에 최대 5,000개)로 추가합니다.
-- **분류**: `shortmail.categories`가 접미사별로 도메인을 묶습니다. 도메인 이름이 분류의 접미사 중 하나로 끝나면(점 경계에서만. 이름 중간에 같은 글자가 있어도 해당하지 않음) 해당 분류에 속하며, 여러 곳에 해당하면 목록에서 앞쪽 분류가 우선합니다. `/admin/short-domains`의 목록은 분류, 접미사 하나, 상태, 이름 일부 검색으로 좁힐 수 있고, 한 행에서 그 도메인만 표시할 수도 있습니다. 메일함 생성 시에도 같은 방식으로 범위를 정할 수 있습니다. `POST /api/v1/short/addresses`의 본문에는 `category` 또는 `suffix` 중 하나를 넣습니다. 저장하면 즉시 적용되며 마이그레이션은 필요하지 않습니다.사용자 페이지 `/short`에서도 같은 선택을 할 수 있습니다. 사용 가능한 도메인이 있는 분류와 접미사(`GET /api/v1/short/status`) 또는 무작위입니다.
+- **분류**: `shortmail.categories`가 접미사별로 도메인을 묶습니다. 도메인 이름이 분류의 접미사 중 하나로 끝나면(점 경계에서만. 이름 중간에 같은 글자가 있어도 해당하지 않음) 해당 분류에 속하며, 여러 곳에 해당하면 목록에서 앞쪽 분류가 우선합니다. `/admin/short-domains`의 목록은 분류, 접미사 하나, 상태, 이름 일부 검색으로 좁힐 수 있고, 한 행에서 그 도메인만 표시할 수도 있습니다. 메일함 생성 시에도 같은 방식으로 범위를 정할 수 있습니다. `POST /api/v1/short/addresses`의 본문에는 `category`, `suffix`, `uncategorized` 중 하나를 넣습니다. 저장하면 즉시 적용되며 마이그레이션은 필요하지 않습니다.사용자 페이지 `/short`에서도 같은 선택을 할 수 있습니다. 사용 가능한 도메인이 있는 분류와 접미사, 분류 없는 도메인(`GET /api/v1/short/status`) 또는 무작위입니다.
 - **MX 검사**: 각 도메인은 `shortmail.mx_check_minutes`(기본 480분)마다 검사되며, MX 레코드가 모두 이 서버를 가리키는 동안만 사용됩니다(`server.hostname`). 검사가 스위치를 직접 움직입니다. 레코드가 이 서버를 가리키지 않게 된 도메인은 중지되고 이후 최소 30분마다 다시 확인되며, 다시 가리키면 자동으로 복구됩니다. 직접 중지한 도메인은 검사로 자동 복구되지 않습니다.
   - 잘못된 도메인은 다음 검사 때 발견되므로, 이 간격이 잘못된 도메인이 계속 사용될 수 있는 최대 시간입니다. 기본값에서는 최대 8시간입니다.
-- **메일함 생성**: `POST /api/v1/short/addresses` 또는 페이지 `/short`. 본문은 비워 두거나, 범위를 좁히는 `category`나 `suffix`(「분류」 참조)를 넣습니다. 큐가 가장 오래 사용하지 않은 도메인을 고르고, 각 도메인은 매분 `shortmail.takes_per_domain_per_minute`회까지만 할당됩니다. 이 분의 할당을 다 쓰면 `Retry-After`가 담긴 `429`, 준비된 도메인이 없으면 `503`이 반환됩니다. 허용 규칙은 일반 생성 경로와 같고, 모듈 자체 스위치 `shortmail.allow_api_creation`을 따릅니다.
+- **메일함 생성**: `POST /api/v1/short/addresses` 또는 페이지 `/short`. 본문은 비워 두거나, 범위를 좁히는 `category`, `suffix`(「분류」 참조), `uncategorized`(`true`: 분류 없는 도메인) 중 하나를 넣습니다. 큐가 가장 오래 사용하지 않은 도메인을 고르고, 각 도메인은 매분 `shortmail.takes_per_domain_per_minute`회까지만 할당됩니다. 이 분의 할당을 다 쓰면 `Retry-After`가 담긴 `429`, 준비된 도메인이 없으면 `503`이 반환됩니다. 허용 규칙은 일반 생성 경로와 같고, 모듈 자체 스위치 `shortmail.allow_api_creation`을 따릅니다.
 - **메일 읽기**: `GET /api/v1/short/{token}/emails`, `GET /api/v1/short/{token}/emails/{id}`(`/raw`와 `/attachments/{id}`도 있음), `GET /api/v1/short/{token}/info`, `DELETE /api/v1/short/{token}`. 응답 형태는 일반 메일함 엔드포인트와 같습니다.
 - 메일함은 `shortmail.address_lifetime_hours`(기본 12)가 지나면 만료되어 메일과 함께 삭제됩니다.
 - **통계**: 대시보드는 이 메일함과 메일을 다른 것과 똑같이 집계합니다. 저장 공간에는 별도의 상한이 있습니다(`shortmail.max_storage_mb`, 기본 50 GB).

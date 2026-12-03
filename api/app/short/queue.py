@@ -11,12 +11,13 @@ current minute is already exhausted. That keeps a client retrying in a tight
 loop from turning every 429 into a database scan, and bounds the staleness
 after new domains become ready.
 
-A creation request may narrow the choice to one category or to domains ending
-with one suffix. The pick and the quota are the same then, among the ready
-domains that match; a refusal is remembered per request kind, since one
-category can be used up while the rest of the pool is not. A refusal says
-which category or suffix it was about (``category`` or ``suffix`` in the
-detail), so a page can name it.
+A creation request may narrow the choice to one category, to domains ending
+with one suffix, or to the domains in no category. The pick and the quota are
+the same then, among the ready domains that match; a refusal is remembered
+per request kind, since one category can be used up while the rest of the
+pool is not. A refusal says which category, suffix or domains in no category
+it was about (``category``, ``suffix`` or ``uncategorized`` in the detail), so
+a page can name it.
 """
 
 import threading
@@ -53,6 +54,8 @@ def _ending(scope: dict) -> str:
         return f' in the category "{scope["category"]}"'
     if 'suffix' in scope:
         return f' ending with "{scope["suffix"]}"'
+    if scope.get('uncategorized'):
+        return ' that is in no category'
     return ''
 
 
@@ -135,9 +138,10 @@ def take_domain(
     """Take one domain out of the queue and charge it against its quota.
 
     With ``condition`` the domain comes from the ready domains that satisfy it
-    (one category, or domains ending with one suffix); ``key`` then tells this
-    kind of request from another, and ``scope`` names that category or suffix
-    in the message of a refusal.
+    (one category, domains ending with one suffix, or the domains in no
+    category); ``key`` then tells this kind of request from another, and
+    ``scope`` names that category, suffix or set of domains in the message of
+    a refusal.
 
     The row stays locked until the caller commits, so the mailbox insert and
     the quota update succeed or fail together. Raises 429 when every ready

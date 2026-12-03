@@ -534,6 +534,7 @@ class TestCategories:
         ("k.accesscam.org", "Dynu"), ("l.camdvr.org", "Dynu"), ("m.ddnsgeek.com", "Dynu"),
         ("n.freeddns.org", "Dynu"), ("o.gleeze.com", "Dynu"), ("p.kozow.com", "Dynu"),
         ("q.ooguy.com", "Dynu"),
+        ("r.dynv6.net", "dynv6"),
         ("plain.example", None),
     )
 
@@ -570,12 +571,13 @@ class TestCategories:
         assert classify("x.us.ci.ipv64.net") == "ipv64"     # ends with ipv64.net, not with us.ci
         assert classify("cide5.net") is None                # de5.net, but "ci" is not a dot
         assert classify("deep.ddnsgeek.com") == "Dynu"      # ddnsgeek.com, not ddns.ge
+        assert classify("a.dynv6.net") == "dynv6" and classify("dynv6.net") == "dynv6"
         assert classify("A.IPV64.NET") == "ipv64"
         assert classify("") is None
 
     def test_every_row_says_its_category(self, client, db_session):
         self._pool(db_session)
-        rows = {row["domain"]: row["category"] for row in self._listing(client)["items"]}
+        rows = {row["domain"]: row["category"] for row in self._listing(client, per_page=100)["items"]}
         assert rows["a.ipv64.net"] == "ipv64" and rows["i.xyz.cide5.net"] == "dnshe"
         assert rows["plain.example"] is None and rows["x.us.ci.ipv64.net"] == "ipv64"
         # Switching a domain on answers with the same shape.
@@ -586,7 +588,7 @@ class TestCategories:
     def test_the_list_filters_by_category_and_by_suffix(self, client, db_session):
         self._pool(db_session)
         listing, names = partial(self._listing, client), self._names
-        assert listing()["total"] == 20
+        assert listing()["total"] == 21
         assert names(listing(category="ipv64")) == [
             "a.ipv64.net", "b.home64.de", "c.ipv64.de", "off.ipv64.net", "x.us.ci.ipv64.net",
         ]
@@ -597,6 +599,7 @@ class TestCategories:
             "k.accesscam.org", "l.camdvr.org", "m.ddnsgeek.com", "n.freeddns.org", "o.gleeze.com",
             "p.kozow.com", "q.ooguy.com",
         ]
+        assert names(listing(category="dynv6")) == ["r.dynv6.net"]
         # The letters of another category's suffix, in the middle: not that one.
         assert listing(category="dnshe", suffix="ddnsgeek.com")["total"] == 0
         assert names(listing(uncategorized="true")) == ["plain.example"]
@@ -640,9 +643,9 @@ class TestCategories:
     def test_stats_count_every_category_and_suffix(self, client, db_session):
         self._pool(db_session)
         body = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
-        assert body["domains_total"] == 20 and body["uncategorized"] == 1
-        assert [c["name"] for c in body["categories"]] == ["ipv64", "dnshe", "Dynu"]
-        ipv64, dnshe, dynu = body["categories"]
+        assert body["domains_total"] == 21 and body["uncategorized"] == 1
+        assert [c["name"] for c in body["categories"]] == ["ipv64", "dnshe", "Dynu", "dynv6"]
+        ipv64, dnshe, dynu, dynv6 = body["categories"]
         assert (ipv64["total"], ipv64["ready"]) == (5, 4)      # off.ipv64.net is switched off
         assert ipv64["suffixes"] == ["ipv64.net", "home64.de", "ipv64.de"]
         assert ipv64["suffix_counts"] == [
@@ -656,6 +659,8 @@ class TestCategories:
         assert (dynu["total"], dynu["ready"]) == (7, 7)
         assert dynu["suffixes"] == DEFAULT_SHORT_CATEGORIES[2]["suffixes"]
         assert [s["total"] for s in dynu["suffix_counts"]] == [1] * 7
+        assert (dynv6["total"], dynv6["ready"]) == (1, 1)
+        assert dynv6["suffixes"] == DEFAULT_SHORT_CATEGORIES[3]["suffixes"]
 
     def test_the_token_api_filters_the_same_way(self, client, db_session):
         self._pool(db_session)
@@ -761,8 +766,9 @@ class TestCategories:
 
 
 class TestNarrowedCreation:
-    """A creation request may ask for one category, or for domains ending in
-    one suffix; the queue and the quota work the same within that part."""
+    """A creation request may ask for one category, for domains ending in one
+    suffix, or for the domains in no category; the queue and the quota work
+    the same within that part."""
 
     NAMES = ("a.ipv64.net", "b.ipv64.net", "c.home64.de", "d.us.ci", "plain.example")
 
@@ -816,7 +822,7 @@ class TestNarrowedCreation:
         unknown = self._create(client, category="nope")
         assert unknown.status_code == 422
         # The names that exist are told: a caller has no other way to learn them.
-        assert "Categories: ipv64, dnshe, Dynu" in unknown.text
+        assert "Categories: ipv64, dnshe, Dynu, dynv6" in unknown.text
         for bad in ("*", "a b", "x" * 64, "us.ci/", "."):
             assert self._create(client, suffix=bad).status_code == 422, bad
         # A name is still not given, only asked for by its ending.
@@ -846,6 +852,63 @@ class TestNarrowedCreation:
         assert res.json()["detail"]["suffix"] == "nothing.test" and "category" not in res.json()["detail"]
         # That says nothing about the rest of the pool.
         assert self._create(client).status_code == 200
+
+    def test_uncategorized_picks_the_domains_in_no_category(self, client, db_session):
+        self._pool(db_session)                 # plain.example is the one domain in no category
+        two = [self._create(client, uncategorized=True) for _ in range(2)]
+        assert [r.json()["domain"] for r in two] == ["plain.example"] * 2
+        assert all(r.json()["category"] is None for r in two)
+        third = self._create(client, uncategorized=True)
+        assert third.status_code == 429 and 1 <= int(third.headers["Retry-After"]) <= 60
+        assert third.json()["detail"] == {
+            "code": "quota_exhausted", "retry_after": int(third.headers["Retry-After"]),
+            "message": "Every short domain that is in no category has used its quota for this minute; "
+                       "retry at the next minute",
+            "uncategorized": True,
+        }
+        # Remembered for that request alone, without asking the database; the
+        # rest of the pool is as before.
+        with _queries_on(db_session, "short_domains") as statements:
+            assert self._create(client, uncategorized=True).status_code == 429
+        assert not [s for s in statements if "short_domains" in s]
+        assert self._create(client, category="ipv64").status_code == 200
+        assert self._create(client).status_code == 200
+
+    def test_uncategorized_is_given_alone_and_as_a_boolean(self, client, db_session):
+        self._pool(db_session)
+        for body in (
+            {"uncategorized": True, "category": "ipv64"}, {"uncategorized": True, "suffix": "ipv64.net"},
+            {"uncategorized": "true"}, {"uncategorized": 1},
+        ):
+            res = self._create(client, **body)
+            assert res.status_code == 422, (body, res.status_code)
+        # False is no narrowing at all.
+        assert self._create(client, uncategorized=False).status_code == 200
+        assert len(self._used(db_session)) == 1
+
+    def test_no_ready_domain_in_no_category_is_503(self, client, db_session):
+        self._pool(db_session)
+        db_session.query(ShortDomain).filter(ShortDomain.domain == "plain.example").update(
+            {"enabled": False}, synchronize_session=False
+        )
+        db_session.commit()
+        res = self._create(client, uncategorized=True)
+        assert res.status_code == 503
+        assert res.json()["detail"] == {
+            "code": "pool_empty", "retry_after": int(res.headers["Retry-After"]),
+            "message": "No short domain that is in no category is ready: none has been added, all are disabled, "
+                       "or none passed the MX check",
+            "uncategorized": True,
+        }
+        # That says nothing about the rest of the pool.
+        assert self._create(client).status_code == 200
+
+    def test_with_no_category_every_domain_is_in_none(self, client, db_session, monkeypatch):
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [])
+        self._pool(db_session)
+        # Five domains, two mailboxes each per minute: that is the whole pool.
+        assert [self._create(client, uncategorized=True).status_code for _ in range(10)] == [200] * 10
+        assert self._create(client, uncategorized=True).status_code == 429
 
     def test_a_refusal_is_remembered_per_request_kind(self, client, db_session):
         self._pool(db_session)
@@ -1306,12 +1369,13 @@ class TestMailAccess:
     def test_status_is_public_and_says_nothing_before_there_is_a_pool(self, client):
         res = client.get("/api/v1/short/status")
         assert res.status_code == 200
-        assert res.json() == {"address_lifetime_hours": 12, "categories": []}
+        assert res.json() == {"address_lifetime_hours": 12, "categories": [], "uncategorized": False}
 
 
 class TestStatusOffersWhatCanBeUsed:
     """GET /api/v1/short/status lists the categories and suffixes with a ready
-    domain, and nothing else about the pool."""
+    domain, says whether the domains in no category have one, and nothing else
+    about the pool."""
 
     def _status(self, client):
         res = client.get("/api/v1/short/status")
@@ -1324,30 +1388,49 @@ class TestStatusOffersWhatCanBeUsed:
         # Nothing a mailbox can be created on: left out, with the counts.
         _domain(db_session, "d.ipv64.de", enabled=False)
         _domain(db_session, "e.cc.cd", mx_ok=False)
+        # In no category: one ready, one not.
         _domain(db_session, "f.example")
+        _domain(db_session, "g.example", enabled=False)
         assert self._status(client) == {
             "address_lifetime_hours": 12,
             "categories": [
                 {"name": "ipv64", "suffixes": ["ipv64.net", "home64.de"]},
                 {"name": "dnshe", "suffixes": ["us.ci"]},
             ],
+            "uncategorized": True,
         }
 
     def test_a_category_without_ready_domains_is_left_out(self, client, db_session):
         _domain(db_session, "one.example")
-        assert self._status(client)["categories"] == []
+        assert self._status(client) == {"address_lifetime_hours": 12, "categories": [], "uncategorized": True}
+
+    def test_domains_in_no_category_are_offered_while_one_is_ready(self, client, db_session, monkeypatch):
+        _domain(db_session, "a.example", enabled=False)
+        _domain(db_session, "b.example", mx_ok=False)
+        status = self._status(client)
+        assert status["categories"] == [] and status["uncategorized"] is False
+        _domain(db_session, "c.example")
+        categories.forget_offered()
+        assert self._status(client)["uncategorized"] is True
+        # With no category at all every domain is in none, which is the whole
+        # pool: not a choice of its own.
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [])
+        assert self._status(client) == {"address_lifetime_hours": 12, "categories": [], "uncategorized": False}
 
     def test_the_list_is_counted_once_every_few_seconds(self, client, db_session, monkeypatch):
         _domain(db_session, "a.ipv64.net")
+        _domain(db_session, "b.example")
         with _queries_on(db_session, "short_domains") as statements:
             self._status(client)
-        assert [s for s in statements if "short_domains" in s]
+        # However many categories there are: one pass over the pool.
+        assert len([s for s in statements if "short_domains" in s]) == 1
 
         # Every page load asks for it: the same answer without the database.
         with _queries_on(db_session, "short_domains") as statements:
             again = self._status(client)
         assert not [s for s in statements if "short_domains" in s]
         assert again["categories"] == [{"name": "ipv64", "suffixes": ["ipv64.net"]}]
+        assert again["uncategorized"] is True
 
         # It follows the pool and the categories, a little later.
         _domain(db_session, "b.home64.de")
@@ -1372,7 +1455,7 @@ class TestStatusOffersWhatCanBeUsed:
             raise OperationalError("SELECT ... FROM short_domains", {}, "no such table: short_domains")
 
         monkeypatch.setattr(categories, "offered", missing)
-        assert self._status(client) == {"address_lifetime_hours": 12, "categories": []}
+        assert self._status(client) == {"address_lifetime_hours": 12, "categories": [], "uncategorized": False}
 
 
 class TestAdminMailboxLookup:

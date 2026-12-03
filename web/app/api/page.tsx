@@ -185,13 +185,14 @@ const USER_ENDPOINTS: Endpoint[] = [
     method: "POST",
     path: "/api/v1/short/addresses",
     descKey: "api.descShortCreate",
-    // The body takes nothing, or one of category / suffix: the queue picks
-    // among the ready domains that match.
+    // The body takes nothing, or one of category / suffix / uncategorized: the
+    // queue picks among the ready domains that match.
     destructive: true,
     params: [
       { name: "X-API-Key", type: "header", placeholder: "optional (temp.create)" },
       { name: "category", type: "body", placeholder: "optional: a category, e.g. ipv64" },
       { name: "suffix", type: "body", placeholder: "optional: a domain suffix, e.g. home64.de" },
+      { name: "uncategorized", type: "body", placeholder: "optional: true, for the domains in no category" },
     ],
     curl: 'curl -X POST "BASE/api/v1/short/addresses"',
   },
@@ -512,7 +513,8 @@ export default function ApiDocsPage() {
       if (!v) continue
       if (f.name === "domains") {
         body[f.name] = v.split(",").map((s) => s.trim()).filter(Boolean)
-      } else if (f.name === "allow_custom_usernames") {
+      } else if (f.name === "allow_custom_usernames" || f.name === "uncategorized") {
+        // Sent as a boolean, the only form the API takes.
         body[f.name] = v === "true"
       } else if (f.name === "address_lifetime_hours" || f.name === "max_storage_mb") {
         const n = Number(v)

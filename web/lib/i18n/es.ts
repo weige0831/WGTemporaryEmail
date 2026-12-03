@@ -74,7 +74,7 @@ export const es: Partial<Dict> = {
     feature7T: "Buzones permanentes",
     feature7D: "Una dirección que permanece: guarda su token y entra desde cualquier dispositivo",
     feature8T: "Buzones de dominio corto",
-    feature8D: "Se entregan desde un conjunto de muchos dominios y caducan solas",
+    feature8D: "Un buzón en un dominio independiente propio, entregado desde un grupo rotativo y que caduca solo",
     feature9T: "API y tokens",
     feature9D: "Tokens con permisos por proyecto, una clave de API global y una referencia de API con pruebas de un clic",
     feature10T: "Panel de administración en 16 idiomas",

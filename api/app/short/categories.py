@@ -208,21 +208,31 @@ def filters(
 
 
 def creation_filter(
-    category: Optional[str], suffix: Optional[str], cats: Optional[List[dict]] = None,
+    category: Optional[str], suffix: Optional[str], uncategorized: bool = False,
+    cats: Optional[List[dict]] = None,
 ) -> Tuple[list, str, dict]:
     """What a creation request asks the queue to pick from: a list of SQL
     conditions, a key that tells one such request from another, and the scope
-    (``{'category': name}`` or ``{'suffix': name}``) that a refusal names.
+    (``{'category': name}``, ``{'suffix': name}`` or ``{'uncategorized': True}``)
+    that a refusal names.
 
-    One of ``category`` (the domains of that category) or ``suffix`` (the
-    domains whose name ends with it), each narrowed to what is ready by the
-    queue. 422 for both at once, a category that does not exist and a suffix
-    that cannot be one.
+    One of ``category`` (the domains of that category), ``suffix`` (the
+    domains whose name ends with it) and ``uncategorized`` (the domains in no
+    category: with no category configured, the whole pool), each narrowed to
+    what is ready by the queue. 422 for more than one of them at once, a
+    category that does not exist and a suffix that cannot be one.
     """
     category = category.strip() if isinstance(category, str) and category.strip() else None
     suffix = suffix.strip() if isinstance(suffix, str) and suffix.strip() else None
     if category is not None and suffix is not None:
         raise HTTPException(status_code=422, detail='Give either category or suffix, not both')
+    if uncategorized and (category is not None or suffix is not None):
+        raise HTTPException(
+            status_code=422, detail='uncategorized is for the domains in no category: give it alone',
+        )
+    if uncategorized:
+        cats = categories() if cats is None else cats
+        return [uncategorized_condition(cats)], 'uncategorized', {'uncategorized': True}
     if category is not None:
         cats = categories() if cats is None else cats
         condition = category_condition(category, cats)
@@ -289,26 +299,33 @@ def stats(db, cats: Optional[List[dict]] = None) -> dict:
 
 # --- What the public page offers ---
 
-# How long the list for the public page is reused. Every visitor's page load
-# asks for it, and counting means a pass over the pool for each category.
+# How long the answer for the public page is reused. Every visitor's page load
+# asks for it, and counting means a pass over the pool.
 OFFERED_CACHE_SECONDS = 10.0
 
 _offered_lock = threading.Lock()
-_offered = {'key': None, 'at': 0.0, 'value': []}
+_offered = {'key': None, 'at': 0.0, 'value': {'categories': [], 'uncategorized': False}}
 
 
 def forget_offered() -> None:
-    """Drop the cached list of the public page."""
+    """Drop the cached answer of the public page."""
     with _offered_lock:
         _offered['key'] = None
 
 
-def offered(db) -> List[dict]:
-    """The categories a visitor may ask a mailbox on, each with the suffixes
-    that have a ready domain: ``[{'name', 'suffixes'}]``, without the counts.
+def offered(db) -> dict:
+    """What a visitor may ask a mailbox on: ``{'categories': [...],
+    'uncategorized': bool}``, the categories each with the suffixes that have
+    a ready domain (``[{'name', 'suffixes'}]``, without the counts), and
+    whether a ready domain is in no category.
 
-    Only what can be used now is listed, so the page never offers a category
-    or a suffix that creation would have to refuse.
+    Only what can be used now is listed, so the page never offers a category,
+    a suffix or the domains in no category that creation would have to
+    refuse. With no category configured every domain is in none, which is the
+    whole pool: that is not a choice of its own, so it is not offered.
+
+    One aggregation, however many categories there are: every count is a pass
+    over the pool.
     """
     cats = categories()
     key = [(item['name'], tuple(item['suffixes'])) for item in cats]
@@ -318,18 +335,28 @@ def offered(db) -> List[dict]:
         return state['value']
 
     ready = (ShortDomain.enabled.is_(True), ShortDomain.mx_ok.is_(True))
-    value = []
+    columns, where = [], []
     for category in cats:
         member = category_condition(category['name'], cats)
-        # One row: the ready domains of the category, then for each suffix the
-        # ready domains of the category that end with it.
-        columns = [_amount(member, *ready)]
+        # The ready domains of the category, then for each suffix the ready
+        # domains of the category that end with it.
+        where.append((category, len(columns)))
+        columns.append(_amount(member, *ready))
         columns += [_amount(member, _ends_with(suffix), *ready) for suffix in category['suffixes']]
-        counted = [int(amount or 0) for amount in db.execute(select(*columns).select_from(ShortDomain)).one()]
-        if counted[0]:
-            value.append({
+    if cats:
+        columns.append(_amount(uncategorized_condition(cats), *ready))
+    # With no category there is nothing to count.
+    counted = (
+        [int(amount or 0) for amount in db.execute(select(*columns).select_from(ShortDomain)).one()]
+        if columns else []
+    )
+    value = {'categories': [], 'uncategorized': bool(cats) and counted[-1] > 0}
+    for category, start in where:
+        if counted[start]:
+            ending = counted[start + 1:start + 1 + len(category['suffixes'])]
+            value['categories'].append({
                 'name': category['name'],
-                'suffixes': [s for s, n in zip(category['suffixes'], counted[1:]) if n],
+                'suffixes': [s for s, n in zip(category['suffixes'], ending) if n],
             })
     with _offered_lock:
         _offered.update(key=key, at=time.monotonic(), value=value)

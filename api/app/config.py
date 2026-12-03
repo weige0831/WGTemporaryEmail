@@ -31,6 +31,7 @@ DEFAULT_SHORT_CATEGORIES = [
             'accesscam.org', 'camdvr.org', 'ddnsgeek.com', 'freeddns.org', 'gleeze.com', 'kozow.com', 'ooguy.com',
         ],
     },
+    {'name': 'dynv6', 'suffixes': ['dynv6.net']},
 ]
 
 

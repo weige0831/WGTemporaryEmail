@@ -4,6 +4,37 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.25] - 2026-12-04
+
+### Added
+
+- **A fourth default category, `dynv6`**, with the suffix `dynv6.net`. It
+  comes after ipv64, dnshe and Dynu; as with the others, this is the list a
+  config without `shortmail.categories` runs with.
+- **A mailbox can be created on a domain that is in no category.**
+  `POST /api/v1/short/addresses` takes `uncategorized: true` in its body,
+  alone: the queue picks among the ready domains outside every category,
+  with the same quota. Giving it together with `category` or `suffix` is a
+  422, as is anything but a boolean. With no category configured every
+  domain is in none, which is then the whole pool.
+  - `GET /api/v1/short/status` says whether such a domain is ready
+    (`uncategorized`), and `/short` then offers "Domains in no category" in
+    its select. A refusal of that request says so in its `detail`
+    (`"uncategorized": true`), and the page has a message for it.
+  - The status is counted in one query for every category, where it was one
+    per category.
+- **`/short` says what is different about these mailboxes**, in a card under
+  the one to create: every domain of the pool is a registrable domain of its
+  own, with its suffix on the Public Suffix List (PSL), so each mailbox is an
+  address on an independent domain; the queue assigns it, with no account
+  and nothing to name; then the lifetime and the token kept on the device.
+  The intro page's card for the module and the admin page's description of
+  it say the same.
+- The API reference page takes `uncategorized` for the creation endpoint
+  and sends it as a boolean.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.24] - 2026-12-04
 
 ### Added

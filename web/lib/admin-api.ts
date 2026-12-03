@@ -760,6 +760,7 @@ export const SHORT_DEFAULT_CATEGORIES: ShortCategory[] = [
     name: 'Dynu',
     suffixes: ['accesscam.org', 'camdvr.org', 'ddnsgeek.com', 'freeddns.org', 'gleeze.com', 'kozow.com', 'ooguy.com'],
   },
+  { name: 'dynv6', suffixes: ['dynv6.net'] },
 ]
 
 export interface ShortDomainFilter {

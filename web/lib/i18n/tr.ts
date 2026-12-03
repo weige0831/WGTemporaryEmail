@@ -74,7 +74,7 @@ export const tr: Partial<Dict> = {
     feature7T: "Kalıcı posta kutuları",
     feature7D: "Kalıcı bir adres: jetonunu kaydedin, her cihazdan giriş yapın",
     feature8T: "Kısa alan adlı posta kutuları",
-    feature8D: "Birçok alan adından oluşan bir havuzdan dağıtılır, kendiliğinden sona erer",
+    feature8D: "Dönen bir havuzdan dağıtılan, kendine ait bağımsız bir alan adındaki kutu; kendiliğinden sona erer",
     feature9T: "API ve jetonlar",
     feature9D: "Proje başına kapsamlı jetonlar, genel bir API anahtarı ve tek tıkla denemeli API referansı",
     feature10T: "16 dilli yönetim paneli",

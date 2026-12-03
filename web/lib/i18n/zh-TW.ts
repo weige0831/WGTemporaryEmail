@@ -74,7 +74,7 @@ export const zhTW: Partial<Dict> = {
     feature7T: "長效信箱",
     feature7D: "地址長期保留，保存好權杖即可在任何裝置上登入",
     feature8T: "短期網域信箱",
-    feature8D: "從網域池中自動分配，到期自動失效",
+    feature8D: "每次都分到一個獨立網域上的信箱，從輪替的網域池裡分配，到期自動失效",
     feature9T: "API 與權杖",
     feature9D: "依專案劃分的權杖、全域 API 金鑰，以及支援一鍵測試的線上 API 文件",
     feature10T: "16 語言管理面板",
