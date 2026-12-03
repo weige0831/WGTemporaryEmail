@@ -18,12 +18,12 @@ _PLACEHOLDER_MARKERS = (
 )
 
 # Default categories of the short-domain pool (shortmail.categories). A domain
-# belongs to the first category one of whose keywords its name contains.
+# belongs to the first category one of whose suffixes its name ends with.
 DEFAULT_SHORT_CATEGORIES = [
-    {'name': 'ipv64', 'keywords': ['ipv64.net', 'home64.de', 'ipv64.de']},
+    {'name': 'ipv64', 'suffixes': ['ipv64.net', 'home64.de', 'ipv64.de']},
     {
         'name': 'dnshe',
-        'keywords': ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'],
+        'suffixes': ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'],
     },
 ]
 
@@ -206,8 +206,8 @@ class Config:
         # Whether mailbox creation is accepted from anywhere but the bundled
         # web panel: the module's own integration.allow_creation.
         self.SHORT_ALLOW_API_CREATION: bool = short_config.get('allow_api_creation', True) is not False
-        # Categories of the pool: a name and the keywords a domain name has to
-        # contain (app/short/categories.py). The list as written; the module
+        # Categories of the pool: a name and the suffixes a domain name ends
+        # with (app/short/categories.py). The list as written; the module
         # validates it on reading, so a hand-edited file cannot break startup.
         self.SHORT_CATEGORIES: list = short_config.get('categories', DEFAULT_SHORT_CATEGORIES)
         # Maintenance mode: pages and the API tell visitors the service is

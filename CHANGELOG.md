@@ -4,6 +4,44 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.21] - 2026-12-03
+
+### Changed
+
+- **A category of the short-domain pool is decided by the ending of a domain
+  name, not by a part of it.** In 1.6.20 a domain belonged to a category when
+  its name contained one of the category's keywords anywhere, so a name like
+  `status.circle` counted as `us.ci`.
+  - A domain belongs to the first category one of whose suffixes its name ends
+    with, on a dot boundary (`a.b.ipv64.net` and `ipv64.net` are in `ipv64`,
+    `xipv64.net` and `a.us.ci.example` are in none).
+  - The entries of a category are called suffixes everywhere: `suffixes` in
+    `shortmail.categories` (a list written by 1.6.20 with `keywords` is still
+    read and written back with `suffixes`), `suffixes` and `suffix_counts` in
+    the statistics, "Domain suffixes" in the panel and the API page.
+  - The lists take a `suffix` filter (domains whose name ends with it), which
+    is what the panel's suffix select sends now; `search` stays a search for
+    a part of the name.
+
+### Added
+
+- **A mailbox can be created on one category, or on one suffix.**
+  `POST /api/v1/short/addresses` takes `category` (the ready domains of that
+  category) or `suffix` (the ready domains whose name ends with it) in its
+  body, one of the two; an empty body is still the whole pool.
+  - The queue picks the least recently used ready domain among those, and each
+    domain is still handed out at most `shortmail.takes_per_domain_per_minute`
+    times per minute. The answer says which category the domain is in.
+  - `429` with `Retry-After` when every ready domain in question is used up
+    for this minute, `503` when none is ready: both for that part of the pool
+    only, so the rest of it stays available and the panel's counts are not
+    affected. `422` for both parameters, an unknown category (the existing
+    ones are named in the message), or a text that cannot be a suffix.
+  - `domain` and `username` are still refused: a name can only be asked for
+    by its ending.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.20] - 2026-12-03
 
 ### Fixed

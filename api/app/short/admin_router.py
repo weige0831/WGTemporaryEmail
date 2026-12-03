@@ -62,6 +62,7 @@ def list_short_domains(
     category: Optional[str] = Query(None, description="Name of a category of shortmail.categories"),
     uncategorized: bool = Query(False, description="Only domains that belong to no category"),
     exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
+    suffix: Optional[str] = Query(None, description="Domains whose name ends with this suffix"),
     db: Session = Depends(get_db),
 ):
     """One page of the domain pool, counted and filtered in the database."""
@@ -69,7 +70,7 @@ def list_short_domains(
         raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
     return domains.list_domains(
         db, page=page, per_page=per_page, search=search, status=status,
-        category=category, uncategorized=uncategorized, exact=exact,
+        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix,
     )
 
 

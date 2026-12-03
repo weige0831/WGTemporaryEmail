@@ -635,8 +635,8 @@ export type ShortDomainStatus = 'ready' | 'pending' | 'mx_failed' | 'disabled'
 export interface ShortDomain {
   id: number
   domain: string
-  // The first category (shortmail.categories) a keyword of which the name
-  // contains; null for a domain in no category.
+  // The first category (shortmail.categories) a suffix of which the name
+  // ends with; null for a domain in no category.
   category: string | null
   enabled: boolean
   // Switched off by the automatic MX check, not by the operator; the check
@@ -674,18 +674,18 @@ export interface ShortAddResult {
   invalid_count: number
 }
 
-export interface ShortKeywordCount {
-  keyword: string
-  // Domains of the category whose name contains the keyword.
+export interface ShortSuffixCount {
+  suffix: string
+  // Domains of the category whose name ends with the suffix.
   total: number
 }
 
 export interface ShortCategoryStats {
   name: string
-  keywords: string[]
+  suffixes: string[]
   total: number
   ready: number
-  keyword_counts: ShortKeywordCount[]
+  suffix_counts: ShortSuffixCount[]
 }
 
 export interface ShortStats {
@@ -745,17 +745,17 @@ export const SHORT_SETTINGS_DEFAULTS = {
   allow_api_creation: true,
 }
 
-/** One category of the pool as it is saved: a domain whose name contains any
- * of the keywords belongs to the category. */
+/** One category of the pool as it is saved: a domain whose name ends with any
+ * of the suffixes belongs to the category. */
 export interface ShortCategory {
   name: string
-  keywords: string[]
+  suffixes: string[]
 }
 
 /** The categories a config without `shortmail.categories` runs with. */
 export const SHORT_DEFAULT_CATEGORIES: ShortCategory[] = [
-  { name: 'ipv64', keywords: ['ipv64.net', 'home64.de', 'ipv64.de'] },
-  { name: 'dnshe', keywords: ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'] },
+  { name: 'ipv64', suffixes: ['ipv64.net', 'home64.de', 'ipv64.de'] },
+  { name: 'dnshe', suffixes: ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'] },
 ]
 
 export interface ShortDomainFilter {
@@ -765,6 +765,8 @@ export interface ShortDomainFilter {
   search?: string
   // ... or that carry exactly this name (search is the whole domain).
   exact?: boolean
+  // ... or whose name ends with this suffix.
+  suffix?: string
   status?: ShortDomainStatus | ''
   // The name of a category, or uncategorized for the domains in none.
   category?: string
@@ -784,6 +786,7 @@ export const shortAdminApi = {
     if (params.per_page) query.set('per_page', params.per_page.toString())
     if (params.search) query.set('search', params.search)
     if (params.exact) query.set('exact', 'true')
+    if (params.suffix) query.set('suffix', params.suffix)
     if (params.status) query.set('status', params.status)
     if (params.category) query.set('category', params.category)
     if (params.uncategorized) query.set('uncategorized', 'true')

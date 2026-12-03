@@ -1,15 +1,18 @@
 """Categories of the domain pool.
 
-A category has a name and a list of keywords. A domain belongs to the first
-category one of whose keywords its name contains, and to none when no keyword
-matches; nothing is stored per domain. The list is the ``categories`` key of
-the ``shortmail`` section of config.yaml, so an edit applies at once and the
-module needs no migration for it.
+A category has a name and a list of domain suffixes. A domain whose name ends
+with one of them, on a dot boundary (or is the suffix itself), belongs to the
+first such category, and to none when no suffix matches; nothing is stored per
+domain. Matching the ending only keeps a name that happens to contain the
+letters of a suffix elsewhere (``status.circle`` for ``us.ci``) out.
+
+The list is the ``categories`` key of the ``shortmail`` section of config.yaml,
+so an edit applies at once and the module needs no migration for it.
 """
 
 import logging
 import re
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 from fastapi import HTTPException
 from sqlalchemy import and_, case, func, not_, or_, select, true
@@ -24,22 +27,32 @@ logger = logging.getLogger(__name__)
 # Bounds of one category list.
 MAX_CATEGORIES = 50
 MAX_NAME_LENGTH = 40
-MAX_KEYWORDS = 100
-MAX_KEYWORD_LENGTH = 63
+MAX_SUFFIXES = 100
+MAX_SUFFIX_LENGTH = 63
 
-# A keyword is looked for inside domain names, so it is written like a piece
-# of one: letters, digits, dots and hyphens, with at least one letter or digit.
-_KEYWORD_RE = re.compile(r'^(?=.*[a-z0-9])[a-z0-9.-]+$')
+# A suffix is the ending of domain names, so it is written like one: letters,
+# digits, dots and hyphens, with at least one letter or digit.
+_SUFFIX_RE = re.compile(r'^(?=.*[a-z0-9])[a-z0-9.-]+$')
 
 # A malformed setting is reported once, not on every request that reads it.
 _warned = {'malformed': False}
 
 
+def normalize_suffix(value) -> Optional[str]:
+    """A suffix as it is compared: trimmed and lowercased, or None when it
+    cannot be the ending of a domain name."""
+    suffix = value.strip().lower() if isinstance(value, str) else ''
+    if 1 <= len(suffix) <= MAX_SUFFIX_LENGTH and _SUFFIX_RE.match(suffix):
+        return suffix
+    return None
+
+
 def validate_categories(value) -> List[dict]:
-    """``shortmail.categories`` as it is stored: ``[{'name', 'keywords'}]``.
+    """``shortmail.categories`` as it is stored: ``[{'name', 'suffixes'}]``.
 
     Raises ValueError (the message is shown in the panel) for anything that is
-    not such a list. Keywords are lowercased and de-duplicated on the way.
+    not such a list. Suffixes are lowercased and de-duplicated on the way. The
+    suffixes may also arrive as ``keywords``, the name the list had in 1.6.20.
     """
     where = 'shortmail.categories'
     if not isinstance(value, list):
@@ -49,9 +62,12 @@ def validate_categories(value) -> List[dict]:
 
     names, out = set(), []
     for item in value:
-        if not isinstance(item, dict) or set(item) != {'name', 'keywords'}:
-            raise ValueError(f'{where} 的每一项必须只包含 name 和 keywords')
-        name, keywords = item['name'], item['keywords']
+        if not isinstance(item, dict):
+            raise ValueError(f'{where} 的每一项必须只包含 name 和 suffixes')
+        field = 'suffixes' if 'suffixes' in item else 'keywords'
+        if set(item) != {'name', field}:
+            raise ValueError(f'{where} 的每一项必须只包含 name 和 suffixes')
+        name, suffixes = item['name'], item[field]
         if (
             not isinstance(name, str) or not 1 <= len(name.strip()) <= MAX_NAME_LENGTH
             or len(name.split()) != 1 or not name.strip().isprintable()
@@ -62,17 +78,17 @@ def validate_categories(value) -> List[dict]:
             raise ValueError(f'分类名重复：{name}')
         names.add(name)
 
-        if not isinstance(keywords, list) or not 1 <= len(keywords) <= MAX_KEYWORDS:
-            raise ValueError(f'分类 {name} 必须有 1-{MAX_KEYWORDS} 个关键词')
+        if not isinstance(suffixes, list) or not 1 <= len(suffixes) <= MAX_SUFFIXES:
+            raise ValueError(f'分类 {name} 必须有 1-{MAX_SUFFIXES} 个域名后缀')
         seen, cleaned = set(), []
-        for keyword in keywords:
-            keyword = keyword.strip().lower() if isinstance(keyword, str) else ''
-            if len(keyword) > MAX_KEYWORD_LENGTH or not _KEYWORD_RE.match(keyword):
-                raise ValueError(f'分类 {name} 的关键词只能是字母、数字、点和连字符（如 ipv64.net）')
-            if keyword not in seen:
-                seen.add(keyword)
-                cleaned.append(keyword)
-        out.append({'name': name, 'keywords': cleaned})
+        for entry in suffixes:
+            suffix = normalize_suffix(entry)
+            if suffix is None:
+                raise ValueError(f'分类 {name} 的域名后缀只能是字母、数字、点和连字符（如 ipv64.net），最长 {MAX_SUFFIX_LENGTH} 个字符')
+            if suffix not in seen:
+                seen.add(suffix)
+                cleaned.append(suffix)
+        out.append({'name': name, 'suffixes': cleaned})
     return out
 
 
@@ -95,20 +111,29 @@ def categories() -> List[dict]:
         return validate_categories(DEFAULT_SHORT_CATEGORIES)
 
 
+def matches_suffix(domain: str, suffix: str) -> bool:
+    """Whether the domain name ends with the suffix on a dot boundary."""
+    return domain == suffix or domain.endswith('.' + suffix)
+
+
 def category_of(domain: str, cats: Optional[List[dict]] = None) -> Optional[str]:
-    """The name of the first category a keyword of which the domain contains,
+    """The name of the first category a suffix of which the domain ends with,
     or None for a domain in no category."""
     name = (domain or '').lower()
     for category in (categories() if cats is None else cats):
-        if any(keyword in name for keyword in category['keywords']):
+        if any(matches_suffix(name, suffix) for suffix in category['suffixes']):
             return category['name']
     return None
 
 
-# --- The same in SQL, so the pool is filtered and counted in the database ---
+# --- The same in SQL, so the pool is filtered, counted and picked in the database ---
 
-def _contains(keyword: str):
-    return ShortDomain.domain.ilike(f'%{escape_like(keyword)}%', escape='\\')
+def _ends_with(suffix: str):
+    # No wildcard at the end: the name has to end with the suffix.
+    return or_(
+        ShortDomain.domain == suffix,
+        ShortDomain.domain.ilike(f'%.{escape_like(suffix)}', escape='\\'),
+    )
 
 
 def _any(conditions: List) -> object:
@@ -116,22 +141,27 @@ def _any(conditions: List) -> object:
     return conditions[0] if len(conditions) == 1 else or_(*conditions)
 
 
-def _keywords_of(category: dict) -> object:
-    return _any([_contains(keyword) for keyword in category['keywords']])
+def _suffixes_of(category: dict) -> object:
+    return _any([_ends_with(suffix) for suffix in category['suffixes']])
+
+
+def suffix_condition(suffix: str) -> object:
+    """Domains whose name ends with the suffix (already normalized)."""
+    return _ends_with(suffix)
 
 
 def category_condition(name: str, cats: Optional[List[dict]] = None):
     """Domains of one category, or None when there is no category of that name.
 
-    The same rule as category_of(): the first category a keyword of which the
-    name contains wins, so a keyword of an earlier category keeps a domain out
+    The same rule as category_of(): the first category a suffix of which the
+    name ends with wins, so a suffix of an earlier category keeps a domain out
     of this one however well it matches.
     """
     cats = categories() if cats is None else cats
     for index, category in enumerate(cats):
         if category['name'] == name:
-            condition = _keywords_of(category)
-            earlier = [_keywords_of(before) for before in cats[:index]]
+            condition = _suffixes_of(category)
+            earlier = [_suffixes_of(before) for before in cats[:index]]
             return and_(condition, not_(_any(earlier))) if earlier else condition
     return None
 
@@ -139,25 +169,78 @@ def category_condition(name: str, cats: Optional[List[dict]] = None):
 def uncategorized_condition(cats: Optional[List[dict]] = None) -> object:
     """Domains that belong to no category."""
     cats = categories() if cats is None else cats
-    conditions = [_keywords_of(category) for category in cats]
+    conditions = [_suffixes_of(category) for category in cats]
     return not_(_any(conditions)) if conditions else true()
 
 
-def filters(category: Optional[str], uncategorized: bool, cats: Optional[List[dict]] = None) -> list:
-    """The list filter of a request: the rows of one category, or of none.
+def filters(
+    category: Optional[str], uncategorized: bool, suffix: Optional[str] = None,
+    cats: Optional[List[dict]] = None,
+) -> list:
+    """The list filter of a request: the rows of one category, those in none,
+    and those whose name ends with the given suffix (they combine).
 
-    422 for a name that is not a category, and for asking for both at once.
+    422 for a name that is not a category, a suffix that cannot be one, and
+    for asking for a category and for none at once.
     """
     if category is not None and uncategorized:
         raise HTTPException(status_code=422, detail='Give either category or uncategorized, not both')
+    rows: list = []
     if category is not None:
         condition = category_condition(category, cats)
         if condition is None:
             raise HTTPException(status_code=422, detail='Unknown category: ' + category[:MAX_NAME_LENGTH])
-        return [condition]
+        rows.append(condition)
     if uncategorized:
-        return [uncategorized_condition(cats)]
-    return []
+        rows.append(uncategorized_condition(cats))
+    if suffix is not None:
+        name = normalize_suffix(suffix)
+        if name is None:
+            raise HTTPException(
+                status_code=422,
+                detail='suffix must be the ending of a domain name: letters, digits, dots and hyphens '
+                       f'only, up to {MAX_SUFFIX_LENGTH} characters',
+            )
+        rows.append(suffix_condition(name))
+    return rows
+
+
+def creation_filter(
+    category: Optional[str], suffix: Optional[str], cats: Optional[List[dict]] = None,
+) -> Tuple[list, str, str]:
+    """What a creation request asks the queue to pick from: a list of SQL
+    conditions, a key that tells one such request from another, and the ending
+    of the sentence that says which domains were meant.
+
+    One of ``category`` (the domains of that category) or ``suffix`` (the
+    domains whose name ends with it), each narrowed to what is ready by the
+    queue. 422 for both at once, a category that does not exist and a suffix
+    that cannot be one.
+    """
+    category = category.strip() if isinstance(category, str) and category.strip() else None
+    suffix = suffix.strip() if isinstance(suffix, str) and suffix.strip() else None
+    if category is not None and suffix is not None:
+        raise HTTPException(status_code=422, detail='Give either category or suffix, not both')
+    if category is not None:
+        cats = categories() if cats is None else cats
+        condition = category_condition(category, cats)
+        if condition is None:
+            names = ', '.join(item['name'] for item in cats) or 'none are configured'
+            raise HTTPException(
+                status_code=422,
+                detail=f'Unknown category: {category[:MAX_NAME_LENGTH]}. Categories: {names}',
+            )
+        return [condition], 'category:' + category, f' in the category "{category}"'
+    if suffix is not None:
+        name = normalize_suffix(suffix)
+        if name is None:
+            raise HTTPException(
+                status_code=422,
+                detail='suffix must be the ending of a domain name: letters, digits, dots and hyphens '
+                       f'only, up to {MAX_SUFFIX_LENGTH} characters',
+            )
+        return [suffix_condition(name)], 'suffix:' + name, f' ending with "{name}"'
+    return [], '', ''
 
 
 def _amount(*condition) -> object:
@@ -167,32 +250,32 @@ def _amount(*condition) -> object:
 
 def _category_select(category: dict, cats: List[dict]) -> Select:
     """One row: the category's domains, those of them that are ready, then for
-    each keyword the domains of the category that contain it."""
+    each suffix the domains of the category that end with it."""
     member = category_condition(category['name'], cats)
     ready = (ShortDomain.enabled.is_(True), ShortDomain.mx_ok.is_(True))
     return select(
         _amount(member), _amount(member, *ready),
-        *[_amount(member, _contains(keyword)) for keyword in category['keywords']],
+        *[_amount(member, _ends_with(suffix)) for suffix in category['suffixes']],
     ).select_from(ShortDomain)
 
 
 def stats(db, cats: Optional[List[dict]] = None) -> dict:
-    """How many domains each category and each of its keywords has, and how
+    """How many domains each category and each of its suffixes has, and how
     many domains are in no category: one aggregation per category."""
     cats = categories() if cats is None else cats
     out = []
     for category in cats:
-        keywords = category['keywords']
+        suffixes = category['suffixes']
         values = [int(value or 0) for value in db.execute(_category_select(category, cats)).one()]
         out.append({
             'name': category['name'],
-            'keywords': list(keywords),
+            'suffixes': list(suffixes),
             'total': values[0],
             'ready': values[1],
             # Counted inside the category: a domain that an earlier category
-            # already claimed is not listed under this one's keyword.
-            'keyword_counts': [
-                {'keyword': keyword, 'total': count} for keyword, count in zip(keywords, values[2:])
+            # already claimed is not listed under this one's suffix.
+            'suffix_counts': [
+                {'suffix': suffix, 'total': count} for suffix, count in zip(suffixes, values[2:])
             ],
         })
     outside = (

@@ -28,8 +28,11 @@ logger = logging.getLogger(__name__)
 MAX_UNIQ_ATTEMPTS = 5
 
 
-def create_mailbox(db) -> ShortAddress:
+def create_mailbox(db, pick: Optional[tuple] = None) -> ShortAddress:
     """Take a domain from the queue and create a random mailbox on it.
+
+    ``pick`` narrows the queue to the domains a request asks for, as
+    categories.creation_filter() describes it: (conditions, key, what).
 
     The take and the insert are one transaction: if the insert fails, the
     quota is not charged.
@@ -38,7 +41,8 @@ def create_mailbox(db) -> ShortAddress:
     expires_at = now + timedelta(hours=lifetime_hours())
     for _ in range(MAX_UNIQ_ATTEMPTS):
         try:
-            domain = queue.take_domain(db)
+            condition, key, what = pick or (None, '', '')
+            domain = queue.take_domain(db, condition, key, what)
             address = ShortAddress(
                 email=generate_random_email(domain.domain),
                 domain=domain.domain,

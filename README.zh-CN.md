@@ -183,7 +183,7 @@ docker compose down -v   # -v 会同时删除所有邮件数据
 
 - 导入后约 1 秒开始检查，整批检查完后一起进入域名池。
 - **域名**在 `/admin/short-domains` 添加，或用 `POST /api/v1/short/domains`（请求体 `{"domains": ["a.com", "b.com"]}`，单次最多 5,000 个），需要带 `short.domains.manage` 权限的令牌。
-- **分类**：`shortmail.categories` 按关键词给域名分组（域名包含某个分类的任一关键词就归入该分类；同时匹配多个时，以列表中靠前的为准）。`/admin/short-domains` 的列表可以按分类、单个关键词、状态或域名的一部分搜索来筛选，也可以从某一行只看那一个域名。保存后立即生效，不需要迁移。
+- **分类**：`shortmail.categories` 按域名后缀给域名分组：域名以某个分类的任一后缀结尾就归入该分类（必须在点的边界上，名字中间恰好含有同样的字母不算），同时匹配多个分类时以列表中靠前的为准。`/admin/short-domains` 的列表可以按分类、单个后缀、状态或域名的一部分搜索来筛选，也可以从某一行只看那一个域名。创建邮箱时同样可以限定范围：`POST /api/v1/short/addresses` 的请求体可带 `category` 或 `suffix`（二选一）。保存后立即生效，不需要迁移。
 - **MX 检查**：每个域名每 `shortmail.mx_check_minutes`（默认 480 分钟）检查一次，只有所有 MX 记录都指向本机（`server.hostname`）时才会被使用。检查本身会操作开关：记录不再指向本机的域名被停用，之后至少每 30 分钟复查一次；记录恢复后自动启用。手动停用的域名不会被检查自动重新启用。
   - 域名失效只会在下一次检查时被发现，所以这个间隔就是失效域名最长还会被使用的时间：默认最长 8 小时。
 - **创建邮箱**：`POST /api/v1/short/addresses` 或页面 `/short`。请求体不带任何内容：队列取出最久未使用的域名，每个域名每分钟最多被分配 `shortmail.takes_per_domain_per_minute` 次。本分钟额度用完时返回 `429` 并带 `Retry-After`；没有可用域名时返回 `503`。准入规则与常规创建接口一致，使用模块自己的开关 `shortmail.allow_api_creation`。

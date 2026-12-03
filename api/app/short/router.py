@@ -37,7 +37,7 @@ from app.schemas import (
     ShortDomainToggleRequest,
     ShortStatusResponse,
 )
-from app.short import domains, mailboxes
+from app.short import categories, domains, mailboxes
 from app.short.common import STATUSES, allow_api_creation, ensure_ready, lifetime_hours
 
 # The module's own per-IP limits (shortmail.create_per_minute / read_per_minute).
@@ -70,14 +70,20 @@ def create_short_address(
 ):
     """Create a mailbox on a short domain. The queue picks the domain.
 
-    The request body carries nothing: sending ``domain`` or ``username`` is a
-    422. Each domain is handed out at most ``shortmail.takes_per_domain_per_minute``
-    times per natural minute.
+    The request body carries nothing, or one of two ways to narrow the pick:
+    `category` chooses among the ready domains of that category of
+    `shortmail.categories`, `suffix` among the ready domains whose name ends
+    with it. Sending both, an unknown category, or ``domain`` or ``username``,
+    is a 422. Each domain is handed out at most
+    ``shortmail.takes_per_domain_per_minute`` times per natural minute.
 
     **Responses:**
-    - `429` with `Retry-After`: every ready domain has used its quota for this
-      minute; retry at the next minute. Body `{"detail": {"code": "quota_exhausted", "retry_after": N}}`
-    - `503`: no domain is ready (none added, all disabled, or none passed the MX check)
+    - `429` with `Retry-After`: every ready domain in question has used its
+      quota for this minute; retry at the next minute. Body
+      `{"detail": {"code": "quota_exhausted", "retry_after": N}}`
+    - `503`: no domain is ready (none added, all disabled, or none passed the
+      MX check), or none of them is in the category or ends with the suffix.
+      Body `{"detail": {"code": "pool_empty", "retry_after": N}}
 
     **Admission** mirrors the regular creation routes, with the module's own
     switch ``shortmail.allow_api_creation``: a supplied `X-API-Key` must carry
@@ -101,12 +107,15 @@ def create_short_address(
             detail='Mailbox creation is only available from the web panel',
         )
 
-    address = mailboxes.create_mailbox(db)
+    # Admission first: the categories are told only to a caller that may create.
+    pick = categories.creation_filter(request.category, request.suffix)
+    address = mailboxes.create_mailbox(db, pick)
     return ShortAddressResponse(
         id=address.id,
         email=address.email,
         token=address.token,
         domain=address.domain,
+        category=categories.category_of(address.domain),
         created_at=address.created_at,
         expires_at=address.expires_at,
     )
@@ -259,6 +268,7 @@ def token_list_domains(
     category: Optional[str] = Query(None, description="Name of a category of shortmail.categories"),
     uncategorized: bool = Query(False, description="Only domains that belong to no category"),
     exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
+    suffix: Optional[str] = Query(None, description="Domains whose name ends with this suffix"),
     db: Session = Depends(get_db),
 ):
     """One page of the pool."""
@@ -266,7 +276,7 @@ def token_list_domains(
         raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
     return domains.list_domains(
         db, page=page, per_page=per_page, search=search, status=status,
-        category=category, uncategorized=uncategorized, exact=exact,
+        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix,
     )
 
 

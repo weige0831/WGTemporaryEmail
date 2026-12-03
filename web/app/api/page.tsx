@@ -185,9 +185,14 @@ const USER_ENDPOINTS: Endpoint[] = [
     method: "POST",
     path: "/api/v1/short/addresses",
     descKey: "api.descShortCreate",
-    // The body takes nothing: the queue picks the domain.
+    // The body takes nothing, or one of category / suffix: the queue picks
+    // among the ready domains that match.
     destructive: true,
-    params: [{ name: "X-API-Key", type: "header", placeholder: "optional (temp.create)" }],
+    params: [
+      { name: "X-API-Key", type: "header", placeholder: "optional (temp.create)" },
+      { name: "category", type: "body", placeholder: "optional: a category, e.g. ipv64" },
+      { name: "suffix", type: "body", placeholder: "optional: a domain suffix, e.g. home64.de" },
+    ],
     curl: 'curl -X POST "BASE/api/v1/short/addresses"',
   },
   {
@@ -259,6 +264,8 @@ const USER_ENDPOINTS: Endpoint[] = [
       { name: "per_page", type: "query", placeholder: "per_page (max 100)" },
       { name: "search", type: "query", placeholder: "search" },
       { name: "status", type: "query", placeholder: "status (ready | pending | mx_failed | disabled)" },
+      { name: "category", type: "query", placeholder: "category (optional)" },
+      { name: "suffix", type: "query", placeholder: "suffix (optional)" },
     ],
     curl: 'curl -H "X-API-Key: <token>" "BASE/api/v1/short/domains?page=1&per_page=20"',
   },
@@ -337,6 +344,8 @@ const ADMIN_ENDPOINTS: Endpoint[] = [
       { name: "per_page", type: "query", placeholder: "per_page (max 100)" },
       { name: "search", type: "query", placeholder: "search" },
       { name: "status", type: "query", placeholder: "status (ready | pending | mx_failed | disabled)" },
+      { name: "category", type: "query", placeholder: "category (optional)" },
+      { name: "suffix", type: "query", placeholder: "suffix (optional)" },
     ],
     curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/domains?page=1&per_page=20"',
   },

@@ -522,7 +522,7 @@ def config_file():
 
 
 class TestCategories:
-    # One domain per keyword of the default list, and one in no category.
+    # One domain per suffix of the default list, and one in no category.
     POOL = (
         ("a.ipv64.net", "ipv64"), ("b.home64.de", "ipv64"), ("c.ipv64.de", "ipv64"),
         ("d.us.ci", "dnshe"), ("e.cc.cd", "dnshe"), ("f.ccwu.cc", "dnshe"),
@@ -534,7 +534,7 @@ class TestCategories:
         for name, _ in self.POOL:
             _domain(db, name)
         _domain(db, "off.ipv64.net", enabled=False)
-        # In two categories: the first one in the list wins.
+        # Ends with a suffix of two categories: the first one in the list wins.
         _domain(db, "x.us.ci.ipv64.net")
 
     def _listing(self, client, **params):
@@ -546,13 +546,19 @@ class TestCategories:
     def _names(body):
         return [row["domain"] for row in body["items"]]
 
-    def test_a_domain_belongs_to_the_first_category_a_keyword_of_which_it_contains(self):
+    def test_a_domain_belongs_to_the_first_category_a_suffix_of_which_it_ends_with(self):
         classify = categories.category_of
         for name, expected in self.POOL:
             assert classify(name) == expected, name
-        assert classify("x.us.ci.ipv64.net") == "ipv64"
-        # Looked for anywhere in the name: that is what "contains" means here.
-        assert classify("status.circle") == "dnshe"
+        # Any depth, and the suffix itself.
+        assert classify("a.b.ipv64.net") == "ipv64" and classify("ipv64.net") == "ipv64"
+        assert classify("deep.xyz.cide5.net") == "dnshe"
+        # On a dot boundary only: the letters of a suffix elsewhere in the name
+        # do not count, which is what telling the ending apart is for.
+        assert classify("xipv64.net") is None
+        assert classify("status.circle") is None            # contains "us.ci"
+        assert classify("a.us.ci.example") is None          # us.ci, but not at the end
+        assert classify("x.us.ci.ipv64.net") == "ipv64"     # ends with ipv64.net, not with us.ci
         assert classify("A.IPV64.NET") == "ipv64"
         assert classify("") is None
 
@@ -566,7 +572,7 @@ class TestCategories:
         res = client.patch(f"{ADMIN_ROOT}/domains/{off.id}", json={"enabled": True}, headers=ADMIN)
         assert res.status_code == 200 and res.json()["category"] == "ipv64"
 
-    def test_the_list_filters_by_category_and_by_keyword(self, client, db_session):
+    def test_the_list_filters_by_category_and_by_suffix(self, client, db_session):
         self._pool(db_session)
         listing, names = partial(self._listing, client), self._names
         assert listing()["total"] == 12
@@ -577,13 +583,23 @@ class TestCategories:
             "d.us.ci", "e.cc.cd", "f.ccwu.cc", "g.ddns.ge", "h.kz.ci", "i.xyz.cide5.net",
         ]
         assert names(listing(uncategorized="true")) == ["plain.example"]
-        # One keyword of a category on its own, and together with the other filters.
+        # The search looks for a part of the name, the suffix filter for its ending.
         assert names(listing(category="ipv64", search="home64")) == ["b.home64.de"]
+        assert listing(search="us.ci")["total"] == 2        # x.us.ci.ipv64.net contains it too
+        assert names(listing(suffix="us.ci")) == ["d.us.ci"]
+        assert names(listing(suffix="ipv64.net")) == ["a.ipv64.net", "off.ipv64.net", "x.us.ci.ipv64.net"]
+        # A suffix on its own, within a category, and as a person may type it.
+        assert names(listing(suffix="home64.de")) == ["b.home64.de"]
+        assert names(listing(category="ipv64", suffix="home64.de")) == ["b.home64.de"]
+        assert listing(category="dnshe", suffix="home64.de")["total"] == 0
+        assert listing(suffix=" IPV64.NET ")["total"] == 3
+        # A suffix that is in no category narrows the same way.
+        assert names(listing(suffix="cide5.net")) == ["i.xyz.cide5.net"]
+        assert names(listing(suffix="example")) == ["plain.example"]
         assert names(listing(category="ipv64", status="disabled")) == ["off.ipv64.net"]
-        assert listing(category="dnshe", search="ipv64")["total"] == 0
-        # Without a category the search still covers the whole pool.
-        assert names(listing(search="kz.ci")) == ["h.kz.ci"]
-        assert listing(search="us.ci")["total"] == 2      # x.us.ci.ipv64.net contains it too
+        for bad in ("*", "a b", "%", "x" * 64):
+            res = client.get(f"{ADMIN_ROOT}/domains", params={"suffix": bad}, headers=ADMIN)
+            assert res.status_code == 422, (bad, res.status_code)
 
     def test_an_unknown_category_is_a_422(self, client, db_session):
         self._pool(db_session)
@@ -603,99 +619,111 @@ class TestCategories:
         assert self._names(exact) == ["a.ipv64.net"] and exact["total"] == 1
         assert self._listing(client, search="nothing.example", exact="true")["total"] == 0
 
-    def test_stats_count_every_category_and_keyword(self, client, db_session):
+    def test_stats_count_every_category_and_suffix(self, client, db_session):
         self._pool(db_session)
         body = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
         assert body["domains_total"] == 12 and body["uncategorized"] == 1
         assert [c["name"] for c in body["categories"]] == ["ipv64", "dnshe"]
         ipv64, dnshe = body["categories"]
         assert (ipv64["total"], ipv64["ready"]) == (5, 4)      # off.ipv64.net is switched off
-        assert ipv64["keywords"] == ["ipv64.net", "home64.de", "ipv64.de"]
-        assert ipv64["keyword_counts"] == [
-            {"keyword": "ipv64.net", "total": 3}, {"keyword": "home64.de", "total": 1},
-            {"keyword": "ipv64.de", "total": 1},
+        assert ipv64["suffixes"] == ["ipv64.net", "home64.de", "ipv64.de"]
+        assert ipv64["suffix_counts"] == [
+            {"suffix": "ipv64.net", "total": 3}, {"suffix": "home64.de", "total": 1},
+            {"suffix": "ipv64.de", "total": 1},
         ]
         assert (dnshe["total"], dnshe["ready"]) == (6, 6)
-        assert dnshe["keywords"] == DEFAULT_SHORT_CATEGORIES[1]["keywords"]
+        assert dnshe["suffixes"] == DEFAULT_SHORT_CATEGORIES[1]["suffixes"]
         # x.us.ci.ipv64.net is already claimed by ipv64, so us.ci counts one domain here.
-        assert [k["total"] for k in dnshe["keyword_counts"]] == [1, 1, 1, 1, 1, 1]
+        assert [s["total"] for s in dnshe["suffix_counts"]] == [1, 1, 1, 1, 1, 1]
 
     def test_the_token_api_filters_the_same_way(self, client, db_session):
         self._pool(db_session)
         headers = {"X-API-Key": _create_token(client, "pool", ("short.domains.manage",))}
         base = "/api/v1/short/domains"
-        res = client.get(base, params={"category": "ipv64", "search": "home64"}, headers=headers)
+        res = client.get(base, params={"category": "ipv64", "suffix": "home64.de"}, headers=headers)
         assert res.status_code == 200 and self._names(res.json()) == ["b.home64.de"]
         assert client.get(base, params={"category": "nope"}, headers=headers).status_code == 422
+        assert client.get(base, params={"suffix": "*"}, headers=headers).status_code == 422
         outside = client.get(base, params={"uncategorized": "true"}, headers=headers).json()
         assert self._names(outside) == ["plain.example"]
 
     def test_the_list_follows_the_category_list_in_the_settings(self, client, db_session, monkeypatch):
-        _domain(db_session, "one.example")
-        _domain(db_session, "two.example")
+        _domain(db_session, "one.own.test")
+        _domain(db_session, "two.other.test")
         listing, names = partial(self._listing, client), self._names
-        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [{"name": "own", "keywords": ["two"]}])
-        assert names(listing(category="own")) == ["two.example"]
-        assert names(listing(uncategorized="true")) == ["one.example"]
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [{"name": "own", "suffixes": ["own.test"]}])
+        assert names(listing(category="own")) == ["one.own.test"]
+        assert names(listing(uncategorized="true")) == ["two.other.test"]
         assert client.get(
             f"{ADMIN_ROOT}/domains", params={"category": "ipv64"}, headers=ADMIN,
         ).status_code == 422
         # No categories at all: every domain is in none, and the page still gets its counts.
         monkeypatch.setattr(settings, "SHORT_CATEGORIES", [])
-        assert names(listing(uncategorized="true")) == ["one.example", "two.example"]
+        assert names(listing(uncategorized="true")) == ["one.own.test", "two.other.test"]
         body = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
         assert body["categories"] == [] and body["uncategorized"] == 2
 
     def test_a_malformed_list_falls_back_to_the_default(self, client, db_session, monkeypatch):
         _domain(db_session, "a.ipv64.net")
-        for broken in ("ipv64", [{"name": "a"}], [{"name": "a", "keywords": []}]):
+        for broken in ("ipv64", [{"name": "a"}], [{"name": "a", "suffixes": []}]):
             monkeypatch.setattr(settings, "SHORT_CATEGORIES", broken)
             assert categories.categories() == DEFAULT_SHORT_CATEGORIES
             assert [row["category"] for row in self._listing(client)["items"]] == ["ipv64"]
 
-    def test_the_category_counts_are_valid_for_postgresql(self):
-        """The counting only runs on PostgreSQL in production (the tests use
+    def test_the_suffix_matches_are_valid_for_postgresql(self):
+        """The matching only runs on PostgreSQL in production (the tests use
         SQLite), so it is compiled with that dialect too."""
         from sqlalchemy.dialects import postgresql
 
         cats = categories.validate_categories(DEFAULT_SHORT_CATEGORIES)
-        first = str(categories._category_select(cats[0], cats).compile(dialect=postgresql.dialect()))
-        # The category, its ready rows, then one per keyword; every keyword is a parameter
-        # behind an escaped ILIKE.
-        assert first.count("CASE WHEN") == 5, first
-        assert first.count("short_domains.domain ILIKE %(domain_") == 18, first
-        assert first.count("ESCAPE '\\\\'") == 18, first      # the dialect doubles the backslash
-        assert " AND NOT (" not in first, first
+        compiled = categories._category_select(cats[0], cats).compile(dialect=postgresql.dialect())
+        sql = str(compiled)
+        # The category, its ready rows, then one per suffix.
+        assert sql.count("CASE WHEN") == 5, sql
+        # Every suffix is two parameters: the name that is the suffix, and the
+        # pattern of a name that ends with it - with no wildcard behind it.
+        assert sql.count("short_domains.domain = %(domain_") == 18, sql
+        assert sql.count("short_domains.domain ILIKE %(domain_") == 18, sql
+        patterns = {v for v in compiled.params.values() if isinstance(v, str)}
+        likes = sorted(v for v in patterns if v.startswith("%"))
+        assert likes == sorted("%." + suffix for suffix in cats[0]["suffixes"]), likes
+        plain = sorted(v for v in patterns if not v.startswith("%"))
+        assert plain == sorted(cats[0]["suffixes"]), plain
+        assert "ESCAPE '\\\\'" in sql, sql
+        assert " AND NOT (" not in sql, sql
         # A category that comes after another one leaves out its domains.
         second = str(categories._category_select(cats[1], cats).compile(dialect=postgresql.dialect()))
         assert second.count(" AND NOT (") == 8, second          # in each of the 8 counts
-        outside = str(
-            select(categories.uncategorized_condition(cats)).select_from(ShortDomain).compile(
-                dialect=postgresql.dialect()
-            )
-        )
-        assert "NOT (short_domains.domain ILIKE" in outside, outside
-        assert outside.count("short_domains.domain ILIKE") == 9, outside
+        outside = str(select(categories.uncategorized_condition(cats)).compile(dialect=postgresql.dialect()))
+        assert "NOT (short_domains.domain = " in outside and " OR " in outside, outside
 
     def test_saving_the_category_list(self, client, config_file):
-        res = client.put("/api/v1/admin/config", json={"shortmail": {"categories": [
-            {"name": " Own ", "keywords": ["One.EXAMPLE", "one.example", "two.example"]},
-        ]}}, headers=ADMIN)
+        def saving(categories_value):
+            return client.put("/api/v1/admin/config", json={"shortmail": {"categories": categories_value}}, headers=ADMIN)
+
+        def saved():
+            return client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["categories"]
+
+        res = saving([{"name": " Own ", "suffixes": ["One.EXAMPLE", "one.example", "two.example"]}])
         assert res.status_code == 200, res.text
-        saved = client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["categories"]
-        assert saved == [{"name": "Own", "keywords": ["one.example", "two.example"]}]
+        assert saved() == [{"name": "Own", "suffixes": ["one.example", "two.example"]}]
+
+        # The shape of 1.6.20 (keywords) is still read, and written back in the new one.
+        assert saving([{"name": "old", "keywords": ["a.TEST"]}]).status_code == 200
+        assert saved() == [{"name": "old", "suffixes": ["a.test"]}]
 
         for broken in (
-            "ipv64", [{"name": "a"}], [{"name": "a", "keywords": [], "extra": 1}],
-            [{"name": "a b", "keywords": ["x"]}], [{"name": "a", "keywords": ["*"]}],
-            [{"name": "a", "keywords": ["x y"]}], [{"name": "a", "keywords": []}],
-            [{"name": "a", "keywords": ["x"]}, {"name": "a", "keywords": ["y"]}],
-            [{"name": "a", "keywords": ["x" * 64]}],
+            "ipv64", [{"name": "a"}], [{"name": "a", "suffixes": [], "extra": 1}],
+            [{"name": "a b", "suffixes": ["x"]}], [{"name": "a", "suffixes": ["*"]}],
+            [{"name": "a", "suffixes": ["x y"]}], [{"name": "a", "suffixes": []}],
+            [{"name": "a", "suffixes": ["x"]}, {"name": "a", "suffixes": ["y"]}],
+            [{"name": "a", "suffixes": ["x" * 64]}],
+            [{"name": "a", "suffixes": ["x"], "keywords": ["y"]}],
         ):
-            res = client.put("/api/v1/admin/config", json={"shortmail": {"categories": broken}}, headers=ADMIN)
+            res = saving(broken)
             assert res.status_code == 400, (broken, res.text)
         # A rejected list is not written.
-        assert client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["categories"] == saved
+        assert saved() == [{"name": "old", "suffixes": ["a.test"]}]
 
     def test_the_patch_stores_the_list_cleaned(self):
         config = {}
@@ -703,8 +731,124 @@ class TestCategories:
             {"name": "own", "keywords": [" TWO.example ", "two.example", "Three.Example"]},
         ]}})
         assert config["shortmail"]["categories"] == [
-            {"name": "own", "keywords": ["two.example", "three.example"]},
+            {"name": "own", "suffixes": ["two.example", "three.example"]},
         ]
+
+
+class TestNarrowedCreation:
+    """A creation request may ask for one category, or for domains ending in
+    one suffix; the queue and the quota work the same within that part."""
+
+    NAMES = ("a.ipv64.net", "b.ipv64.net", "c.home64.de", "d.us.ci", "plain.example")
+
+    def _pool(self, db):
+        for name in self.NAMES:
+            _domain(db, name)
+
+    @staticmethod
+    def _create(client, **body):
+        return client.post(CREATE, json=body, headers=WEB)
+
+    @staticmethod
+    def _used(db):
+        return sorted(row.domain for row in db.query(ShortAddress).all())
+
+    def test_a_category_picks_only_its_domains_and_spreads_them(self, client, db_session):
+        self._pool(db_session)
+        answers = [self._create(client, category="ipv64") for _ in range(6)]
+        assert [a.status_code for a in answers] == [200] * 6
+        assert {a.json()["category"] for a in answers} == {"ipv64"}
+        # Three domains, two mailboxes each per minute, spread over all of them.
+        assert self._used(db_session) == ["a.ipv64.net"] * 2 + ["b.ipv64.net"] * 2 + ["c.home64.de"] * 2
+        seventh = self._create(client, category="ipv64")
+        assert seventh.status_code == 429 and 1 <= int(seventh.headers["Retry-After"]) <= 60
+        assert seventh.json()["detail"]["code"] == "quota_exhausted"
+        assert 'in the category "ipv64"' in seventh.json()["detail"]["message"]
+        # The rest of the pool is untouched by that, and stays available.
+        after = self._create(client)
+        assert after.status_code == 200 and after.json()["domain"] in ("d.us.ci", "plain.example")
+
+    def test_a_suffix_picks_the_domains_ending_with_it(self, client, db_session):
+        self._pool(db_session)
+        two = [self._create(client, suffix="home64.de") for _ in range(2)]
+        assert [r.json()["domain"] for r in two] == ["c.home64.de"] * 2
+        assert self._create(client, suffix="home64.de").status_code == 429
+        # Read like a suffix of the categories, and it need not be one of them.
+        assert self._create(client, suffix=" IPV64.NET ").json()["domain"] == "a.ipv64.net"
+        outside = self._create(client, suffix="example")
+        assert outside.json()["domain"] == "plain.example" and outside.json()["category"] is None
+        # A whole name is the ending of itself: that one domain, within its quota.
+        one = [self._create(client, suffix="b.ipv64.net") for _ in range(3)]
+        assert [r.status_code for r in one] == [200, 200, 429]
+        assert {r.json().get("domain") for r in one[:2]} == {"b.ipv64.net"}
+
+    def test_what_does_not_exist_or_cannot_be_asked_for_is_a_422(self, client, db_session):
+        self._pool(db_session)
+        both = self._create(client, category="ipv64", suffix="ipv64.net")
+        assert both.status_code == 422 and "not both" in both.text
+        unknown = self._create(client, category="nope")
+        assert unknown.status_code == 422
+        # The names that exist are told: a caller has no other way to learn them.
+        assert "Categories: ipv64, dnshe" in unknown.text
+        for bad in ("*", "a b", "x" * 64, "us.ci/", "."):
+            assert self._create(client, suffix=bad).status_code == 422, bad
+        # A name is still not given, only asked for by its ending.
+        assert self._create(client, domain="a.ipv64.net", suffix="ipv64.net").status_code == 422
+        # Nothing was created by any of them.
+        assert self._used(db_session) == []
+
+    def test_no_ready_domain_in_the_category_is_503(self, client, db_session):
+        self._pool(db_session)
+        db_session.query(ShortDomain).filter(ShortDomain.domain == "d.us.ci").update(
+            {"enabled": False}, synchronize_session=False
+        )
+        db_session.commit()
+        res = self._create(client, category="dnshe")
+        assert res.status_code == 503 and res.json()["detail"]["code"] == "pool_empty"
+        assert 'in the category "dnshe"' in res.json()["detail"]["message"]
+        res = self._create(client, suffix="nothing.test")
+        assert res.status_code == 503 and 'ending with "nothing.test"' in res.json()["detail"]["message"]
+        # That says nothing about the rest of the pool.
+        assert self._create(client).status_code == 200
+
+    def test_a_refusal_is_remembered_per_request_kind(self, client, db_session):
+        self._pool(db_session)
+        for _ in range(2):
+            assert self._create(client, suffix="home64.de").status_code == 200
+        assert self._create(client, suffix="home64.de").status_code == 429
+
+        with _queries_on(db_session, "short_domains") as statements:
+            assert self._create(client, suffix="home64.de").status_code == 429
+        assert not [s for s in statements if "short_domains" in s]
+
+        # Another suffix, and the whole pool, are other requests.
+        with _queries_on(db_session, "short_domains") as statements:
+            assert self._create(client, suffix="us.ci").status_code == 200
+            assert self._create(client).status_code == 200
+        assert len([s for s in statements if "short_domains" in s]) >= 2
+
+        queue.forget_refusal()
+        with _queries_on(db_session, "short_domains") as statements:
+            assert self._create(client, suffix="home64.de").status_code == 429
+        assert [s for s in statements if "short_domains" in s]
+
+    def test_the_whole_pool_being_used_up_covers_every_category(self, client, db_session):
+        self._pool(db_session)
+        for _ in range(10):
+            assert self._create(client).status_code == 200
+        assert self._create(client).status_code == 429
+
+        with _queries_on(db_session, "short_domains") as statements:
+            assert self._create(client, category="ipv64").status_code == 429
+            assert self._create(client, suffix="plain.example").status_code == 429
+        assert not [s for s in statements if "short_domains" in s]
+
+    def test_admission_is_the_same_for_a_narrowed_request(self, client, db_session, monkeypatch):
+        self._pool(db_session)
+        monkeypatch.setattr(settings, "SHORT_ALLOW_API_CREATION", False)
+        assert self._create(client, category="ipv64").status_code == 200          # the web marker
+        assert client.post(CREATE, json={"category": "ipv64"}).status_code == 403
+        assert self._used(db_session) == ["a.ipv64.net"]
 
 
 # ---------------------------------------------------------------------------

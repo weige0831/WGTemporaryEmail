@@ -173,13 +173,14 @@ def _status_filters(status: Optional[str]) -> list:
 def list_domains(
     db, page: int = 1, per_page: int = 20, search: Optional[str] = None, status: Optional[str] = None,
     category: Optional[str] = None, uncategorized: bool = False, exact: bool = False,
+    suffix: Optional[str] = None,
 ) -> dict:
     """One page of the pool; the count and the rows come from the database, so
     thousands of domains never have to be loaded at once.
 
     ``exact`` narrows ``search`` to the one domain of that name; ``category``
     to the domains the module files under that name, ``uncategorized`` to
-    those in no category.
+    those in no category, ``suffix`` to those whose name ends with it.
     """
     cats = categories.categories()
     filters = _status_filters(status)
@@ -189,7 +190,7 @@ def list_domains(
             ShortDomain.domain == term if exact
             else ShortDomain.domain.ilike(f'%{escape_like(term)}%', escape='\\')
         )
-    filters += categories.filters(category, uncategorized, cats)
+    filters += categories.filters(category, uncategorized, suffix, cats)
     total = db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
     rows = (
         db.query(ShortDomain)

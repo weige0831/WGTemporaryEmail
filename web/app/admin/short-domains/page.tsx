@@ -72,14 +72,16 @@ type Filters = {
   exact: boolean
   // A category name, NO_CATEGORY, or "" for every domain.
   category: string
+  // A suffix the domain name has to end with.
+  suffix: string
 }
-const NO_FILTERS: Filters = { page: 1, status: "", search: "", exact: false, category: "" }
+const NO_FILTERS: Filters = { page: 1, status: "", search: "", exact: false, category: "", suffix: "" }
 
-// A category while it is edited: the keywords as typed.
-type CategoryRow = { name: string; keywords: string }
+// A category while it is edited: the suffixes as typed.
+type CategoryRow = { name: string; suffixes: string }
 
-// What a keyword of a category may look like (the server checks the same).
-const KEYWORD_RE = /^(?=.*[a-z0-9])[a-z0-9.-]{1,63}$/
+// What a suffix of a category may look like (the server checks the same).
+const SUFFIX_RE = /^(?=.*[a-z0-9])[a-z0-9.-]{1,63}$/
 
 const INT_SETTINGS: { key: SettingKey; labelKey: string; min: number; max: number }[] = [
   { key: "address_lifetime_hours", labelKey: "admin.shortSettingLifetime", min: 1, max: 720 },
@@ -90,23 +92,23 @@ const INT_SETTINGS: { key: SettingKey; labelKey: string; min: number; max: numbe
   { key: "max_storage_mb", labelKey: "admin.shortSettingStorage", min: 0, max: 10000000 },
 ]
 
-// Names and keywords may arrive one per line, or comma/semicolon/space separated.
+// Names and suffixes may arrive one per line, or comma/semicolon/space separated.
 function splitNames(text: string): string[] {
   return text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
 }
 
 // The edited rows as they are saved, or null when one of them is not a
-// category: a unique name without whitespace, and at least one keyword.
+// category: a unique name without whitespace, and at least one suffix.
 function parseCategories(rows: CategoryRow[]): ShortCategory[] | null {
   const names = new Set<string>()
   const out: ShortCategory[] = []
   for (const row of rows) {
     const name = row.name.trim()
-    const keywords = [...new Set(splitNames(row.keywords).map((k) => k.trim().toLowerCase()))]
+    const suffixes = [...new Set(splitNames(row.suffixes).map((s) => s.trim().toLowerCase()))]
     if (!name || name.split(/\s+/).length > 1 || names.has(name)) return null
-    if (keywords.length === 0 || keywords.some((k) => !KEYWORD_RE.test(k))) return null
+    if (suffixes.length === 0 || suffixes.some((s) => !SUFFIX_RE.test(s))) return null
     names.add(name)
-    out.push({ name, keywords })
+    out.push({ name, suffixes })
   }
   return out
 }
@@ -197,6 +199,7 @@ export default function AdminShortDomains() {
           status: next.status || undefined,
           category: next.category && next.category !== NO_CATEGORY ? next.category : undefined,
           uncategorized: next.category === NO_CATEGORY || undefined,
+          suffix: next.suffix || undefined,
         }),
         REQUEST_TIMEOUT_MS, t("admin.requestTimeout", { s: REQUEST_TIMEOUT_MS / 1000 }),
       )
@@ -249,26 +252,22 @@ export default function AdminShortDomains() {
     fetchDomains({ ...latest.current, page: 1, search: domain, exact: true })
   }
 
-  // Picking a keyword is typing it into the search box: the box keeps saying
-  // what the list is narrowed to.
-  const pickKeyword = (keyword: string) => {
-    submitted.current = keyword
-    setSearchInput(keyword)
-    fetchDomains({ ...latest.current, page: 1, search: keyword, exact: false })
+  // The suffix select is a filter of its own: the ending of the name, not a
+  // text to look for.
+  const pickSuffix = (suffix: string) => {
+    fetchDomains({ ...latest.current, page: 1, suffix })
   }
 
   const pickCategory = (value: string) => {
     const now = latest.current
-    const before = stats?.categories.find((item) => item.name === now.category)
-    // A keyword picked in, or a single domain of, the category just left
-    // would match nothing in the new one.
-    const leftBehind = !!before && before.keywords.includes(now.search)
-    if (leftBehind || now.exact) {
+    // The suffixes belong to the category just left, and so does a single
+    // domain the list was narrowed to.
+    if (now.exact) {
       submitted.current = ""
       setSearchInput("")
     }
     fetchDomains({
-      ...now, page: 1, category: value, search: leftBehind || now.exact ? "" : now.search, exact: false,
+      ...now, page: 1, category: value, suffix: "", search: now.exact ? "" : now.search, exact: false,
     })
   }
 
@@ -301,10 +300,14 @@ export default function AdminShortDomains() {
         setSettings(next)
         // A config without the list runs on the default categories.
         const saved = section.categories === undefined ? SHORT_DEFAULT_CATEGORIES : section.categories
-        const rows: CategoryRow[] = (Array.isArray(saved) ? saved : []).map((item) => ({
-          name: String(item?.name ?? ""),
-          keywords: Array.isArray(item?.keywords) ? item.keywords.join(", ") : String(item?.keywords ?? ""),
-        }))
+        const rows: CategoryRow[] = (Array.isArray(saved) ? saved : []).map((item) => {
+          // A list saved by 1.6.20 calls the suffixes "keywords".
+          const list = Array.isArray(item?.suffixes) ? item.suffixes : item?.keywords
+          return {
+            name: String(item?.name ?? ""),
+            suffixes: Array.isArray(list) ? list.join(", ") : String(list ?? ""),
+          }
+        })
         rowsSaved.current = JSON.stringify(rows)
         setCategoryRows(rows)
       } catch {
@@ -588,11 +591,9 @@ export default function AdminShortDomains() {
   const items = data?.items || []
   const allOnPageSelected = items.length > 0 && items.every((row) => selected.has(row.id))
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
-  const filtered = !!(filters.search || filters.status || filters.category)
+  const filtered = !!(filters.search || filters.status || filters.category || filters.suffix)
   // The category the list is narrowed to, with its counts.
   const category = stats?.categories.find((item) => item.name === filters.category)
-  // The keyword select follows the search box when its text is one of them.
-  const keyword = category && !filters.exact && category.keywords.includes(filters.search) ? filters.search : ""
   const categoriesEdited = JSON.stringify(categoryRows) !== rowsSaved.current
 
   const statusBadge = (row: ShortDomain) => {
@@ -744,11 +745,11 @@ export default function AdminShortDomains() {
                 spellCheck={false}
               />
               <Input
-                aria-label={t("admin.shortCategoryKeywords")}
-                placeholder={t("admin.shortCategoryKeywords")}
-                value={row.keywords}
+                aria-label={t("admin.shortCategorySuffixes")}
+                placeholder={t("admin.shortCategorySuffixes")}
+                value={row.suffixes}
                 onChange={(e) =>
-                  setCategoryRows((rows) => rows.map((item, i) => (i === index ? { ...item, keywords: e.target.value } : item)))
+                  setCategoryRows((rows) => rows.map((item, i) => (i === index ? { ...item, suffixes: e.target.value } : item)))
                 }
                 className="min-w-[240px] flex-1 font-mono"
                 spellCheck={false}
@@ -765,7 +766,7 @@ export default function AdminShortDomains() {
             </div>
           ))}
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={() => setCategoryRows((rows) => [...rows, { name: "", keywords: "" }])}>
+            <Button variant="outline" onClick={() => setCategoryRows((rows) => [...rows, { name: "", suffixes: "" }])}>
               <Plus className="h-4 w-4 mr-2" />
               {t("admin.shortCategoryAdd")}
             </Button>
@@ -911,15 +912,15 @@ export default function AdminShortDomains() {
             </select>
             {category && (
               <select
-                aria-label={t("admin.shortFilterKeyword")}
-                value={keyword}
-                onChange={(e) => pickKeyword(e.target.value)}
+                aria-label={t("admin.shortFilterSuffix")}
+                value={filters.suffix}
+                onChange={(e) => pickSuffix(e.target.value)}
                 className="h-10 rounded-md border border-input bg-background px-3 text-sm font-mono"
               >
-                <option value="">{t("admin.shortFilterKeyword")}</option>
-                {category.keyword_counts.map((item) => (
-                  <option key={item.keyword} value={item.keyword}>
-                    {item.keyword} ({item.total})
+                <option value="">{t("admin.shortFilterSuffix")}</option>
+                {category.suffix_counts.map((item) => (
+                  <option key={item.suffix} value={item.suffix}>
+                    {item.suffix} ({item.total})
                   </option>
                 ))}
               </select>

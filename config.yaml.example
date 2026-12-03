@@ -256,15 +256,18 @@ shortmail:
   # 是否允许网页面板以外的来源创建短期域名邮箱（API 创建总开关）
   allow_api_creation: true
 
-  # 域名分类。域名包含某个分类的任一关键词就归入该分类（按列表顺序，第一个
-  # 匹配的分类为准），不随域名存储，改了立即生效，不需要迁移。后台的域名列表
-  # 可以按分类、按单个关键词筛选。最多 50 个分类，每个 1-100 个关键词；关键词只
-  # 能用字母、数字、点和连字符（如 ipv64.net）。留空列表 [] 表示不分类。
+  # 域名分类。域名以某个分类的任一后缀结尾（在点的边界上）就归入该分类，按列表顺序，
+  # 第一个匹配的分类为准；域名中间恰好含有同样的字母不算（如 status.circle 不属于
+  # us.ci）。分类不随域名存储，改了立即生效，不需要迁移。后台的域名列表可以按分类、按
+  # 单个后缀筛选；创建邮箱的接口（POST /api/v1/short/addresses）可以带 category 或
+  # suffix 指定取哪一类域名。最多 50 个分类，每个 1-100 个后缀；后缀只能用字母、数字、
+  # 点和连字符（如 ipv64.net），最长 63 个字符。留空列表 [] 表示不分类。
+  # （1.6.20 里这一项叫 keywords，仍然接受，保存时改写成 suffixes。）
   categories:
     - name: ipv64
-      keywords: [ipv64.net, home64.de, ipv64.de]
+      suffixes: [ipv64.net, home64.de, ipv64.de]
     - name: dnshe
-      keywords: [us.ci, cc.cd, ccwu.cc, ddns.ge, kz.ci, xyz.cide5.net]
+      suffixes: [us.ci, cc.cd, ccwu.cc, ddns.ge, kz.ci, xyz.cide5.net]
 
 # 维护模式：开启后前台页面和 API 对访客都返回“服务维护中，暂不可用”（HTTP 503）。
 # 后台、健康检查照常可用，邮件照常接收。也可以在后台“设置”页开关，立即生效。

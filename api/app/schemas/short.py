@@ -27,10 +27,15 @@ class ShortStatusResponse(BaseModel):
 
 
 class ShortAddressCreate(BaseModel):
-    """The queue picks the domain; a creation request carries nothing."""
+    """The queue picks the domain. A request may narrow the choice to the
+    domains of one ``category``, or to those whose name ends with one
+    ``suffix`` (one of the two), never to a single name by ``domain`` or to a
+    local part by ``username``."""
     # extra="forbid" is the "no choosing a domain" rule itself: sending
     # `domain` or `username` is a 422, not a silently ignored field.
     model_config = ConfigDict(extra='forbid')
+    category: Optional[str] = Field(None, max_length=40)
+    suffix: Optional[str] = Field(None, max_length=63)
 
 
 class ShortAddressResponse(BaseModel):
@@ -42,6 +47,8 @@ class ShortAddressResponse(BaseModel):
     email: str
     token: str
     domain: str
+    # The category (shortmail.categories) the domain belongs to, None for none.
+    category: Optional[str] = None
     created_at: datetime
     expires_at: datetime
 
@@ -73,8 +80,8 @@ class ShortDomainAddResult(BaseModel):
 class ShortDomainResult(BaseModel):
     id: int
     domain: str
-    # The first category (shortmail.categories) a keyword of which the name
-    # contains; None for a domain in no category.
+    # The first category (shortmail.categories) a suffix of which the name
+    # ends with; None for a domain in no category.
     category: Optional[str] = None
     enabled: bool
     # The domain is switched off by the automatic MX check (not by the
@@ -126,18 +133,18 @@ class ShortDomainBatchResult(BaseModel):
     affected_mailboxes: int = 0
 
 
-class ShortKeywordStats(BaseModel):
-    keyword: str
-    # Domains of the category whose name contains the keyword.
+class ShortSuffixStats(BaseModel):
+    suffix: str
+    # Domains of the category whose name ends with the suffix.
     total: int
 
 
 class ShortCategoryStats(BaseModel):
     name: str
-    keywords: List[str]
+    suffixes: List[str]
     total: int
     ready: int
-    keyword_counts: List[ShortKeywordStats]
+    suffix_counts: List[ShortSuffixStats]
 
 
 class ShortStatsResponse(BaseModel):
