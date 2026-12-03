@@ -1955,12 +1955,12 @@ class TestMxNameservers:
 
     def test_the_list_is_validated(self):
         clean = mxcheck.validate_nameservers
-        assert clean([" 223.5.5.5 ", "223.6.6.6", "223.5.5.5"]) == ["223.5.5.5", "223.6.6.6"]
+        assert clean([" 192.0.2.1 ", "198.51.100.1", "192.0.2.1"]) == ["192.0.2.1", "198.51.100.1"]
         # From a hand-edited file: what is not an address is dropped, the rest is used.
-        assert clean(["223.5.5.5", "not an address", 1234]) == ["223.5.5.5"]
-        assert clean("223.5.5.5") == [] and clean(None) == []
-        for broken in ("223.5.5.5", None, ["a"], {"a": 1}, ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"],
-                       ["223.5.5.5", "x"]):
+        assert clean(["192.0.2.1", "not an address", 1234]) == ["192.0.2.1"]
+        assert clean("192.0.2.1") == [] and clean(None) == []
+        for broken in ("192.0.2.1", None, ["a"], {"a": 1}, ["192.0.2.1", "198.51.100.1", "203.0.113.1", "192.0.2.2"],
+                       ["192.0.2.1", "x"]):
             with pytest.raises(ValueError, match="shortmail.mx_nameservers"):
                 clean(broken, strict=True)
 
@@ -1978,13 +1978,13 @@ class TestMxNameservers:
 
         monkeypatch.setattr(mxcheck.dns.resolver, "Resolver", Resolver)
         monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
-        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", ["223.5.5.5", "223.6.6.6"])
+        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", ["192.0.2.1", "198.51.100.1"])
         assert mxcheck.lookup_mx("a.test").kind == mxcheck.OK
-        assert made[-1].nameservers == ["223.5.5.5", "223.6.6.6"]
+        assert made[-1].nameservers == ["192.0.2.1", "198.51.100.1"]
         # A changed setting is used by the very next look-up.
-        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", ["1.0.0.1"])
+        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", ["203.0.113.1"])
         mxcheck.lookup_mx("a.test")
-        assert made[-1].nameservers == ["1.0.0.1"]
+        assert made[-1].nameservers == ["203.0.113.1"]
         # Empty: the server's own resolver.
         monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", [])
         mxcheck.lookup_mx("a.test")
@@ -1997,14 +1997,14 @@ class TestMxNameservers:
         def saved():
             return client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["mx_nameservers"]
 
-        res = saving([" 223.5.5.5 ", "223.6.6.6"])
+        res = saving([" 192.0.2.1 ", "198.51.100.1"])
         assert res.status_code == 200, res.text
         assert res.json()["restart_required"] is False
-        assert saved() == ["223.5.5.5", "223.6.6.6"]
-        for broken in ("223.5.5.5", ["not-an-address"], ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]):
+        assert saved() == ["192.0.2.1", "198.51.100.1"]
+        for broken in ("192.0.2.1", ["not-an-address"], ["192.0.2.1", "198.51.100.1", "203.0.113.1", "192.0.2.2"]):
             res = saving(broken)
             assert res.status_code == 400 and "shortmail.mx_nameservers" in res.json()["detail"], res.text
-        assert saved() == ["223.5.5.5", "223.6.6.6"]
+        assert saved() == ["192.0.2.1", "198.51.100.1"]
         assert saving([]).status_code == 200 and saved() == []
 
 

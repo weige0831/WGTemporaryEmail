@@ -14,10 +14,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   large pool the resolver decides how long a round takes. Measured from one
   cloud host in China, 100 lookups in flight, three rounds of 500 ready names
   each: the path a container takes by default (the Docker resolver, which
-  forwards to 8.8.8.8 when the host has only a loopback resolver) answered
-  67-96 lookups a second and lost up to a tenth of them to timeouts;
-  `223.5.5.5` answered 174-201 a second without one lost. Only the MX check
-  asks these resolvers; receiving mail does not.
+  forwards to a public resolver abroad when the host has only a loopback
+  resolver) answered 67-96 lookups a second and lost up to a tenth of them to
+  timeouts; a public resolver in the country (AliDNS) answered 174-201 a
+  second without one lost. Only the MX check asks these resolvers; receiving
+  mail does not.
 
 ### Changed
 

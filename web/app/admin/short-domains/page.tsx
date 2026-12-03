@@ -698,7 +698,6 @@ export default function AdminShortDomains() {
               id="short-mx-nameservers"
               value={resolvers}
               onChange={(e) => setResolvers(e.target.value)}
-              placeholder="223.5.5.5, 223.6.6.6"
               className="font-mono"
               spellCheck={false}
             />

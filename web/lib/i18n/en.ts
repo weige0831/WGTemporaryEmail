@@ -401,7 +401,7 @@ export const en = {
     shortSettingMxCheck: "MX check interval (minutes, 5-1440)",
     shortSettingMxCheckHint: "At every check a domain whose MX records no longer point at this server is switched off and looked at again three minutes later: switched back on at once if its records point here again by then, otherwise looked at again only at its next regular check. Domains you switch off yourself stay off. The log warns when a round of checks takes longer than this interval: the pool is then too large for it.",
     shortSettingResolvers: "DNS resolvers for the MX check (optional)",
-    shortSettingResolversHint: "IP addresses the MX check asks, up to three, separated by spaces or commas; empty for the server's own resolver. Every check is a cold lookup, so a fast resolver keeps a round over a large pool short. Example: 223.5.5.5, 223.6.6.6",
+    shortSettingResolversHint: "IP addresses the MX check asks, up to three, separated by spaces or commas; empty for the server's own resolver. Every check is a cold lookup, so a fast resolver keeps a round over a large pool short.",
     shortSettingResolversInvalid: "Enter up to three IP addresses, or leave the field empty.",
     shortSettingTakes: "Mailboxes per domain per minute (1-20)",
     shortSettingCreateLimit: "Creation requests per IP per minute (0 = unlimited)",

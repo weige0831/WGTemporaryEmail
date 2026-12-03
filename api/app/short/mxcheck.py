@@ -14,8 +14,8 @@ a working domain off.
 addresses); empty means the server's own. Each check is a cold lookup, so how
 long a round over the pool takes is settled by how fast the resolver answers:
 measured from one cloud host in China, the container's default path (the
-Docker resolver, which falls back to 8.8.8.8 when the host has only a
-loopback resolver) answered 70-100 lookups a second with now and then a
+Docker resolver, which falls back to a
+public resolver abroad when the host has only a loopback resolver) answered 70-100 lookups a second with now and then a
 tenth of them lost, and a public resolver in the country 170-200 without
 one lost.
 """
