@@ -4,6 +4,47 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.20] - 2026-12-03
+
+### Fixed
+
+- **The search of the short-domain page works from the button, while typing
+  and after a slow answer.** The "Search" button of `/admin/short-domains`
+  only remembered the text and never asked for the list, so a search by
+  button changed nothing while the page looked stuck. The server was never
+  asked: the list request itself takes about 10 ms for a pool of 12,000
+  domains.
+  - The button, Enter and a pause in typing (350 ms) all fetch the list, each
+    with a single request; a cross clears the search.
+  - A request that is not answered within 30 seconds ends with a message
+    instead of leaving the list waiting, and an answer that arrives after a
+    newer one no longer overwrites it.
+  - An empty list says that no domain matches the filters when filters are
+    set.
+
+### Added
+
+- **Categories for the short-domain pool.** `shortmail.categories` (in
+  config.yaml, edited in a new card of `/admin/short-domains`) groups the
+  domains by keywords: a domain whose name contains one of a category's
+  keywords belongs to it, and of several matching categories the first in the
+  list wins. Nothing is stored per domain; a saved list takes effect at once
+  and needs no migration.
+  - The default list has two categories: `ipv64` (ipv64.net, home64.de,
+    ipv64.de) and `dnshe` (us.ci, cc.cd, ccwu.cc, ddns.ge, kz.ci,
+    xyz.cide5.net).
+  - Every row of the list shows its category. The list is filtered by
+    category, by the domains in no category, by one keyword of a category
+    (with counts), and from a row by the one domain.
+  - `GET /api/v1/admin/short/domains` and `GET /api/v1/short/domains` take
+    `category`, `uncategorized` and `exact` next to `search` and `status`, and
+    answer with the category of every row; `GET /api/v1/admin/short/stats`
+    counts every category and keyword.
+  - The README (16 languages) documents the categories in the short-domain
+    section.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.19] - 2026-12-03
 
 ### Fixed

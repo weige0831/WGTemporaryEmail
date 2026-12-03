@@ -17,6 +17,16 @@ _PLACEHOLDER_MARKERS = (
     'SAMPLE', 'sample', 'DUMMY', 'dummy',
 )
 
+# Default categories of the short-domain pool (shortmail.categories). A domain
+# belongs to the first category one of whose keywords its name contains.
+DEFAULT_SHORT_CATEGORIES = [
+    {'name': 'ipv64', 'keywords': ['ipv64.net', 'home64.de', 'ipv64.de']},
+    {
+        'name': 'dnshe',
+        'keywords': ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'],
+    },
+]
+
 
 def is_placeholder(value: str) -> bool:
     return any(marker in (value or '') for marker in _PLACEHOLDER_MARKERS)
@@ -196,6 +206,10 @@ class Config:
         # Whether mailbox creation is accepted from anywhere but the bundled
         # web panel: the module's own integration.allow_creation.
         self.SHORT_ALLOW_API_CREATION: bool = short_config.get('allow_api_creation', True) is not False
+        # Categories of the pool: a name and the keywords a domain name has to
+        # contain (app/short/categories.py). The list as written; the module
+        # validates it on reading, so a hand-edited file cannot break startup.
+        self.SHORT_CATEGORIES: list = short_config.get('categories', DEFAULT_SHORT_CATEGORIES)
         # Maintenance mode: pages and the API tell visitors the service is
         # down; the admin API, health checks and the MX stay in service
         # (app/maintenance.py).
@@ -376,6 +390,7 @@ def create_test_config() -> Config:
     config.SHORT_READ_PER_MINUTE = 300
     config.SHORT_MAX_STORAGE_MB = 0
     config.SHORT_ALLOW_API_CREATION = True
+    config.SHORT_CATEGORIES = DEFAULT_SHORT_CATEGORIES
     config.MAINTENANCE_ENABLED = False
     config.LOG_LEVEL = 'info'
     config.LOG_FORMAT = 'json'

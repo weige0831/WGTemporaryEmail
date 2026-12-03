@@ -256,12 +256,18 @@ def token_list_domains(
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="ready | pending | mx_failed | disabled"),
+    category: Optional[str] = Query(None, description="Name of a category of shortmail.categories"),
+    uncategorized: bool = Query(False, description="Only domains that belong to no category"),
+    exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
     db: Session = Depends(get_db),
 ):
     """One page of the pool."""
     if status is not None and status not in STATUSES:
         raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
-    return domains.list_domains(db, page=page, per_page=per_page, search=search, status=status)
+    return domains.list_domains(
+        db, page=page, per_page=per_page, search=search, status=status,
+        category=category, uncategorized=uncategorized, exact=exact,
+    )
 
 
 @domain_router.patch('/{domain}', response_model=ShortDomainResult)

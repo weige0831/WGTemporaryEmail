@@ -635,6 +635,9 @@ export type ShortDomainStatus = 'ready' | 'pending' | 'mx_failed' | 'disabled'
 export interface ShortDomain {
   id: number
   domain: string
+  // The first category (shortmail.categories) a keyword of which the name
+  // contains; null for a domain in no category.
+  category: string | null
   enabled: boolean
   // Switched off by the automatic MX check, not by the operator; the check
   // switches it back on once its MX records point here again.
@@ -671,6 +674,20 @@ export interface ShortAddResult {
   invalid_count: number
 }
 
+export interface ShortKeywordCount {
+  keyword: string
+  // Domains of the category whose name contains the keyword.
+  total: number
+}
+
+export interface ShortCategoryStats {
+  name: string
+  keywords: string[]
+  total: number
+  ready: number
+  keyword_counts: ShortKeywordCount[]
+}
+
 export interface ShortStats {
   domains_total: number
   domains_ready: number
@@ -684,6 +701,9 @@ export interface ShortStats {
   emails_last_hour: number
   address_lifetime_hours: number
   mx_check_minutes: number
+  // The pool by category, and the domains in none.
+  categories: ShortCategoryStats[]
+  uncategorized: number
 }
 
 export interface ShortMailbox {
@@ -725,6 +745,32 @@ export const SHORT_SETTINGS_DEFAULTS = {
   allow_api_creation: true,
 }
 
+/** One category of the pool as it is saved: a domain whose name contains any
+ * of the keywords belongs to the category. */
+export interface ShortCategory {
+  name: string
+  keywords: string[]
+}
+
+/** The categories a config without `shortmail.categories` runs with. */
+export const SHORT_DEFAULT_CATEGORIES: ShortCategory[] = [
+  { name: 'ipv64', keywords: ['ipv64.net', 'home64.de', 'ipv64.de'] },
+  { name: 'dnshe', keywords: ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net'] },
+]
+
+export interface ShortDomainFilter {
+  page?: number
+  per_page?: number
+  // Domains whose name contains this text.
+  search?: string
+  // ... or that carry exactly this name (search is the whole domain).
+  exact?: boolean
+  status?: ShortDomainStatus | ''
+  // The name of a category, or uncategorized for the domains in none.
+  category?: string
+  uncategorized?: boolean
+}
+
 const SHORT_ROOT = '/api/v1/admin/short'
 
 export const shortAdminApi = {
@@ -732,12 +778,15 @@ export const shortAdminApi = {
     return request(SHORT_ROOT + '/stats')
   },
 
-  listDomains(params: { page?: number; per_page?: number; search?: string; status?: string } = {}): Promise<ShortDomainList> {
+  listDomains(params: ShortDomainFilter = {}): Promise<ShortDomainList> {
     const query = new URLSearchParams()
     if (params.page) query.set('page', params.page.toString())
     if (params.per_page) query.set('per_page', params.per_page.toString())
     if (params.search) query.set('search', params.search)
+    if (params.exact) query.set('exact', 'true')
     if (params.status) query.set('status', params.status)
+    if (params.category) query.set('category', params.category)
+    if (params.uncategorized) query.set('uncategorized', 'true')
     return request(`${SHORT_ROOT}/domains?${query}`)
   },
 

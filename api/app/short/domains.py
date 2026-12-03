@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.models import ShortAddress, ShortAttachment, ShortDomain, ShortEmail
 from app.schemas.short import MAX_INVALID_ECHO
-from app.short import queue
+from app.short import categories, queue
 from app.short.common import (
     STATUS_DISABLED,
     STATUS_MX_FAILED,
@@ -130,11 +130,13 @@ def add_domains(db, entries: Iterable[str]) -> dict:
     }
 
 
-def to_result(row: ShortDomain) -> dict:
+def to_result(row: ShortDomain, cats: Optional[List[dict]] = None) -> dict:
     minute = queue.current_minute()
     return {
         'id': row.id,
         'domain': row.domain,
+        # Worked out from the category list, not stored with the domain.
+        'category': categories.category_of(row.domain, cats),
         'enabled': bool(row.enabled),
         'auto_disabled': bool(row.auto_disabled),
         'mx_ok': bool(row.mx_ok),
@@ -170,12 +172,24 @@ def _status_filters(status: Optional[str]) -> list:
 
 def list_domains(
     db, page: int = 1, per_page: int = 20, search: Optional[str] = None, status: Optional[str] = None,
+    category: Optional[str] = None, uncategorized: bool = False, exact: bool = False,
 ) -> dict:
     """One page of the pool; the count and the rows come from the database, so
-    thousands of domains never have to be loaded at once."""
+    thousands of domains never have to be loaded at once.
+
+    ``exact`` narrows ``search`` to the one domain of that name; ``category``
+    to the domains the module files under that name, ``uncategorized`` to
+    those in no category.
+    """
+    cats = categories.categories()
     filters = _status_filters(status)
     if search:
-        filters.append(ShortDomain.domain.ilike(f'%{escape_like(search.strip().lower())}%', escape='\\'))
+        term = search.strip().lower()
+        filters.append(
+            ShortDomain.domain == term if exact
+            else ShortDomain.domain.ilike(f'%{escape_like(term)}%', escape='\\')
+        )
+    filters += categories.filters(category, uncategorized, cats)
     total = db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
     rows = (
         db.query(ShortDomain)
@@ -186,7 +200,7 @@ def list_domains(
         .all()
     )
     return {
-        'items': [to_result(row) for row in rows],
+        'items': [to_result(row, cats) for row in rows],
         'total': total,
         'page': page,
         'per_page': per_page,
@@ -332,4 +346,6 @@ def stats(db) -> dict:
         'emails_last_hour': db.query(func.count(ShortEmail.id))
         .filter(ShortEmail.received_at > now - timedelta(hours=1))
         .scalar() or 0,
+        # 'categories' and 'uncategorized': the pool by category.
+        **categories.stats(db),
     }

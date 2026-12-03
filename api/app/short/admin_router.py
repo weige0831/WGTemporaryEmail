@@ -57,14 +57,20 @@ def short_stats(db: Session = Depends(get_db)):
 def list_short_domains(
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
-    search: Optional[str] = Query(None),
+    search: Optional[str] = Query(None, description="Part of the domain name"),
     status: Optional[str] = Query(None, description="ready | pending | mx_failed | disabled"),
+    category: Optional[str] = Query(None, description="Name of a category of shortmail.categories"),
+    uncategorized: bool = Query(False, description="Only domains that belong to no category"),
+    exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
     db: Session = Depends(get_db),
 ):
     """One page of the domain pool, counted and filtered in the database."""
     if status is not None and status not in STATUSES:
         raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
-    return domains.list_domains(db, page=page, per_page=per_page, search=search, status=status)
+    return domains.list_domains(
+        db, page=page, per_page=per_page, search=search, status=status,
+        category=category, uncategorized=uncategorized, exact=exact,
+    )
 
 
 @router.post('/domains', response_model=ShortDomainAddResult)

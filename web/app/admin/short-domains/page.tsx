@@ -1,7 +1,20 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { AlertTriangle, Globe, Layers, ListPlus, Plus, RefreshCw, Search, Trash2 } from "lucide-react"
+import {
+  AlertTriangle,
+  ArrowDown,
+  ArrowUp,
+  Globe,
+  Layers,
+  ListPlus,
+  Plus,
+  RefreshCw,
+  Search,
+  Tags,
+  Trash2,
+  X,
+} from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -11,10 +24,12 @@ import {
   adminApi,
   ApiError,
   formatDateTime,
+  SHORT_DEFAULT_CATEGORIES,
   SHORT_SETTINGS_DEFAULTS,
   shortAdminApi,
   type AdminShortMailboxDetail,
   type ShortAddResult,
+  type ShortCategory,
   type ShortDomain,
   type ShortDomainList,
   type ShortDomainStatus,
@@ -35,9 +50,36 @@ const STATUS_LABEL: Record<ShortDomainStatus, string> = {
   disabled: "admin.shortStatusDisabled",
 }
 const STATS_REFRESH_MS = 15000
+// The list is searched after a pause in typing; Enter and the button do not wait.
+const SEARCH_DELAY_MS = 350
+// fetch has no timeout of its own: without one, a request that is never
+// answered leaves the list waiting for good.
+const REQUEST_TIMEOUT_MS = 30000
+// Value of the category select for the domains that belong to no category.
+const NO_CATEGORY = "other"
 
 type SettingKey = keyof typeof SHORT_SETTINGS_DEFAULTS
 type SettingValue = string | boolean
+
+// What the list shows. One object, so that a change is fetched together with
+// the values it was made for.
+type Filters = {
+  page: number
+  status: "" | ShortDomainStatus
+  // Text the domain name has to contain.
+  search: string
+  // The search text is the whole domain name ("only this domain" of a row).
+  exact: boolean
+  // A category name, NO_CATEGORY, or "" for every domain.
+  category: string
+}
+const NO_FILTERS: Filters = { page: 1, status: "", search: "", exact: false, category: "" }
+
+// A category while it is edited: the keywords as typed.
+type CategoryRow = { name: string; keywords: string }
+
+// What a keyword of a category may look like (the server checks the same).
+const KEYWORD_RE = /^(?=.*[a-z0-9])[a-z0-9.-]{1,63}$/
 
 const INT_SETTINGS: { key: SettingKey; labelKey: string; min: number; max: number }[] = [
   { key: "address_lifetime_hours", labelKey: "admin.shortSettingLifetime", min: 1, max: 720 },
@@ -48,18 +90,45 @@ const INT_SETTINGS: { key: SettingKey; labelKey: string; min: number; max: numbe
   { key: "max_storage_mb", labelKey: "admin.shortSettingStorage", min: 0, max: 10000000 },
 ]
 
-// Names may arrive one per line, or comma/semicolon/space separated.
-function splitDomains(text: string): string[] {
+// Names and keywords may arrive one per line, or comma/semicolon/space separated.
+function splitNames(text: string): string[] {
   return text.split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean)
+}
+
+// The edited rows as they are saved, or null when one of them is not a
+// category: a unique name without whitespace, and at least one keyword.
+function parseCategories(rows: CategoryRow[]): ShortCategory[] | null {
+  const names = new Set<string>()
+  const out: ShortCategory[] = []
+  for (const row of rows) {
+    const name = row.name.trim()
+    const keywords = [...new Set(splitNames(row.keywords).map((k) => k.trim().toLowerCase()))]
+    if (!name || name.split(/\s+/).length > 1 || names.has(name)) return null
+    if (keywords.length === 0 || keywords.some((k) => !KEYWORD_RE.test(k))) return null
+    names.add(name)
+    out.push({ name, keywords })
+  }
+  return out
+}
+
+// Rejects with `message` when `work` has not answered after `ms`.
+function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = window.setTimeout(() => reject(new ApiError(0, message)), ms)
+    work.then(
+      (value) => { window.clearTimeout(timer); resolve(value) },
+      (error) => { window.clearTimeout(timer); reject(error) },
+    )
+  })
 }
 
 export default function AdminShortDomains() {
   const { t } = useI18n()
   const [stats, setStats] = useState<ShortStats | null>(null)
   const [data, setData] = useState<ShortDomainList | null>(null)
-  const [page, setPage] = useState(1)
-  const [status, setStatus] = useState<"" | ShortDomainStatus>("")
-  const [search, setSearch] = useState("")
+  // The filters of the list on screen.
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS)
+  // What is in the search box; it becomes a filter once submitted.
   const [searchInput, setSearchInput] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
@@ -79,6 +148,12 @@ export default function AdminShortDomains() {
 
   const [settings, setSettings] = useState<Partial<Record<SettingKey, SettingValue>>>({})
   const [saving, setSaving] = useState(false)
+
+  const [categoryRows, setCategoryRows] = useState<CategoryRow[]>([])
+  const [savingCategories, setSavingCategories] = useState(false)
+  // The rows as they were loaded or last saved: what differs from this is an
+  // edit, and only an edit is sent.
+  const rowsSaved = useRef("")
 
   const [mailboxQuery, setMailboxQuery] = useState("")
   const [mailboxes, setMailboxes] = useState<ShortMailboxList | null>(null)
@@ -104,29 +179,98 @@ export default function AdminShortDomains() {
     }
   }
 
-  // The filters are parameters so a change can be fetched in the same
-  // handler, before the new state has re-rendered.
-  const fetchDomains = async (p = page, q = search, st: "" | ShortDomainStatus = status) => {
+  // Only the newest request may put its result on screen, so a slow answer to
+  // an earlier search cannot overwrite the one asked for after it.
+  const newest = useRef(0)
+
+  // A change is fetched for the filters it results in, in the same handler,
+  // before the new state has re-rendered. The page takes those filters at
+  // once, so the selects show what was asked for while it loads.
+  const fetchDomains = async (next: Filters) => {
+    const mine = ++newest.current
+    setFilters(next)
     setLoading(true)
     try {
-      const res = await shortAdminApi.listDomains({
-        page: p, per_page: PER_PAGE, search: q || undefined, status: st || undefined,
-      })
+      const res = await withTimeout(
+        shortAdminApi.listDomains({
+          page: next.page, per_page: PER_PAGE, search: next.search || undefined, exact: next.exact || undefined,
+          status: next.status || undefined,
+          category: next.category && next.category !== NO_CATEGORY ? next.category : undefined,
+          uncategorized: next.category === NO_CATEGORY || undefined,
+        }),
+        REQUEST_TIMEOUT_MS, t("admin.requestTimeout", { s: REQUEST_TIMEOUT_MS / 1000 }),
+      )
+      if (mine !== newest.current) return
       setData(res)
       setSelected(new Set())
+      setError("")
     } catch (e) {
-      setError(describe(e))
+      if (mine === newest.current) setError(describe(e))
     } finally {
-      setLoading(false)
+      if (mine === newest.current) setLoading(false)
     }
   }
 
   useEffect(() => {
     // Do not await: the page renders first and the counts fill in.
     fetchStats()
-    fetchDomains(1)
+    fetchDomains(NO_FILTERS)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // The filters of the list on screen, readable from handlers that a render
+  // has not caught up with yet.
+  const latest = useRef(filters)
+  latest.current = filters
+
+  // Enter, the button and a pause in typing all search the text in the box.
+  // `submitted` is the text last asked for, so the pause does not ask again
+  // for what one of the others just did.
+  const submitted = useRef("")
+  const submitSearch = (text: string) => {
+    submitted.current = text
+    fetchDomains({ ...latest.current, page: 1, search: text, exact: false })
+  }
+  useEffect(() => {
+    const text = searchInput.trim()
+    if (text === submitted.current) return
+    const id = window.setTimeout(() => {
+      // Enter, the button or a clear may have asked for this text meanwhile.
+      if (text !== submitted.current) submitSearch(text)
+    }, SEARCH_DELAY_MS)
+    return () => window.clearTimeout(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInput])
+
+  // A row offers to show its domain alone: the whole name, not a part of it.
+  const showOnly = (domain: string) => {
+    submitted.current = domain
+    setSearchInput(domain)
+    fetchDomains({ ...latest.current, page: 1, search: domain, exact: true })
+  }
+
+  // Picking a keyword is typing it into the search box: the box keeps saying
+  // what the list is narrowed to.
+  const pickKeyword = (keyword: string) => {
+    submitted.current = keyword
+    setSearchInput(keyword)
+    fetchDomains({ ...latest.current, page: 1, search: keyword, exact: false })
+  }
+
+  const pickCategory = (value: string) => {
+    const now = latest.current
+    const before = stats?.categories.find((item) => item.name === now.category)
+    // A keyword picked in, or a single domain of, the category just left
+    // would match nothing in the new one.
+    const leftBehind = !!before && before.keywords.includes(now.search)
+    if (leftBehind || now.exact) {
+      submitted.current = ""
+      setSearchInput("")
+    }
+    fetchDomains({
+      ...now, page: 1, category: value, search: leftBehind || now.exact ? "" : now.search, exact: false,
+    })
+  }
 
   // The quota counter changes every minute; keep it current while the page
   // is in view.
@@ -155,6 +299,14 @@ export default function AdminShortDomains() {
         }
         next.allow_api_creation = section.allow_api_creation !== false
         setSettings(next)
+        // A config without the list runs on the default categories.
+        const saved = section.categories === undefined ? SHORT_DEFAULT_CATEGORIES : section.categories
+        const rows: CategoryRow[] = (Array.isArray(saved) ? saved : []).map((item) => ({
+          name: String(item?.name ?? ""),
+          keywords: Array.isArray(item?.keywords) ? item.keywords.join(", ") : String(item?.keywords ?? ""),
+        }))
+        rowsSaved.current = JSON.stringify(rows)
+        setCategoryRows(rows)
       } catch {
         // The settings card stays empty; the domain tools still work.
       }
@@ -163,7 +315,7 @@ export default function AdminShortDomains() {
   }, [])
 
   const refreshAll = async () => {
-    await Promise.all([fetchStats(), fetchDomains(page, search, status)])
+    await Promise.all([fetchStats(), fetchDomains(latest.current)])
   }
 
   // A fresh import is checked about a second later. Refresh a few times so
@@ -205,7 +357,7 @@ export default function AdminShortDomains() {
   }
 
   const handleBulk = async () => {
-    const names = splitDomains(bulkText)
+    const names = splitNames(bulkText)
     if (names.length === 0) return
     if (names.length > MAX_BULK) {
       setError(t("admin.shortBulkTooMany", { max: MAX_BULK, n: names.length }))
@@ -337,13 +489,56 @@ export default function AdminShortDomains() {
     }
   }
 
+  // The category list has its own save: the order is part of it (the first
+  // category a domain matches is the one it belongs to).
+  const handleSaveCategories = async () => {
+    const edited = parseCategories(categoryRows)
+    if (edited === null) {
+      setNotice("")
+      setError(t("admin.shortCategoryInvalid"))
+      return
+    }
+    setSavingCategories(true)
+    setError("")
+    setNotice("")
+    try {
+      await adminApi.updateConfig({ shortmail: { categories: edited } })
+      rowsSaved.current = JSON.stringify(categoryRows)
+      setNotice(t("admin.shortCategorySaved"))
+      // Domains may have moved between categories, and the one the list is
+      // narrowed to may be gone.
+      fetchStats()
+      fetchDomains({
+        ...latest.current, page: 1, category: edited.some((item) => item.name === latest.current.category)
+          ? latest.current.category : "",
+      })
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : t("admin.saveFailed"))
+    } finally {
+      setSavingCategories(false)
+    }
+  }
+
+  const moveCategory = (index: number, step: -1 | 1) => {
+    setCategoryRows((rows) => {
+      const other = index + step
+      if (other < 0 || other >= rows.length) return rows
+      const next = [...rows]
+      ;[next[index], next[other]] = [next[other], next[index]]
+      return next
+    })
+  }
+
   const searchMailboxes = async (q = mailboxQuery) => {
     const term = q.trim()
     if (!term) return
     setMailboxSearching(true)
     setError("")
     try {
-      setMailboxes(await shortAdminApi.listMailboxes({ search: term, per_page: 20 }))
+      setMailboxes(await withTimeout(
+        shortAdminApi.listMailboxes({ search: term, per_page: 20 }),
+        REQUEST_TIMEOUT_MS, t("admin.requestTimeout", { s: REQUEST_TIMEOUT_MS / 1000 }),
+      ))
     } catch (e) {
       setError(describe(e))
     } finally {
@@ -393,6 +588,12 @@ export default function AdminShortDomains() {
   const items = data?.items || []
   const allOnPageSelected = items.length > 0 && items.every((row) => selected.has(row.id))
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
+  const filtered = !!(filters.search || filters.status || filters.category)
+  // The category the list is narrowed to, with its counts.
+  const category = stats?.categories.find((item) => item.name === filters.category)
+  // The keyword select follows the search box when its text is one of them.
+  const keyword = category && !filters.exact && category.keywords.includes(filters.search) ? filters.search : ""
+  const categoriesEdited = JSON.stringify(categoryRows) !== rowsSaved.current
 
   const statusBadge = (row: ShortDomain) => {
     switch (row.status) {
@@ -498,6 +699,83 @@ export default function AdminShortDomains() {
         </CardContent>
       </Card>
 
+      {/* Categories */}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base flex items-center gap-2">
+            <Tags className="h-4 w-4" />
+            {t("admin.shortCategoriesTitle")}
+          </CardTitle>
+          <CardDescription>{t("admin.shortCategoriesDesc")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {categoryRows.map((row, index) => (
+            <div key={index} className="flex flex-wrap items-center gap-2">
+              <div className="flex gap-1">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  disabled={index === 0}
+                  onClick={() => moveCategory(index, -1)}
+                  title={t("admin.shortMoveUp")}
+                  aria-label={t("admin.shortMoveUp")}
+                >
+                  <ArrowUp className="h-4 w-4" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  disabled={index === categoryRows.length - 1}
+                  onClick={() => moveCategory(index, 1)}
+                  title={t("admin.shortMoveDown")}
+                  aria-label={t("admin.shortMoveDown")}
+                >
+                  <ArrowDown className="h-4 w-4" />
+                </Button>
+              </div>
+              <Input
+                aria-label={t("admin.shortCategoryName")}
+                placeholder={t("admin.shortCategoryName")}
+                value={row.name}
+                onChange={(e) =>
+                  setCategoryRows((rows) => rows.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)))
+                }
+                className="w-36 font-mono"
+                spellCheck={false}
+              />
+              <Input
+                aria-label={t("admin.shortCategoryKeywords")}
+                placeholder={t("admin.shortCategoryKeywords")}
+                value={row.keywords}
+                onChange={(e) =>
+                  setCategoryRows((rows) => rows.map((item, i) => (i === index ? { ...item, keywords: e.target.value } : item)))
+                }
+                className="min-w-[240px] flex-1 font-mono"
+                spellCheck={false}
+              />
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setCategoryRows((rows) => rows.filter((_, i) => i !== index))}
+                title={t("admin.shortCategoryRemove")}
+                aria-label={t("admin.shortCategoryRemove")}
+              >
+                <Trash2 className="h-4 w-4 text-destructive" />
+              </Button>
+            </div>
+          ))}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" onClick={() => setCategoryRows((rows) => [...rows, { name: "", keywords: "" }])}>
+              <Plus className="h-4 w-4 mr-2" />
+              {t("admin.shortCategoryAdd")}
+            </Button>
+            <Button onClick={handleSaveCategories} disabled={savingCategories || !categoriesEdited}>
+              {savingCategories ? t("admin.saving") : t("admin.shortCategorySave")}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Add */}
       <Card>
         <CardHeader className="pb-3">
@@ -540,7 +818,7 @@ export default function AdminShortDomains() {
                 {bulkBusy ? t("admin.shortImporting") : t("admin.shortBulkBtn")}
               </Button>
               <span className="text-xs text-muted-foreground">
-                {t("admin.shortBulkCount", { n: splitDomains(bulkText).length, max: MAX_BULK })}
+                {t("admin.shortBulkCount", { n: splitNames(bulkText).length, max: MAX_BULK })}
               </span>
             </div>
 
@@ -587,30 +865,71 @@ export default function AdminShortDomains() {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 pt-2">
-            <div className="relative flex-1 min-w-[180px] max-w-sm">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
               <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 placeholder={t("admin.shortSearchPlaceholder")}
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    const q = searchInput.trim()
-                    setSearch(q)
-                    setPage(1)
-                    fetchDomains(1, q, status)
-                  }
+                  if (e.key === "Enter") submitSearch(searchInput.trim())
                 }}
-                className="pl-8"
+                className="pl-8 pr-8"
+                spellCheck={false}
               />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    submitted.current = ""
+                    setSearchInput("")
+                    fetchDomains({ ...latest.current, page: 1, search: "", exact: false })
+                  }}
+                  title={t("admin.shortClearSearch")}
+                  aria-label={t("admin.shortClearSearch")}
+                  className="absolute right-2 top-2.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
             <select
-              value={status}
+              aria-label={t("admin.shortFilterCategory")}
+              value={filters.category}
+              onChange={(e) => pickCategory(e.target.value)}
+              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">{t("admin.shortFilterCategory")}</option>
+              {stats?.categories.map((item) => (
+                <option key={item.name} value={item.name}>
+                  {item.name} ({item.total})
+                </option>
+              ))}
+              <option value={NO_CATEGORY}>
+                {t("admin.shortCategoryNone")} ({stats?.uncategorized ?? 0})
+              </option>
+            </select>
+            {category && (
+              <select
+                aria-label={t("admin.shortFilterKeyword")}
+                value={keyword}
+                onChange={(e) => pickKeyword(e.target.value)}
+                className="h-10 rounded-md border border-input bg-background px-3 text-sm font-mono"
+              >
+                <option value="">{t("admin.shortFilterKeyword")}</option>
+                {category.keyword_counts.map((item) => (
+                  <option key={item.keyword} value={item.keyword}>
+                    {item.keyword} ({item.total})
+                  </option>
+                ))}
+              </select>
+            )}
+            <select
+              aria-label={t("admin.shortStatusAll")}
+              value={filters.status}
               onChange={(e) => {
                 const next = e.target.value as "" | ShortDomainStatus
-                setStatus(next)
-                setPage(1)
-                fetchDomains(1, search, next)
+                fetchDomains({ ...latest.current, page: 1, status: next })
               }}
               className="h-10 rounded-md border border-input bg-background px-3 text-sm"
             >
@@ -622,9 +941,10 @@ export default function AdminShortDomains() {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => setSearch(searchInput.trim())}
+              disabled={loading}
+              onClick={() => submitSearch(searchInput.trim())}
             >
-              {t("admin.search")}
+              {loading ? t("admin.shortSearching") : t("admin.search")}
             </Button>
           </div>
         </CardHeader>
@@ -662,6 +982,7 @@ export default function AdminShortDomains() {
                     />
                   </th>
                   <th className="p-3 font-medium">{t("admin.shortColDomain")}</th>
+                  <th className="p-3 font-medium">{t("admin.shortColCategory")}</th>
                   <th className="p-3 font-medium">{t("admin.shortColStatus")}</th>
                   <th className="p-3 font-medium">{t("admin.shortColMx")}</th>
                   <th className="p-3 font-medium">{t("admin.shortColChecked")}</th>
@@ -671,10 +992,10 @@ export default function AdminShortDomains() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {items.length === 0 && (
+                {items.length === 0 && !loading && (
                   <tr>
-                    <td colSpan={8} className="p-6 text-center text-muted-foreground">
-                      {t("admin.shortNoDomains")}
+                    <td colSpan={9} className="p-6 text-center text-muted-foreground">
+                      {filtered ? t("admin.shortNoMatch") : t("admin.shortNoDomains")}
                     </td>
                   </tr>
                 )}
@@ -688,7 +1009,19 @@ export default function AdminShortDomains() {
                         className="h-4 w-4"
                       />
                     </td>
-                    <td className="p-3 font-mono text-xs break-all">{row.domain}</td>
+                    <td className="p-3 font-mono text-xs break-all">
+                      <button
+                        type="button"
+                        className="text-left hover:underline"
+                        title={t("admin.shortOnlyThisDomain")}
+                        onClick={() => showOnly(row.domain)}
+                      >
+                        {row.domain}
+                      </button>
+                    </td>
+                    <td className="p-3 text-xs whitespace-nowrap">
+                      {row.category ? <Badge variant="secondary">{row.category}</Badge> : "—"}
+                    </td>
                     <td className="p-3 whitespace-nowrap">{statusBadge(row)}</td>
                     <td className="p-3 text-xs max-w-[260px]">
                       <span className="break-all font-mono">{row.mx_records || "—"}</span>
@@ -732,18 +1065,15 @@ export default function AdminShortDomains() {
 
           <div className="flex items-center justify-between p-3 text-xs sm:text-sm text-muted-foreground">
             <span>
-              {t("admin.totalItems", { n: data?.total ?? 0 })} · {t("admin.pageOf", { p: page, n: totalPages })}
+              {t("admin.totalItems", { n: data?.total ?? 0 })} ·{" "}
+              {t("admin.pageOf", { p: filters.page, n: totalPages })}
             </span>
             <div className="flex gap-2">
               <Button
                 variant="outline"
                 size="sm"
-                disabled={page <= 1 || loading}
-                onClick={() => {
-                  const next = page - 1
-                  setPage(next)
-                  fetchDomains(next)
-                }}
+                disabled={filters.page <= 1 || loading}
+                onClick={() => fetchDomains({ ...latest.current, page: latest.current.page - 1 })}
               >
                 {t("admin.prev")}
               </Button>
@@ -751,11 +1081,7 @@ export default function AdminShortDomains() {
                 variant="outline"
                 size="sm"
                 disabled={!data?.has_next || loading}
-                onClick={() => {
-                  const next = page + 1
-                  setPage(next)
-                  fetchDomains(next)
-                }}
+                onClick={() => fetchDomains({ ...latest.current, page: latest.current.page + 1 })}
               >
                 {t("admin.next")}
               </Button>

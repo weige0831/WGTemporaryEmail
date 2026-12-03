@@ -6,19 +6,24 @@ serve it, and a regular mailbox token must not open a short-domain mailbox
 (or the other way round).
 """
 
+import io
+import os
 import uuid
+from functools import partial
 from datetime import datetime, timedelta
 
 import dns.exception
 import dns.resolver
 import pytest
-from sqlalchemy import event
+import yaml
+from sqlalchemy import event, select
 
-from app.config import settings
+from app.config import DEFAULT_SHORT_CATEGORIES, settings
 from app.models import ShortAddress, ShortAttachment, ShortDomain, ShortEmail
 from sqlalchemy import text as sql_text
 
-from app.short import common, domains, mailboxes, mxcheck, queue, worker
+from app.short import categories, common, domains, mailboxes, mxcheck, queue, worker
+from app.runtime_config import apply_patch
 
 ADMIN = {"Authorization": "Bearer {}".format(settings.ADMIN_TOKEN)}
 WEB = {"X-Web-Client": "1"}
@@ -482,6 +487,224 @@ class TestTokenDomainApi:
         removed = client.delete("/api/v1/short/domains/a.test", headers=headers)
         assert removed.json() == {"removed": True, "affected_mailboxes": 0}
         assert client.delete("/api/v1/short/domains/a.test", headers=headers).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Categories
+# ---------------------------------------------------------------------------
+
+@pytest.fixture
+def config_file():
+    """A writable config.yaml at settings.CONFIG_PATH for the test that saves one."""
+    path = settings.CONFIG_PATH
+    directory = os.path.dirname(path)
+    if directory:
+        os.makedirs(directory, exist_ok=True)
+    original = io.open(path, encoding="utf-8").read() if os.path.exists(path) else None
+    data = {
+        "domains": ["tempmail.example.com"],
+        "admin": {"token": settings.ADMIN_TOKEN},
+        "integration": {"api_key": settings.INTEGRATION_API_KEY},
+        "server": {"hostname": "mx.tempmail.example.com", "docs_enabled": True},
+        "database": {"url": "sqlite:///:memory:", "pool_size": 5},
+        "setup": {"initialized": True},
+    }
+    with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+        yaml.safe_dump(data, f, sort_keys=False)
+    yield path
+    if original is None:
+        for name in (path, path + ".bak"):
+            if os.path.exists(name):
+                os.remove(name)
+    else:
+        with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(original)
+
+
+class TestCategories:
+    # One domain per keyword of the default list, and one in no category.
+    POOL = (
+        ("a.ipv64.net", "ipv64"), ("b.home64.de", "ipv64"), ("c.ipv64.de", "ipv64"),
+        ("d.us.ci", "dnshe"), ("e.cc.cd", "dnshe"), ("f.ccwu.cc", "dnshe"),
+        ("g.ddns.ge", "dnshe"), ("h.kz.ci", "dnshe"), ("i.xyz.cide5.net", "dnshe"),
+        ("plain.example", None),
+    )
+
+    def _pool(self, db):
+        for name, _ in self.POOL:
+            _domain(db, name)
+        _domain(db, "off.ipv64.net", enabled=False)
+        # In two categories: the first one in the list wins.
+        _domain(db, "x.us.ci.ipv64.net")
+
+    def _listing(self, client, **params):
+        res = client.get(f"{ADMIN_ROOT}/domains", params=params, headers=ADMIN)
+        assert res.status_code == 200, res.text
+        return res.json()
+
+    @staticmethod
+    def _names(body):
+        return [row["domain"] for row in body["items"]]
+
+    def test_a_domain_belongs_to_the_first_category_a_keyword_of_which_it_contains(self):
+        classify = categories.category_of
+        for name, expected in self.POOL:
+            assert classify(name) == expected, name
+        assert classify("x.us.ci.ipv64.net") == "ipv64"
+        # Looked for anywhere in the name: that is what "contains" means here.
+        assert classify("status.circle") == "dnshe"
+        assert classify("A.IPV64.NET") == "ipv64"
+        assert classify("") is None
+
+    def test_every_row_says_its_category(self, client, db_session):
+        self._pool(db_session)
+        rows = {row["domain"]: row["category"] for row in self._listing(client)["items"]}
+        assert rows["a.ipv64.net"] == "ipv64" and rows["i.xyz.cide5.net"] == "dnshe"
+        assert rows["plain.example"] is None and rows["x.us.ci.ipv64.net"] == "ipv64"
+        # Switching a domain on answers with the same shape.
+        off = db_session.query(ShortDomain).filter_by(domain="off.ipv64.net").one()
+        res = client.patch(f"{ADMIN_ROOT}/domains/{off.id}", json={"enabled": True}, headers=ADMIN)
+        assert res.status_code == 200 and res.json()["category"] == "ipv64"
+
+    def test_the_list_filters_by_category_and_by_keyword(self, client, db_session):
+        self._pool(db_session)
+        listing, names = partial(self._listing, client), self._names
+        assert listing()["total"] == 12
+        assert names(listing(category="ipv64")) == [
+            "a.ipv64.net", "b.home64.de", "c.ipv64.de", "off.ipv64.net", "x.us.ci.ipv64.net",
+        ]
+        assert names(listing(category="dnshe")) == [
+            "d.us.ci", "e.cc.cd", "f.ccwu.cc", "g.ddns.ge", "h.kz.ci", "i.xyz.cide5.net",
+        ]
+        assert names(listing(uncategorized="true")) == ["plain.example"]
+        # One keyword of a category on its own, and together with the other filters.
+        assert names(listing(category="ipv64", search="home64")) == ["b.home64.de"]
+        assert names(listing(category="ipv64", status="disabled")) == ["off.ipv64.net"]
+        assert listing(category="dnshe", search="ipv64")["total"] == 0
+        # Without a category the search still covers the whole pool.
+        assert names(listing(search="kz.ci")) == ["h.kz.ci"]
+        assert listing(search="us.ci")["total"] == 2      # x.us.ci.ipv64.net contains it too
+
+    def test_an_unknown_category_is_a_422(self, client, db_session):
+        self._pool(db_session)
+        for params in (
+            {"category": "nope"}, {"category": "ipv64", "uncategorized": "true"}, {"category": ["a", "b"]},
+        ):
+            res = client.get(f"{ADMIN_ROOT}/domains", params=params, headers=ADMIN)
+            assert res.status_code == 422, (params, res.status_code)
+
+    def test_exact_search_is_one_domain(self, client, db_session):
+        _domain(db_session, "a.ipv64.net")
+        _domain(db_session, "xa.ipv64.net")
+        _domain(db_session, "a.ipv64.net.example")
+        assert self._listing(client, search="a.ipv64.net")["total"] == 3
+        # The whole name, in capitals and with spaces around it.
+        exact = self._listing(client, search=" A.IPV64.NET ", exact="true")
+        assert self._names(exact) == ["a.ipv64.net"] and exact["total"] == 1
+        assert self._listing(client, search="nothing.example", exact="true")["total"] == 0
+
+    def test_stats_count_every_category_and_keyword(self, client, db_session):
+        self._pool(db_session)
+        body = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
+        assert body["domains_total"] == 12 and body["uncategorized"] == 1
+        assert [c["name"] for c in body["categories"]] == ["ipv64", "dnshe"]
+        ipv64, dnshe = body["categories"]
+        assert (ipv64["total"], ipv64["ready"]) == (5, 4)      # off.ipv64.net is switched off
+        assert ipv64["keywords"] == ["ipv64.net", "home64.de", "ipv64.de"]
+        assert ipv64["keyword_counts"] == [
+            {"keyword": "ipv64.net", "total": 3}, {"keyword": "home64.de", "total": 1},
+            {"keyword": "ipv64.de", "total": 1},
+        ]
+        assert (dnshe["total"], dnshe["ready"]) == (6, 6)
+        assert dnshe["keywords"] == DEFAULT_SHORT_CATEGORIES[1]["keywords"]
+        # x.us.ci.ipv64.net is already claimed by ipv64, so us.ci counts one domain here.
+        assert [k["total"] for k in dnshe["keyword_counts"]] == [1, 1, 1, 1, 1, 1]
+
+    def test_the_token_api_filters_the_same_way(self, client, db_session):
+        self._pool(db_session)
+        headers = {"X-API-Key": _create_token(client, "pool", ("short.domains.manage",))}
+        base = "/api/v1/short/domains"
+        res = client.get(base, params={"category": "ipv64", "search": "home64"}, headers=headers)
+        assert res.status_code == 200 and self._names(res.json()) == ["b.home64.de"]
+        assert client.get(base, params={"category": "nope"}, headers=headers).status_code == 422
+        outside = client.get(base, params={"uncategorized": "true"}, headers=headers).json()
+        assert self._names(outside) == ["plain.example"]
+
+    def test_the_list_follows_the_category_list_in_the_settings(self, client, db_session, monkeypatch):
+        _domain(db_session, "one.example")
+        _domain(db_session, "two.example")
+        listing, names = partial(self._listing, client), self._names
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [{"name": "own", "keywords": ["two"]}])
+        assert names(listing(category="own")) == ["two.example"]
+        assert names(listing(uncategorized="true")) == ["one.example"]
+        assert client.get(
+            f"{ADMIN_ROOT}/domains", params={"category": "ipv64"}, headers=ADMIN,
+        ).status_code == 422
+        # No categories at all: every domain is in none, and the page still gets its counts.
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [])
+        assert names(listing(uncategorized="true")) == ["one.example", "two.example"]
+        body = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
+        assert body["categories"] == [] and body["uncategorized"] == 2
+
+    def test_a_malformed_list_falls_back_to_the_default(self, client, db_session, monkeypatch):
+        _domain(db_session, "a.ipv64.net")
+        for broken in ("ipv64", [{"name": "a"}], [{"name": "a", "keywords": []}]):
+            monkeypatch.setattr(settings, "SHORT_CATEGORIES", broken)
+            assert categories.categories() == DEFAULT_SHORT_CATEGORIES
+            assert [row["category"] for row in self._listing(client)["items"]] == ["ipv64"]
+
+    def test_the_category_counts_are_valid_for_postgresql(self):
+        """The counting only runs on PostgreSQL in production (the tests use
+        SQLite), so it is compiled with that dialect too."""
+        from sqlalchemy.dialects import postgresql
+
+        cats = categories.validate_categories(DEFAULT_SHORT_CATEGORIES)
+        first = str(categories._category_select(cats[0], cats).compile(dialect=postgresql.dialect()))
+        # The category, its ready rows, then one per keyword; every keyword is a parameter
+        # behind an escaped ILIKE.
+        assert first.count("CASE WHEN") == 5, first
+        assert first.count("short_domains.domain ILIKE %(domain_") == 18, first
+        assert first.count("ESCAPE '\\\\'") == 18, first      # the dialect doubles the backslash
+        assert " AND NOT (" not in first, first
+        # A category that comes after another one leaves out its domains.
+        second = str(categories._category_select(cats[1], cats).compile(dialect=postgresql.dialect()))
+        assert second.count(" AND NOT (") == 8, second          # in each of the 8 counts
+        outside = str(
+            select(categories.uncategorized_condition(cats)).select_from(ShortDomain).compile(
+                dialect=postgresql.dialect()
+            )
+        )
+        assert "NOT (short_domains.domain ILIKE" in outside, outside
+        assert outside.count("short_domains.domain ILIKE") == 9, outside
+
+    def test_saving_the_category_list(self, client, config_file):
+        res = client.put("/api/v1/admin/config", json={"shortmail": {"categories": [
+            {"name": " Own ", "keywords": ["One.EXAMPLE", "one.example", "two.example"]},
+        ]}}, headers=ADMIN)
+        assert res.status_code == 200, res.text
+        saved = client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["categories"]
+        assert saved == [{"name": "Own", "keywords": ["one.example", "two.example"]}]
+
+        for broken in (
+            "ipv64", [{"name": "a"}], [{"name": "a", "keywords": [], "extra": 1}],
+            [{"name": "a b", "keywords": ["x"]}], [{"name": "a", "keywords": ["*"]}],
+            [{"name": "a", "keywords": ["x y"]}], [{"name": "a", "keywords": []}],
+            [{"name": "a", "keywords": ["x"]}, {"name": "a", "keywords": ["y"]}],
+            [{"name": "a", "keywords": ["x" * 64]}],
+        ):
+            res = client.put("/api/v1/admin/config", json={"shortmail": {"categories": broken}}, headers=ADMIN)
+            assert res.status_code == 400, (broken, res.text)
+        # A rejected list is not written.
+        assert client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["categories"] == saved
+
+    def test_the_patch_stores_the_list_cleaned(self):
+        config = {}
+        apply_patch(config, {"shortmail": {"categories": [
+            {"name": "own", "keywords": [" TWO.example ", "two.example", "Three.Example"]},
+        ]}})
+        assert config["shortmail"]["categories"] == [
+            {"name": "own", "keywords": ["two.example", "three.example"]},
+        ]
 
 
 # ---------------------------------------------------------------------------

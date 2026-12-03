@@ -130,9 +130,11 @@ ALLOWED_PATCH_SECTIONS = {
     # CPU-aware global gate, layered on top of the per-IP limits.
     'adaptive': {'enabled', 'start_cpu_percent'},
     # Short-domain module: every setting it has, edited on its own page.
+    # categories is the list of {name, keywords} the pool is classified by.
     'shortmail': {
         'address_lifetime_hours', 'mx_check_minutes', 'takes_per_domain_per_minute',
         'create_per_minute', 'read_per_minute', 'max_storage_mb', 'allow_api_creation',
+        'categories',
     },
 }
 
@@ -407,6 +409,12 @@ def apply_patch(config: dict, patch: dict) -> set:
                 raise ValueError('admin.token 必须是 16-128 字符的字符串')
             if k == ('admin', 'token') and is_placeholder(value):
                 raise ValueError('admin.token 不能使用示例占位符')
+            if k == ('shortmail', 'categories'):
+                # Checked by the module that reads the list; imported here so
+                # this file does not pull in the models at load time.
+                from app.short.categories import validate_categories
+
+                value = validate_categories(value)
 
             # Consistency: username length bounds
             if k == ('tempmail', 'min_username_length') and value > config.get('tempmail', {}).get('max_username_length', 64):

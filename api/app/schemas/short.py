@@ -73,6 +73,9 @@ class ShortDomainAddResult(BaseModel):
 class ShortDomainResult(BaseModel):
     id: int
     domain: str
+    # The first category (shortmail.categories) a keyword of which the name
+    # contains; None for a domain in no category.
+    category: Optional[str] = None
     enabled: bool
     # The domain is switched off by the automatic MX check (not by the
     # operator), which switches it back on once its MX records point here.
@@ -123,6 +126,20 @@ class ShortDomainBatchResult(BaseModel):
     affected_mailboxes: int = 0
 
 
+class ShortKeywordStats(BaseModel):
+    keyword: str
+    # Domains of the category whose name contains the keyword.
+    total: int
+
+
+class ShortCategoryStats(BaseModel):
+    name: str
+    keywords: List[str]
+    total: int
+    ready: int
+    keyword_counts: List[ShortKeywordStats]
+
+
 class ShortStatsResponse(BaseModel):
     domains_total: int
     domains_ready: int
@@ -137,6 +154,9 @@ class ShortStatsResponse(BaseModel):
     emails_last_hour: int
     address_lifetime_hours: int
     mx_check_minutes: int
+    # The pool by category (shortmail.categories) and the domains in none.
+    categories: List[ShortCategoryStats]
+    uncategorized: int
 
 
 class ShortMailboxItem(BaseModel):
