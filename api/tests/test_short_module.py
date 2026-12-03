@@ -529,7 +529,7 @@ class TestCategories:
     POOL = (
         ("a.ipv64.net", "ipv64"), ("b.home64.de", "ipv64"), ("c.ipv64.de", "ipv64"),
         ("d.us.ci", "dnshe"), ("e.cc.cd", "dnshe"), ("f.ccwu.cc", "dnshe"),
-        ("g.ddns.ge", "dnshe"), ("h.kz.ci", "dnshe"), ("i.xyz.cide5.net", "dnshe"),
+        ("g.ddns.ge", "dnshe"), ("h.kz.ci", "dnshe"), ("i.xyz.ci", "dnshe"),
         ("j.de5.net", "dnshe"),
         ("k.accesscam.org", "Dynu"), ("l.camdvr.org", "Dynu"), ("m.ddnsgeek.com", "Dynu"),
         ("n.freeddns.org", "Dynu"), ("o.gleeze.com", "Dynu"), ("p.kozow.com", "Dynu"),
@@ -560,7 +560,7 @@ class TestCategories:
             assert classify(name) == expected, name
         # Any depth, and the suffix itself.
         assert classify("a.b.ipv64.net") == "ipv64" and classify("ipv64.net") == "ipv64"
-        assert classify("deep.xyz.cide5.net") == "dnshe"
+        assert classify("deep.xyz.ci") == "dnshe" and classify("axyz.ci") is None
         assert classify("a.b.de5.net") == "dnshe" and classify("de5.net") == "dnshe"
         assert classify("a.accesscam.org") == "Dynu" and classify("ooguy.com") == "Dynu"
         # On a dot boundary only: the letters of a suffix elsewhere in the name
@@ -578,7 +578,7 @@ class TestCategories:
     def test_every_row_says_its_category(self, client, db_session):
         self._pool(db_session)
         rows = {row["domain"]: row["category"] for row in self._listing(client, per_page=100)["items"]}
-        assert rows["a.ipv64.net"] == "ipv64" and rows["i.xyz.cide5.net"] == "dnshe"
+        assert rows["a.ipv64.net"] == "ipv64" and rows["i.xyz.ci"] == "dnshe"
         assert rows["plain.example"] is None and rows["x.us.ci.ipv64.net"] == "ipv64"
         # Switching a domain on answers with the same shape.
         off = db_session.query(ShortDomain).filter_by(domain="off.ipv64.net").one()
@@ -593,7 +593,7 @@ class TestCategories:
             "a.ipv64.net", "b.home64.de", "c.ipv64.de", "off.ipv64.net", "x.us.ci.ipv64.net",
         ]
         assert names(listing(category="dnshe")) == [
-            "d.us.ci", "e.cc.cd", "f.ccwu.cc", "g.ddns.ge", "h.kz.ci", "i.xyz.cide5.net", "j.de5.net",
+            "d.us.ci", "e.cc.cd", "f.ccwu.cc", "g.ddns.ge", "h.kz.ci", "i.xyz.ci", "j.de5.net",
         ]
         assert names(listing(category="Dynu")) == [
             "k.accesscam.org", "l.camdvr.org", "m.ddnsgeek.com", "n.freeddns.org", "o.gleeze.com",
@@ -614,7 +614,7 @@ class TestCategories:
         assert listing(category="dnshe", suffix="home64.de")["total"] == 0
         assert listing(suffix=" IPV64.NET ")["total"] == 3
         # A suffix that is in no category narrows the same way.
-        assert names(listing(suffix="cide5.net")) == ["i.xyz.cide5.net"]
+        assert names(listing(suffix="xyz.ci")) == ["i.xyz.ci"]
         assert names(listing(suffix="example")) == ["plain.example"]
         assert names(listing(category="ipv64", status="disabled")) == ["off.ipv64.net"]
         for bad in ("*", "a b", "%", "x" * 64):

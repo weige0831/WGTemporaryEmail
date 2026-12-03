@@ -23,7 +23,7 @@ DEFAULT_SHORT_CATEGORIES = [
     {'name': 'ipv64', 'suffixes': ['ipv64.net', 'home64.de', 'ipv64.de']},
     {
         'name': 'dnshe',
-        'suffixes': ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net', 'de5.net'],
+        'suffixes': ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.ci', 'de5.net'],
     },
     {
         'name': 'Dynu',

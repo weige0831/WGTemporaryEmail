@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.26] - 2026-12-04
+
+### Fixed
+
+- **The default dnshe category lists `xyz.ci`, not `xyz.cide5.net`.** That
+  entry was two suffixes run together, `xyz.ci` and `de5.net` (in the list
+  on its own since 1.6.23), and no domain ever matched it. A name that ends
+  with `xyz.ci` belongs to dnshe from now on; nothing else in a pool moves.
+  As with the other default changes, a list that was saved is left as it is:
+  correct the entry there.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.25] - 2026-12-04
 
 ### Added
