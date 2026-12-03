@@ -399,7 +399,7 @@ export const en = {
     shortSettingsDesc: "These settings belong to this module only. The temp/permanent mailbox settings are not affected.",
     shortSettingLifetime: "Mailbox lifetime (hours, 1-720)",
     shortSettingMxCheck: "MX check interval (minutes, 5-1440)",
-    shortSettingMxCheckHint: "At every check a domain whose MX records no longer point at this server is switched off; it is looked at again at least every 30 minutes and switched back on once they do. Domains you switch off yourself stay off.",
+    shortSettingMxCheckHint: "At every check a domain whose MX records no longer point at this server is switched off and looked at again three minutes later: switched back on at once if its records point here again by then, otherwise looked at again only at its next regular check. Domains you switch off yourself stay off.",
     shortSettingTakes: "Mailboxes per domain per minute (1-20)",
     shortSettingCreateLimit: "Creation requests per IP per minute (0 = unlimited)",
     shortSettingReadLimit: "Read requests per IP per minute (0 = unlimited)",

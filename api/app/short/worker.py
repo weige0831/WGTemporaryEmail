@@ -6,9 +6,11 @@ enters the pool as a whole once checked - not batch by batch.
 
 A check also works the switch: a domain whose MX records no longer point
 here is switched off (and marked as switched off by the check), and switched
-back on by a later check once they do again. Only domains that are switched
-on, or were switched off by the check, are ever looked at: one the operator
-switched off stays off.
+back on by a later check once they do again. The first wrong verdict is
+looked at again three minutes later, so a repaired record is noticed at
+once; a domain that is still wrong then is left to its regular rounds. Only
+domains that are switched on, or were switched off by the check, are ever
+looked at: one the operator switched off stays off.
 
 Every API worker starts this thread, but only the leader does the work. The
 others block on flock and take over by themselves when the leader exits, so
@@ -41,9 +43,9 @@ FAILED_INTERVAL_SECONDS = 60
 CHECK_CONCURRENCY = 50
 # A lookup that got no answer at all is retried this soon.
 ERROR_RETRY = timedelta(minutes=2)
-# A domain the check switched off is looked at again at least this often, so
-# repaired records are noticed without waiting for the next regular round.
-FAILED_RETRY_MINUTES = 30
+# A domain a check has just found wrong is looked at again this soon; one
+# that is still wrong then goes back to its regular interval.
+RECHECK_AFTER = timedelta(minutes=3)
 # On PostgreSQL the verdicts of a pass are written in set-based statements of
 # this many rows (eight values each, well below the parameter limit), all in
 # the same transaction.
@@ -180,6 +182,10 @@ def verdict_fields(verdict: 'mxcheck.Verdict', now: datetime,
     on. An unanswered lookup keeps everything as it was except the error text
     and the retry time, so a resolver hiccup can neither switch a working
     domain off nor leave a broken one on.
+
+    The first wrong verdict about a domain, found by a check, is looked at
+    again three minutes later; if it has not cleared by then, the domain is
+    looked at again only at its regular interval, like every other.
     """
     if verdict.kind == mxcheck.ERROR:
         return {
@@ -192,6 +198,10 @@ def verdict_fields(verdict: 'mxcheck.Verdict', now: datetime,
             'next_check_at': now + ERROR_RETRY,
         }
     ok = verdict.kind == mxcheck.OK
+    regular = timedelta(minutes=mx_check_minutes())
+    # Not checked before, or fine at its last check: this verdict is what
+    # finds the domain wrong.
+    first_wrong = bool(current_ok) or current_checked_at is None
     return {
         'mx_ok': ok,
         # Every due domain is the check's to switch (one the operator
@@ -202,8 +212,7 @@ def verdict_fields(verdict: 'mxcheck.Verdict', now: datetime,
         'mx_records': ', '.join(verdict.records)[:2000],
         'checked_at': now,
         'check_error': '' if ok else verdict.message[:255],
-        'next_check_at': now + timedelta(
-            minutes=mx_check_minutes() if ok else min(mx_check_minutes(), FAILED_RETRY_MINUTES)),
+        'next_check_at': now + (regular if ok or not first_wrong else RECHECK_AFTER),
     }
 
 

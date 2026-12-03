@@ -4,6 +4,26 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.27] - 2026-12-04
+
+### Changed
+
+- **A wrong domain is looked at again three minutes after the check finds
+  it, then only at its regular rounds.** A check that finds a domain's MX
+  records not pointing here still switches it off at once and schedules a
+  re-check; that re-check is now three minutes later (it was at least every
+  30 minutes, for as long as the domain stayed wrong).
+  - Recovered at the re-check: the domain is switched back on at once.
+  - Still wrong at the re-check: it stays off and is looked at again only at
+    its next regular check (`shortmail.mx_check_minutes`, 480 minutes by
+    default), like every other domain.
+  - The first check of a new import that goes wrong gets the same re-check.
+    A lookup that gets no answer at all (timeout, SERVFAIL) is not a verdict:
+    the domain keeps its state and is tried again two minutes later, as
+    before.
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.26] - 2026-12-04
 
 ### Fixed

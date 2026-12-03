@@ -1043,9 +1043,9 @@ class TestMxCheckRun:
         assert timedelta(minutes=479) <= good.next_check_at - before <= timedelta(minutes=481)
         db_session.refresh(bad)
         assert bad.status() == "mx_failed" and bad.check_error == "MX points to mail.elsewhere.test"
-        # Switched off by the check, and looked at again long before the next regular round.
+        # Switched off by the check, and looked at again three minutes later.
         assert bad.enabled is False and bad.auto_disabled is True
-        assert timedelta(minutes=29) <= bad.next_check_at - before <= timedelta(minutes=31)
+        assert timedelta(minutes=2, seconds=50) <= bad.next_check_at - before <= timedelta(minutes=3, seconds=10)
         db_session.refresh(gone)
         assert gone.status() == "mx_failed" and gone.check_error == "domain does not exist"
         assert gone.enabled is False and gone.auto_disabled is True
@@ -1188,8 +1188,8 @@ class TestMxCheckRun:
         assert row.status() == "mx_failed"
         assert row.enabled is False and row.auto_disabled is True and row.mx_ok is False
         assert row.check_error == "MX points to mail.elsewhere.test"
-        # Looked at again soon, not after a whole regular interval.
-        assert timedelta(minutes=29) <= row.next_check_at - before <= timedelta(minutes=31)
+        # Switched off at once, and looked at again three minutes later.
+        assert timedelta(minutes=2, seconds=50) <= row.next_check_at - before <= timedelta(minutes=3, seconds=10)
         assert _create(client).status_code == 503
 
         # Due again, and no one touched the row: the check switches it back on.
@@ -1201,6 +1201,70 @@ class TestMxCheckRun:
         assert row.enabled is True and row.auto_disabled is False
         assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
         assert _create(client).json()["domain"] == "flip.test"
+
+    def test_a_domain_still_wrong_at_the_recheck_waits_for_its_regular_round(
+        self, client, db_session, dns_answers, monkeypatch,
+    ):
+        broke = _domain(db_session, "broke.test", mx_ok=True, next_check_at=datetime.utcnow())
+        fresh = _domain(db_session, "fresh.test", mx_ok=False, next_check_at=datetime.utcnow())
+        wrong = {"broke.test": ["mail.elsewhere.test"], "fresh.test": dns.resolver.NXDOMAIN()}
+        before = datetime.utcnow()
+        self._run(db_session, wrong, dns_answers, monkeypatch)
+        for row in (broke, fresh):
+            db_session.refresh(row)
+            # Found wrong - a working one, or one on its first check - switched
+            # off, and looked at again three minutes later.
+            assert row.enabled is False and row.auto_disabled is True
+            assert timedelta(minutes=2, seconds=50) <= row.next_check_at - before <= timedelta(minutes=3, seconds=10)
+
+        # Still wrong at the re-check: from then on only at its regular interval.
+        for row in (broke, fresh):
+            row.next_check_at = datetime.utcnow()
+        db_session.commit()
+        before = datetime.utcnow()
+        self._run(db_session, wrong, dns_answers, monkeypatch)
+        for row in (broke, fresh):
+            db_session.refresh(row)
+            assert row.status() == "mx_failed" and row.enabled is False
+            assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
+        assert _create(client).status_code == 503
+
+    def test_a_domain_recovered_at_the_recheck_is_switched_back_on_at_once(
+        self, client, db_session, dns_answers, monkeypatch,
+    ):
+        row = _domain(db_session, "flip.test", mx_ok=True, next_check_at=datetime.utcnow())
+        self._run(db_session, {"flip.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch)
+        assert _create(client).status_code == 503
+
+        # The re-check three minutes later finds the record repaired.
+        row.next_check_at = datetime.utcnow()
+        db_session.commit()
+        assert self._run(db_session, {"flip.test": ["mx.mine.test"]}, dns_answers, monkeypatch) == 1
+        db_session.refresh(row)
+        assert row.status() == "ready" and row.check_error == ""
+        assert row.enabled is True and row.auto_disabled is False
+        assert _create(client).json()["domain"] == "flip.test"
+
+    def test_an_unanswered_lookup_between_does_not_count_as_the_recheck(self, db_session, dns_answers, monkeypatch):
+        row = _domain(db_session, "flip.test", mx_ok=True, next_check_at=datetime.utcnow())
+        self._run(db_session, {"flip.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch)
+
+        # The re-check gets no answer: the state stays, and it is tried again soon.
+        row.next_check_at = datetime.utcnow()
+        db_session.commit()
+        before = datetime.utcnow()
+        self._run(db_session, {"flip.test": dns.exception.Timeout()}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.enabled is False and row.auto_disabled is True
+        assert timedelta(minutes=1) < row.next_check_at - before <= timedelta(minutes=2, seconds=5)
+
+        # The re-check that does answer is the one that decides.
+        row.next_check_at = datetime.utcnow()
+        db_session.commit()
+        before = datetime.utcnow()
+        self._run(db_session, {"flip.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
 
     def test_a_disabled_domain_is_never_switched_back_on(self, client, db_session, dns_answers, monkeypatch):
         row = _domain(db_session, "off.test", enabled=False, mx_ok=False, next_check_at=datetime.utcnow())
