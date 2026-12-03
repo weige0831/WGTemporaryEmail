@@ -4,6 +4,24 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.24] - 2026-12-04
+
+### Added
+
+- **A third default category, `Dynu`**, with the suffixes `accesscam.org`,
+  `camdvr.org`, `ddnsgeek.com`, `freeddns.org`, `gleeze.com`, `kozow.com` and
+  `ooguy.com`: a domain whose name ends with one of them belongs to it. It
+  comes after ipv64 and dnshe in the list, and none of its suffixes is theirs
+  (`ddnsgeek.com` is not `ddns.ge`).
+  - As with `de5.net` in 1.6.23, this is the default: the list a config
+    without `shortmail.categories` runs with, and the one the admin page
+    shows for it. A list that was saved is left as it is; add the category
+    there to get the same.
+  - A category name is matched as written, so the API takes
+    `{"category": "Dynu"}`; `dynu` is an unknown category (422, as before).
+
+No migration. Upgrade: `git pull`, then rebuild the `api` and `web` images.
+
 ## [1.6.23] - 2026-12-04
 
 ### Changed

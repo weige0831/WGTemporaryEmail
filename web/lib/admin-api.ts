@@ -756,6 +756,10 @@ export interface ShortCategory {
 export const SHORT_DEFAULT_CATEGORIES: ShortCategory[] = [
   { name: 'ipv64', suffixes: ['ipv64.net', 'home64.de', 'ipv64.de'] },
   { name: 'dnshe', suffixes: ['us.ci', 'cc.cd', 'ccwu.cc', 'ddns.ge', 'kz.ci', 'xyz.cide5.net', 'de5.net'] },
+  {
+    name: 'Dynu',
+    suffixes: ['accesscam.org', 'camdvr.org', 'ddnsgeek.com', 'freeddns.org', 'gleeze.com', 'kozow.com', 'ooguy.com'],
+  },
 ]
 
 export interface ShortDomainFilter {
