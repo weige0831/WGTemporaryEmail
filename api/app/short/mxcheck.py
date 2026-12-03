@@ -9,8 +9,18 @@ A lookup that gets no answer at all (timeout, SERVFAIL from every server) is
 reported as an error rather than a wrong record: the caller then keeps the
 domain's current state and tries again, so a resolver hiccup cannot switch
 a working domain off.
+
+``shortmail.mx_nameservers`` names the resolvers that are asked (IP
+addresses); empty means the server's own. Each check is a cold lookup, so how
+long a round over the pool takes is settled by how fast the resolver answers:
+measured from one cloud host in China, the container's default path (the
+Docker resolver, which falls back to 8.8.8.8 when the host has only a
+loopback resolver) answered 70-100 lookups a second with now and then a
+tenth of them lost, and a public resolver in the country 170-200 without
+one lost.
 """
 
+import ipaddress
 import logging
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
@@ -23,10 +33,14 @@ logger = logging.getLogger(__name__)
 
 LOOKUP_SECONDS = 5
 ATTEMPTS = 2
+MAX_NAMESERVERS = 3
 
 OK = 'ok'
 WRONG = 'wrong'
 ERROR = 'error'
+
+# A malformed setting is reported once, not on every lookup that reads it.
+_warned = {'nameservers': False}
 
 
 @dataclass
@@ -41,6 +55,37 @@ def expected_host() -> str:
     return (getattr(settings, 'HOSTNAME', '') or '').strip().lower().rstrip('.')
 
 
+def validate_nameservers(value, strict: bool = False) -> List[str]:
+    """``shortmail.mx_nameservers`` as it is used: up to three IP addresses.
+
+    With ``strict`` (a save from the panel) anything else is a ValueError with
+    the message the panel shows; from a hand-edited file the addresses that
+    are not one are dropped instead, so the check keeps running on the rest,
+    or on the server's own resolver.
+    """
+    items = value if isinstance(value, list) else []
+    out = []
+    for item in items:
+        text = item.strip() if isinstance(item, str) else ''
+        try:
+            ipaddress.ip_address(text)
+        except ValueError:
+            text = ''
+        if text and text not in out:
+            out.append(text)
+    if strict and (not isinstance(value, list) or len(value) > MAX_NAMESERVERS or len(out) != len(value)):
+        raise ValueError(f'shortmail.mx_nameservers 必须是最多 {MAX_NAMESERVERS} 个 IP 地址的列表')
+    if len(out) != len(items) and not _warned['nameservers']:
+        _warned['nameservers'] = True
+        logger.warning('shortmail.mx_nameservers has entries that are not IP addresses; they are ignored')
+    return out[:MAX_NAMESERVERS]
+
+
+def nameservers() -> List[str]:
+    """The resolvers to ask; empty for the server's own."""
+    return validate_nameservers(getattr(settings, 'SHORT_MX_NAMESERVERS', None))
+
+
 def lookup_mx(domain: str) -> Verdict:
     """Look the domain's MX up and compare it with this server. Never raises."""
     expected = expected_host()
@@ -48,9 +93,10 @@ def lookup_mx(domain: str) -> Verdict:
         return Verdict(ERROR, [], 'server.hostname is not configured')
 
     last_error: Optional[Exception] = None
+    resolvers = nameservers()
     for _ in range(ATTEMPTS):
         try:
-            records, missing = _resolve(domain)
+            records, missing = _resolve(domain, resolvers)
         except Exception as exc:  # timeout, SERVFAIL/REFUSED from every server, ...
             last_error = exc
             continue
@@ -65,13 +111,15 @@ def lookup_mx(domain: str) -> Verdict:
     return Verdict(ERROR, [], f'DNS lookup failed ({type(last_error).__name__})')
 
 
-def _resolve(domain: str) -> Tuple[Optional[List[str]], Optional[str]]:
+def _resolve(domain: str, resolvers: Optional[List[str]] = None) -> Tuple[Optional[List[str]], Optional[str]]:
     """MX hosts of the domain, or (None, why there are none). Raises on no answer."""
     # A fresh resolver per call: it is used from several threads at once and
-    # picks up a changed /etc/resolv.conf for free.
+    # picks up a changed /etc/resolv.conf for free - and a changed setting.
     resolver = dns.resolver.Resolver()
     resolver.timeout = 2
     resolver.lifetime = LOOKUP_SECONDS
+    if resolvers:
+        resolver.nameservers = resolvers
     try:
         answers = resolver.resolve(domain, 'MX')
     except dns.resolver.NXDOMAIN:

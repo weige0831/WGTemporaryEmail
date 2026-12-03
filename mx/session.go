@@ -24,9 +24,10 @@ type SessionDB interface {
 	ShortDomainActive(domain string) bool
 	ShortAddressExists(email string) (bool, error)
 	StoreShortEmail(email *EmailData, attachments []AttachmentData) error
-	// RefreshShortDomains re-reads the set for a domain that may have become
-	// ready since the last poll.
-	RefreshShortDomains() error
+	// RefreshShortDomain brings the set up to date for a domain that may
+	// have become ready since the last poll, and says whether it is in the
+	// set now.
+	RefreshShortDomain(domain string) bool
 }
 
 // Session represents an SMTP session
@@ -213,10 +214,10 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 	// config list above, so they are looked up separately.
 	isShort := s.db.ShortDomainActive(domain)
 	// The set is polled every few seconds. A domain that became ready inside
-	// that gap must not cost the sender a permanent bounce, so it is re-read
-	// once before the recipient is turned away.
+	// that gap must not cost the sender a permanent bounce, so the database
+	// is asked about it once before the recipient is turned away.
 	if !inConfig && !isShort && allowShortRefresh(time.Now()) {
-		if err := s.db.RefreshShortDomains(); err == nil && s.db.ShortDomainActive(domain) {
+		if s.db.RefreshShortDomain(domain) {
 			isShort = true
 			log.Printf("[%s] Domain %s accepted right after a short-domain refresh", s.remoteAddr, domain)
 		}
@@ -248,9 +249,10 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 		exists, err = s.db.AddressExists(normalizedEmail)
 		if err == nil && !exists && inConfig {
 			if allowShortRefresh(time.Now()) {
-				// Brings the set up to date for the next recipient; the
-				// lookup below does not wait for it.
-				_ = s.db.RefreshShortDomains()
+				// Brings the set up to date for the next recipient when the
+				// domain joined the pool; the lookup below does not wait for
+				// it.
+				_ = s.db.RefreshShortDomain(domain)
 			}
 			exists, err = s.db.ShortAddressExists(normalizedEmail)
 			fromShort = exists

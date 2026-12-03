@@ -201,6 +201,10 @@ class Config:
         self.SHORT_LIFETIME_HOURS: int = short_config.get('address_lifetime_hours', 12)
         # Minutes between two automatic MX checks of the same domain.
         self.SHORT_MX_CHECK_MINUTES: int = short_config.get('mx_check_minutes', 480)
+        # The resolvers the MX check asks (IP addresses); empty for the
+        # server's own. Each check is one cold lookup, so the round over a
+        # large pool takes as long as the resolver takes to answer.
+        self.SHORT_MX_NAMESERVERS: list = short_config.get('mx_nameservers', []) or []
         # How many mailboxes may be created on one domain per natural minute.
         self.SHORT_TAKES_PER_MINUTE: int = short_config.get('takes_per_domain_per_minute', 2)
         # Per-IP requests per minute on the module's own endpoints (0 = off).
@@ -392,6 +396,7 @@ def create_test_config() -> Config:
     config.MAX_PERMANENT_ADDRESSES = 0
     config.SHORT_LIFETIME_HOURS = 12
     config.SHORT_MX_CHECK_MINUTES = 480
+    config.SHORT_MX_NAMESERVERS = []
     config.SHORT_TAKES_PER_MINUTE = 2
     config.SHORT_CREATE_PER_MINUTE = 0
     config.SHORT_READ_PER_MINUTE = 300

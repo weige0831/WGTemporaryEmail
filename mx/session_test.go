@@ -19,7 +19,7 @@ type mockSessionDB struct {
 	shortAddresses map[string]bool
 	// What a DATA command stored, in recipient order.
 	stored []storedEmail
-	// RefreshShortDomains calls, and what a call should make visible (a test
+	// RefreshShortDomain calls, and what a call should make visible (a test
 	// uses it to play the poller). refreshErr makes the call fail.
 	refreshes  int
 	onRefresh  func()
@@ -54,12 +54,12 @@ func (m *mockSessionDB) StoreShortEmail(email *EmailData, attachments []Attachme
 	return nil
 }
 
-func (m *mockSessionDB) RefreshShortDomains() error {
+func (m *mockSessionDB) RefreshShortDomain(domain string) bool {
 	m.refreshes++
 	if m.onRefresh != nil {
 		m.onRefresh()
 	}
-	return m.refreshErr
+	return m.refreshErr == nil && m.shortDomains[strings.ToLower(domain)]
 }
 
 func TestGetClientIP(t *testing.T) {

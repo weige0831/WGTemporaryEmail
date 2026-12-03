@@ -149,6 +149,9 @@ export default function AdminShortDomains() {
   const [batchBusy, setBatchBusy] = useState(false)
 
   const [settings, setSettings] = useState<Partial<Record<SettingKey, SettingValue>>>({})
+  // The resolvers the MX check asks, as typed: IP addresses, separated by
+  // spaces or commas. Saved as a list (shortmail.mx_nameservers).
+  const [resolvers, setResolvers] = useState("")
   const [saving, setSaving] = useState(false)
 
   const [categoryRows, setCategoryRows] = useState<CategoryRow[]>([])
@@ -298,6 +301,7 @@ export default function AdminShortDomains() {
         }
         next.allow_api_creation = section.allow_api_creation !== false
         setSettings(next)
+        setResolvers(Array.isArray(section.mx_nameservers) ? section.mx_nameservers.join(", ") : "")
         // A config without the list runs on the default categories.
         const saved = section.categories === undefined ? SHORT_DEFAULT_CATEGORIES : section.categories
         const rows: CategoryRow[] = (Array.isArray(saved) ? saved : []).map((item) => {
@@ -470,7 +474,7 @@ export default function AdminShortDomains() {
     setNotice("")
     // The server validates ranges too; checking here keeps a typo from
     // reaching it in the first place.
-    const patch: Record<string, number | boolean> = {}
+    const patch: Record<string, number | boolean | string[]> = {}
     for (const field of INT_SETTINGS) {
       const value = Number(settings[field.key])
       if (!Number.isInteger(value) || value < field.min || value > field.max) {
@@ -480,6 +484,12 @@ export default function AdminShortDomains() {
       patch[field.key] = value
     }
     patch.allow_api_creation = settings.allow_api_creation !== false
+    const nameservers = splitNames(resolvers)
+    if (nameservers.length > 3 || nameservers.some((address) => !/^[0-9a-fA-F.:]+$/.test(address))) {
+      setError(t("admin.shortSettingResolversInvalid"))
+      return
+    }
+    patch.mx_nameservers = nameservers
     setSaving(true)
     try {
       await adminApi.updateConfig({ shortmail: patch })
@@ -680,6 +690,20 @@ export default function AdminShortDomains() {
             ))}
           </div>
           <p className="text-xs leading-5 text-muted-foreground break-words">{t("admin.shortSettingMxCheckHint")}</p>
+          <div className="space-y-1">
+            <label htmlFor="short-mx-nameservers" className="text-xs sm:text-sm font-medium">
+              {t("admin.shortSettingResolvers")}
+            </label>
+            <Input
+              id="short-mx-nameservers"
+              value={resolvers}
+              onChange={(e) => setResolvers(e.target.value)}
+              placeholder="223.5.5.5, 223.6.6.6"
+              className="font-mono"
+              spellCheck={false}
+            />
+            <p className="text-xs leading-5 text-muted-foreground break-words">{t("admin.shortSettingResolversHint")}</p>
+          </div>
           <label className="flex items-start gap-2 text-sm">
             <input
               type="checkbox"

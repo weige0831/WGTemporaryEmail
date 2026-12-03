@@ -26,9 +26,35 @@ type shortDomainSet map[string]struct{}
 // sessions, so an atomic value is all the synchronization it needs.
 var shortDomains atomic.Value // stores shortDomainSet
 
-// How often the set is rebuilt. This bounds how long a domain that was
-// disabled, removed or failed its MX check keeps receiving mail.
+// How often the set is rebuilt with a pool of up to shortDomainLargeSet
+// domains. Nothing depends on the set being fresh for the answer to a
+// recipient - whether a mailbox exists is read from the database for every
+// recipient, with the state of its domain - so this only bounds how long a
+// domain that was removed from the pool is still routed to the module's
+// tables (where it is not found).
 const shortDomainPollInterval = 5 * time.Second
+
+// A larger pool costs a full read every time the set is rebuilt: half a
+// million names are some tens of milliseconds in the database, as many to
+// hold in memory, and twice the memory while the new set is built. So the
+// wait grows with the size of the pool, up to a minute.
+const (
+	shortDomainLargeSet = 50000
+	shortDomainPollMax  = 60 * time.Second
+)
+
+// shortDomainPollAfter is how long to wait before a set of count domains is
+// read again.
+func shortDomainPollAfter(count int) time.Duration {
+	if count <= shortDomainLargeSet {
+		return shortDomainPollInterval
+	}
+	wait := time.Duration(float64(shortDomainPollInterval) * float64(count) / float64(shortDomainLargeSet))
+	if wait > shortDomainPollMax {
+		return shortDomainPollMax
+	}
+	return wait
+}
 
 // ShortDomainActive reports whether a recipient domain belongs to the
 // short-domain module. One map lookup, no I/O.
@@ -48,9 +74,9 @@ func (db *DB) ShortDomainActive(domain string) bool {
 
 // A short domain that became ready moments ago is not in the polled set yet.
 // Before a recipient on an unknown domain is turned away with a permanent
-// 550, the set is re-read - at most this often across all sessions, like the
-// config re-read, so a flood of unknown names costs one cheap query per
-// interval. The query takes a few milliseconds with thousands of domains.
+// 550, the database is asked about that domain - at most this often across
+// all sessions, like the config re-read, so a flood of unknown names costs
+// one cheap query per interval (see RefreshShortDomain).
 const shortRefreshInterval = time.Second
 
 var (
@@ -70,10 +96,39 @@ func allowShortRefresh(now time.Time) bool {
 	return true
 }
 
-// RefreshShortDomains rebuilds the set from the database right away.
-func (db *DB) RefreshShortDomains() error {
-	_, err := db.loadShortDomains()
-	return err
+// RefreshShortDomain brings the set up to date for a domain it does not
+// hold, when that domain has become ready in the database, and reports
+// whether the domain is in the set now.
+//
+// The set is not re-read blindly. What mostly gets here is mail to an
+// address or a domain that does not exist, and a full read costs a walk over
+// the whole pool: a few milliseconds with thousands of domains, well over a
+// hundred with half a million, which a flood of such mail would repeat every
+// second. So the domain is looked up first - one indexed row - and only a
+// domain that is ready in the database costs the full read.
+func (db *DB) RefreshShortDomain(domain string) bool {
+	ready, err := db.shortDomainReady(normalizeShortDomain(domain))
+	if err != nil || !ready {
+		return false
+	}
+	if _, err := db.loadShortDomains(); err != nil {
+		return false
+	}
+	return ShortDomainActive(domain)
+}
+
+// shortDomainReady is whether the database holds the domain as ready.
+func (db *DB) shortDomainReady(domain string) (bool, error) {
+	var ready bool
+	err := db.conn.QueryRow(`
+		SELECT EXISTS(
+			SELECT 1 FROM short_domains WHERE domain = $1 AND enabled AND mx_ok
+		)
+	`, domain).Scan(&ready)
+	if err != nil {
+		return false, fmt.Errorf("failed to check short domain: %w", err)
+	}
+	return ready, nil
 }
 
 // WatchShortDomains keeps the in-memory set in step with short_domains until
@@ -93,7 +148,7 @@ func (db *DB) WatchShortDomains() {
 			log.Printf("Short domains: recovered, %d active", count)
 			warned = false
 		}
-		time.Sleep(shortDomainPollInterval)
+		time.Sleep(shortDomainPollAfter(count))
 	}
 }
 

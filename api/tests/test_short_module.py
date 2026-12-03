@@ -29,6 +29,8 @@ ADMIN = {"Authorization": "Bearer {}".format(settings.ADMIN_TOKEN)}
 WEB = {"X-Web-Client": "1"}
 CREATE = "/api/v1/short/addresses"
 ADMIN_ROOT = "/api/v1/admin/short"
+# The regular interval (480 minutes by default), spread by a tenth up and down.
+REGULAR_FROM, REGULAR_TO = timedelta(minutes=432), timedelta(minutes=528)
 
 
 @pytest.fixture(autouse=True)
@@ -37,11 +39,15 @@ def _fresh_queue():
     public page must not leak between tests."""
     queue.forget_refusal()
     categories.forget_offered()
+    categories.forget_filed()
     common._schema['ok'] = False
+    worker._unanswered.clear()
     yield
     queue.forget_refusal()
     categories.forget_offered()
+    categories.forget_filed()
     common._schema['ok'] = False
+    worker._unanswered.clear()
 
 
 def _admin_headers():
@@ -65,6 +71,8 @@ def _domain(db, name, enabled=True, mx_ok=True, **kwargs):
     values = dict(
         domain=name, enabled=enabled, mx_ok=mx_ok, created_at=now, last_taken_at=now,
         checked_at=now if mx_ok else None, next_check_at=now,
+        # Stored as an import stores it: filed under the category list.
+        category=categories.filing_of(name)[0], suffix=categories.filing_of(name)[1],
     )
     values.update(kwargs)
     row = ShortDomain(**values)
@@ -696,36 +704,57 @@ class TestCategories:
             assert categories.categories() == DEFAULT_SHORT_CATEGORIES
             assert [row["category"] for row in self._listing(client)["items"]] == ["ipv64"]
 
-    def test_the_sql_filters_follow_the_rule_and_run_on_postgresql(self):
+    def test_the_sql_filters_read_the_stored_filing_and_run_on_postgresql(self):
         """The filters of the list only run on PostgreSQL in production (the
-        tests use SQLite), so they are compiled with that dialect too."""
+        tests use SQLite), so they are compiled with that dialect too. The
+        rule was applied when the domains were filed: a category and the
+        domains in none are one comparison each; a suffix of the list is one
+        too, and any other ending is matched on the name."""
         from sqlalchemy.dialects import postgresql
 
         cats = categories.validate_categories(DEFAULT_SHORT_CATEGORIES)
-        for index, category in enumerate(cats):
-            own = len(category['suffixes'])
-            earlier = sum(len(before['suffixes']) for before in cats[:index])
-            compiled = select(
-                categories.category_condition(category['name'], cats)
-            ).compile(dialect=postgresql.dialect())
-            sql, params = str(compiled), compiled.params
-            # Every suffix of this category and of the ones before it is two
-            # comparisons: the name that is the suffix, and the pattern of a
-            # name that ends with it, with no wildcard behind it.
-            assert sql.count('short_domains.domain = %(domain_') == own + earlier, sql
-            assert sql.count('short_domains.domain LIKE %(domain_') == own + earlier, sql
-            # Names are stored in lower case: LIKE is enough, and faster.
-            assert 'ILIKE' not in sql, sql
-            assert sql.count("ESCAPE '\\\\'") == own + earlier, sql
-            patterns = sorted(v for v in params.values() if isinstance(v, str))
-            suffixes = [s for before in cats[:index + 1] for s in before['suffixes']]
-            assert patterns == sorted(suffixes + ['%.' + s for s in suffixes]), patterns
-            # A category that comes after other ones leaves out their domains,
-            # in one NOT.
-            assert sql.count(' AND NOT (') == (1 if index else 0), sql
-        outside = str(select(categories.uncategorized_condition(cats)).compile(dialect=postgresql.dialect()))
-        assert 'NOT (short_domains.domain = ' in outside and ' OR ' in outside, outside
-        assert 'ILIKE' not in outside and ' LIKE ' in outside, outside
+        compile_ = lambda condition: str(
+            select(ShortDomain.id).where(condition).compile(dialect=postgresql.dialect())
+        )
+        for category in cats:
+            sql = compile_(categories.category_condition(category['name'], cats))
+            assert "short_domains.category = %(category_1)s" in sql, sql
+            assert ' LIKE ' not in sql, sql
+        assert categories.category_condition("no such category", cats) is None
+        assert compile_(categories.uncategorized_condition(cats)).endswith(
+            "WHERE short_domains.category = %(category_1)s"
+        )
+        # A suffix of the list: the stored suffix. Any other ending: LIKE,
+        # with no wildcard behind it (names are stored in lower case).
+        listed = compile_(categories.suffix_condition("ipv64.net", cats))
+        assert "short_domains.suffix = %(suffix_1)s" in listed, listed
+        other = compile_(categories.suffix_condition("example", cats))
+        assert "short_domains.domain = %(domain_1)s OR short_domains.domain LIKE %(domain_2)s" in other, other
+        assert "ESCAPE '\\\\'" in other and 'ILIKE' not in other, other
+
+        # The filing statement only runs on PostgreSQL as well.
+        class FakeSession:
+            def __init__(self):
+                self.statements = []
+
+            def get_bind(self):
+                dialect = type('Dialect', (), {'name': 'postgresql'})()
+                return type('Bind', (), {'dialect': dialect})()
+
+            def execute(self, statement, params):
+                self.statements.append((str(statement.compile(dialect=postgresql.dialect())), params))
+
+        session = FakeSession()
+        rows = [{'id': index, 'category': 'ipv64', 'suffix': 'ipv64.net'} for index in range(3)]
+        categories._store_filing(session, rows)
+        assert len(session.statements) == 1
+        sql, params = session.statements[0]
+        assert 'FROM unnest(%(ids)s ::integer[], %(categories)s ::text[], %(suffixes)s ::text[])' in sql, sql
+        assert 'SET category = f.category' in sql and 'suffix = f.suffix' in sql, sql
+        assert 'WHERE d.id = f.id' in sql, sql
+        assert params == {
+            'ids': [0, 1, 2], 'categories': ['ipv64'] * 3, 'suffixes': ['ipv64.net'] * 3,
+        }
 
     def test_the_stats_agree_with_the_lists(self, client, db_session):
         """The stats file the names in Python and the lists filter them in
@@ -1071,7 +1100,7 @@ class TestMxCheckRun:
         db_session.refresh(good)
         assert good.status() == "ready" and good.mx_records == "mx.mine.test"
         assert good.enabled is True and good.auto_disabled is False
-        assert timedelta(minutes=479) <= good.next_check_at - before <= timedelta(minutes=481)
+        assert REGULAR_FROM <= good.next_check_at - before <= REGULAR_TO
         db_session.refresh(bad)
         assert bad.status() == "mx_failed" and bad.check_error == "MX points to mail.elsewhere.test"
         # Switched off by the check, and looked at again three minutes later.
@@ -1085,7 +1114,7 @@ class TestMxCheckRun:
         assert used == ["good.test", "good.test"]
 
     def test_one_pass_checks_every_due_domain_however_many(self, db_session, dns_answers, monkeypatch):
-        """The pass is not sliced: an import enters the pool as a whole."""
+        """An import of up to 5,000 names is one slice: it enters the pool as a whole."""
         for index in range(1200):
             _domain(db_session, 'bulk-%04d.example' % index, mx_ok=False, next_check_at=datetime.utcnow())
         monkeypatch.setattr(mxcheck, 'lookup_mx', lambda name: mxcheck.Verdict(mxcheck.OK, ['mx.mine.test']))
@@ -1100,8 +1129,9 @@ class TestMxCheckRun:
         for index in range(300):
             _domain(db_session, 'import-%03d.example' % index, mx_ok=False, next_check_at=datetime.utcnow())
         dns_answers({})
-        # The pass is one transaction: while it runs nothing is usable yet,
-        # afterwards every good domain is, including the last one checked.
+        # The slice is one transaction: while its lookups run nothing is
+        # usable yet, afterwards every good domain is, including the last one
+        # checked.
         seen_during = []
         lookups = {'count': 0}
 
@@ -1135,18 +1165,26 @@ class TestMxCheckRun:
 
         row = {'id': 1, 'mx_ok': True, 'mx_records': 'a', 'check_error': '',
                'checked_at': None, 'next_check_at': None, 'enabled': True, 'auto_disabled': False}
-        statement, params = worker._bulk_statement([row, dict(row, id=2)])
+        statement, params = worker._bulk_statement([row, dict(row, id=2, mx_ok=False)])
         sql = str(statement.compile(dialect=postgresql.dialect()))
-        assert '(%(id_0)s ::int, %(mx_ok_0)s ::boolean, %(mx_records_0)s ::text' in sql, sql
-        assert '%(enabled_0)s ::boolean, %(auto_disabled_0)s ::boolean)' in sql, sql
+        # Every column is one array, cast to its type; the space before each
+        # cast is what lets SQLAlchemy see the parameter.
+        assert 'FROM unnest(%(ids)s ::int[]' in sql, sql
+        assert '%(mx_ok)s ::boolean[], %(mx_records)s ::text[], %(check_error)s ::text[]' in sql, sql
+        assert '%(checked_at)s ::timestamp[], %(next_check_at)s ::timestamp[]' in sql, sql
+        assert '%(enabled)s ::boolean[], %(auto_disabled)s ::boolean[])' in sql, sql
+        assert 'SET mx_ok = v.mx_ok' in sql and 'next_check_at = v.next_check_at' in sql, sql
         # The check works the switch, and leaves alone a domain the operator
         # switched off while the lookups ran.
         assert 'enabled = v.enabled' in sql and 'auto_disabled = v.auto_disabled' in sql, sql
         assert 'WHERE d.id = v.id AND (d.enabled OR d.auto_disabled)' in sql, sql
         # Nothing that is still a ":name" placeholder (a single colon).
-        # (the placeholders' own parentheses are removed first)
         assert re.search('(?<!:):[a-z_]', sql.replace('%(', '(')) is None, sql
-        assert set(params) == {'%s_%d' % (c, i) for c in row for i in (0, 1)}
+        assert params == {
+            'ids': [1, 2], 'mx_ok': [True, False], 'mx_records': ['a', 'a'], 'check_error': ['', ''],
+            'checked_at': [None, None], 'next_check_at': [None, None], 'enabled': [True, True],
+            'auto_disabled': [False, False],
+        }
 
         # On PostgreSQL the verdicts go in slices of _STATEMENT_ROWS, all in
         # the transaction the caller opened.
@@ -1159,7 +1197,7 @@ class TestMxCheckRun:
                 return type('Bind', (), {'dialect': dialect})()
 
             def execute(self, statement, params):
-                self.rows_per_statement.append(len(params) // len(row))
+                self.rows_per_statement.append(len(params['ids']))
 
         session = FakeSession()
         worker._apply_verdicts(session, [dict(row, id=i) for i in range(worker._STATEMENT_ROWS * 2 + 7)])
@@ -1230,7 +1268,7 @@ class TestMxCheckRun:
         db_session.refresh(row)
         assert row.status() == "ready" and row.check_error == ""
         assert row.enabled is True and row.auto_disabled is False
-        assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
+        assert REGULAR_FROM <= row.next_check_at - before <= REGULAR_TO
         assert _create(client).json()["domain"] == "flip.test"
 
     def test_a_domain_still_wrong_at_the_recheck_waits_for_its_regular_round(
@@ -1257,7 +1295,7 @@ class TestMxCheckRun:
         for row in (broke, fresh):
             db_session.refresh(row)
             assert row.status() == "mx_failed" and row.enabled is False
-            assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
+            assert REGULAR_FROM <= row.next_check_at - before <= REGULAR_TO
         assert _create(client).status_code == 503
 
     def test_a_domain_recovered_at_the_recheck_is_switched_back_on_at_once(
@@ -1295,7 +1333,7 @@ class TestMxCheckRun:
         before = datetime.utcnow()
         self._run(db_session, {"flip.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch)
         db_session.refresh(row)
-        assert timedelta(minutes=479) <= row.next_check_at - before <= timedelta(minutes=481)
+        assert REGULAR_FROM <= row.next_check_at - before <= REGULAR_TO
 
     def test_a_disabled_domain_is_never_switched_back_on(self, client, db_session, dns_answers, monkeypatch):
         row = _domain(db_session, "off.test", enabled=False, mx_ok=False, next_check_at=datetime.utcnow())
@@ -1515,9 +1553,11 @@ class TestStatusOffersWhatCanBeUsed:
     def test_the_list_is_counted_once_every_few_seconds(self, client, db_session, monkeypatch):
         _domain(db_session, "a.ipv64.net")
         _domain(db_session, "b.example")
+        # The pool was filed under the list, as the worker does when it starts.
+        categories.file(db_session)
         with _queries_on(db_session, "short_domains") as statements:
             self._status(client)
-        # However many categories there are: one pass over the pool.
+        # However many categories there are: one aggregate over the pool.
         assert len([s for s in statements if "short_domains" in s]) == 1
 
         # Every page load asks for it: the same answer without the database.
@@ -1680,3 +1720,390 @@ class TestSchemaGuard:
             assert "009_short_domains" in res.json()["detail"]
         # The regular endpoints are untouched by the missing migration.
         assert client.post("/api/v1/addresses").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# The MX check on a large pool: slices, order, slow lookups, retries
+# ---------------------------------------------------------------------------
+
+class _Clock:
+    """time for the worker: a clock the test moves, and no sleeping."""
+
+    now = 1000.0
+    sleeps = None
+
+    @classmethod
+    def monotonic(cls):
+        return cls.now
+
+    @classmethod
+    def sleep(cls, seconds):
+        cls.sleeps.append(seconds)
+
+
+def _written(db_session):
+    """How many domains are usable, read as another client would between two
+    slices."""
+    other = db_session.bind.connect()
+    try:
+        return other.execute(sql_text("select count(*) from short_domains where mx_ok = 1")).scalar()
+    finally:
+        other.close()
+
+
+def _overdue(db, count, prefix="old"):
+    """Healthy domains that are due for their regular check, the longest overdue first."""
+    for index in range(count):
+        _domain(
+            db, "%s-%02d.test" % (prefix, index), mx_ok=True,
+            checked_at=datetime.utcnow() - timedelta(hours=8),
+            next_check_at=datetime.utcnow() - timedelta(hours=3) + timedelta(minutes=index),
+        )
+
+
+def _unchecked(db, count, prefix="bulk"):
+    """An import: never checked, due now."""
+    for index in range(count):
+        _domain(db, "%s-%02d.test" % (prefix, index), mx_ok=False, next_check_at=datetime.utcnow())
+
+
+class TestMxCheckSlices:
+    def _lookup(self, db, monkeypatch, seen=None, written=None):
+        def lookup(name):
+            if seen is not None:
+                seen.append(name)
+            if written is not None:
+                written[name] = _written(db)
+            return mxcheck.Verdict(mxcheck.OK, ["mx.mine.test"])
+
+        monkeypatch.setattr(mxcheck, "lookup_mx", lookup)
+        return lookup
+
+    def test_a_backlog_is_checked_in_slices_and_every_slice_is_written(self, db_session, monkeypatch):
+        """What a pass holds in memory and writes at a time is bounded, so a
+        pool of half a million is worked through without one huge transaction."""
+        db = db_session
+        monkeypatch.setattr(worker, "SLICE_ROWS", 4)
+        monkeypatch.setattr(worker, "CHECK_CONCURRENCY", 1)
+        _unchecked(db, 10)
+        written = {}
+        self._lookup(db, monkeypatch, written=written)
+
+        assert worker.check_due_domains(db) == 10
+        db.expire_all()
+        assert db.query(ShortDomain).filter(ShortDomain.mx_ok.is_(True)).count() == 10
+        # Nothing is written while the first four are looked up; by the time
+        # the third slice is, the eight before it are in.
+        assert written == {
+            "bulk-00.test": 0, "bulk-01.test": 0, "bulk-02.test": 0, "bulk-03.test": 0,
+            "bulk-04.test": 4, "bulk-05.test": 4, "bulk-06.test": 4, "bulk-07.test": 4,
+            "bulk-08.test": 8, "bulk-09.test": 8,
+        }, written
+
+    def test_a_fresh_import_goes_before_the_backlog(self, db_session, monkeypatch):
+        """Never-checked domains are first in line, however many are overdue
+        behind them: an import does not wait for a large backlog."""
+        db = db_session
+        monkeypatch.setattr(worker, "SLICE_ROWS", 3)
+        monkeypatch.setattr(worker, "CHECK_CONCURRENCY", 1)
+        _overdue(db, 6)
+        _unchecked(db, 2, "fresh")
+        seen = []
+        self._lookup(db, monkeypatch, seen=seen)
+
+        assert worker.check_due_domains(db) == 8
+        assert seen == [
+            "fresh-00.test", "fresh-01.test", "old-00.test",
+            "old-01.test", "old-02.test", "old-03.test", "old-04.test", "old-05.test",
+        ]
+
+    def test_an_import_landing_during_a_pass_does_not_wait_for_the_backlog(self, db_session, monkeypatch):
+        db = db_session
+        monkeypatch.setattr(worker, "SLICE_ROWS", 3)
+        monkeypatch.setattr(worker, "CHECK_CONCURRENCY", 1)
+        _overdue(db, 6)
+        seen = []
+
+        def lookup(name):
+            seen.append(name)
+            if name == "old-00.test":
+                # An import lands while the first slice is being looked up.
+                other = db.bind.connect()
+                try:
+                    other.execute(sql_text(
+                        "insert into short_domains (domain, enabled, auto_disabled, mx_ok, mx_records, "
+                        "check_error, next_check_at, take_minute, take_count, taken_total, last_taken_at, "
+                        "created_at, category, suffix) "
+                        "values ('new.test', 1, 0, 0, '', '', :now, 0, 0, 0, :now, :now, '', '')"
+                    ), {"now": datetime.utcnow()})
+                    other.commit()
+                finally:
+                    other.close()
+            return mxcheck.Verdict(mxcheck.OK, ["mx.mine.test"])
+
+        monkeypatch.setattr(mxcheck, "lookup_mx", lookup)
+        assert worker.check_due_domains(db) == 7
+        # Picked up by the very next slice, before the rest of the backlog.
+        assert seen == [
+            "old-00.test", "old-01.test", "old-02.test", "new.test", "old-03.test", "old-04.test", "old-05.test",
+        ]
+        db.expire_all()
+        assert db.query(ShortDomain).filter(ShortDomain.domain == "new.test").one().status() == "ready"
+
+    def test_a_slow_slice_is_written_as_far_as_it_got(self, db_session, monkeypatch):
+        """A zone that answers with timeouts must not hold back the verdicts
+        of the names that were answered: a slice that runs long is written in
+        parts."""
+        db = db_session
+        monkeypatch.setattr(worker, "SLICE_ROWS", 10)
+        monkeypatch.setattr(worker, "LOOKUP_CHUNK", 2)
+        monkeypatch.setattr(worker, "COMMIT_AFTER_SECONDS", 0)
+        monkeypatch.setattr(worker, "CHECK_CONCURRENCY", 1)
+        _unchecked(db, 6)
+        written = {}
+        self._lookup(db, monkeypatch, written=written)
+
+        assert worker.check_due_domains(db) == 6
+        assert [written["bulk-%02d.test" % index] for index in range(6)] == [0, 0, 2, 2, 4, 4]
+
+    def test_the_checker_pauses_when_the_resolver_stops_answering(self, db_session, dns_answers, monkeypatch):
+        db = db_session
+        monkeypatch.setattr(worker, "SLICE_ROWS", 10)
+        pauses = []
+        monkeypatch.setattr(worker, "_pause", pauses.append)
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
+        _unchecked(db, 10)
+        names = ["bulk-%02d.test" % index for index in range(10)]
+
+        dns_answers({name: dns.exception.Timeout() for name in names})
+        worker.check_due_domains(db)
+        # Asked on only after a pause; no state was changed meanwhile.
+        assert pauses == [worker.UNANSWERED_PAUSE_SECONDS]
+        assert db.query(ShortDomain).filter(ShortDomain.mx_ok.is_(True)).count() == 0
+        assert db.query(ShortDomain).filter(ShortDomain.checked_at.isnot(None)).count() == 0
+
+        # A slice in which the resolver answers mostly: no pause.
+        for row in db.query(ShortDomain):
+            row.next_check_at = datetime.utcnow()
+        db.commit()
+        dns_answers({name: (dns.exception.Timeout() if index < 6 else ["mx.mine.test"]) for index, name in enumerate(names)})
+        worker.check_due_domains(db)
+        assert pauses == [worker.UNANSWERED_PAUSE_SECONDS]
+        assert db.query(ShortDomain).filter(ShortDomain.mx_ok.is_(True)).count() == 4
+
+    def test_each_unanswered_look_in_a_row_waits_longer(self, db_session, dns_answers, monkeypatch):
+        """A zone that stays silent must not cost more than a healthy domain:
+        2, 8, 32, 128 minutes, then the regular interval."""
+        db = db_session
+        row = _domain(db, "silent.test", mx_ok=False, next_check_at=datetime.utcnow())
+        dns_answers({"silent.test": dns.exception.Timeout()})
+        waits = []
+        for _ in range(5):
+            row.next_check_at = datetime.utcnow()
+            db.commit()
+            before = datetime.utcnow()
+            assert worker.check_due_domains(db) == 1
+            db.refresh(row)
+            waits.append(row.next_check_at - before)
+        low = (timedelta(minutes=1), timedelta(minutes=7), timedelta(minutes=31), timedelta(minutes=127))
+        high = (timedelta(minutes=2, seconds=5), timedelta(minutes=8, seconds=5),
+                timedelta(minutes=32, seconds=5), timedelta(minutes=480, seconds=1))
+        for wait, shortest, longest in zip(waits[:4], low, high):
+            assert shortest < wait <= longest, (waits,)
+        # Never later than the regular round.
+        assert timedelta(minutes=479, seconds=59) <= waits[4] <= timedelta(minutes=480, seconds=1), waits
+
+        # An answered look starts the count over.
+        dns_answers({"silent.test": dns.resolver.NXDOMAIN()})
+        row.next_check_at = datetime.utcnow()
+        db.commit()
+        worker.check_due_domains(db)
+        dns_answers({"silent.test": dns.exception.Timeout()})
+        row.next_check_at = datetime.utcnow()
+        db.commit()
+        before = datetime.utcnow()
+        worker.check_due_domains(db)
+        db.refresh(row)
+        assert timedelta(minutes=1) < row.next_check_at - before <= timedelta(minutes=2, seconds=5)
+
+    def test_a_round_longer_than_the_interval_is_reported(self, db_session, dns_answers, monkeypatch, caplog):
+        """With a pool too large for the interval the checks fall behind: the
+        log says so, once per round."""
+        import logging
+
+        db = db_session
+        monkeypatch.setattr(worker, "SLICE_ROWS", 2)
+        monkeypatch.setattr(worker, "time", _Clock)
+        monkeypatch.setattr(worker, "mx_check_minutes", lambda: 5)
+        _Clock.now, _Clock.sleeps = 1000.0, []
+        _unchecked(db, 6)
+
+        def lookup(name):
+            _Clock.now += 100  # each look-up of the slice takes its time
+            return mxcheck.Verdict(mxcheck.OK, ["mx.mine.test"])
+
+        monkeypatch.setattr(mxcheck, "lookup_mx", lookup)
+        with caplog.at_level(logging.WARNING, logger="app.short.worker"):
+            assert worker.check_due_domains(db) == 6
+        warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+        assert len(warnings) == 1 and "longer than mx_check_minutes (5 minutes)" in warnings[0], warnings
+        assert _Clock.sleeps == []
+
+
+class TestMxNameservers:
+    """``shortmail.mx_nameservers``: the resolvers the MX check asks."""
+
+    def test_the_list_is_validated(self):
+        clean = mxcheck.validate_nameservers
+        assert clean([" 223.5.5.5 ", "223.6.6.6", "223.5.5.5"]) == ["223.5.5.5", "223.6.6.6"]
+        # From a hand-edited file: what is not an address is dropped, the rest is used.
+        assert clean(["223.5.5.5", "not an address", 1234]) == ["223.5.5.5"]
+        assert clean("223.5.5.5") == [] and clean(None) == []
+        for broken in ("223.5.5.5", None, ["a"], {"a": 1}, ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"],
+                       ["223.5.5.5", "x"]):
+            with pytest.raises(ValueError, match="shortmail.mx_nameservers"):
+                clean(broken, strict=True)
+
+    def test_the_lookups_ask_the_configured_resolvers(self, monkeypatch):
+        made = []
+
+        class Resolver:
+            def __init__(self):
+                self.timeout = self.lifetime = None
+                self.nameservers = None
+                made.append(self)
+
+            def resolve(self, domain, rdtype):
+                return [_Answer("mx.mine.test")]
+
+        monkeypatch.setattr(mxcheck.dns.resolver, "Resolver", Resolver)
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
+        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", ["223.5.5.5", "223.6.6.6"])
+        assert mxcheck.lookup_mx("a.test").kind == mxcheck.OK
+        assert made[-1].nameservers == ["223.5.5.5", "223.6.6.6"]
+        # A changed setting is used by the very next look-up.
+        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", ["1.0.0.1"])
+        mxcheck.lookup_mx("a.test")
+        assert made[-1].nameservers == ["1.0.0.1"]
+        # Empty: the server's own resolver.
+        monkeypatch.setattr(settings, "SHORT_MX_NAMESERVERS", [])
+        mxcheck.lookup_mx("a.test")
+        assert made[-1].nameservers is None
+
+    def test_saving_the_list(self, client, config_file):
+        def saving(value):
+            return client.put("/api/v1/admin/config", json={"shortmail": {"mx_nameservers": value}}, headers=ADMIN)
+
+        def saved():
+            return client.get("/api/v1/admin/config", headers=ADMIN).json()["config"]["shortmail"]["mx_nameservers"]
+
+        res = saving([" 223.5.5.5 ", "223.6.6.6"])
+        assert res.status_code == 200, res.text
+        assert res.json()["restart_required"] is False
+        assert saved() == ["223.5.5.5", "223.6.6.6"]
+        for broken in ("223.5.5.5", ["not-an-address"], ["1.1.1.1", "2.2.2.2", "3.3.3.3", "4.4.4.4"]):
+            res = saving(broken)
+            assert res.status_code == 400 and "shortmail.mx_nameservers" in res.json()["detail"], res.text
+        assert saved() == ["223.5.5.5", "223.6.6.6"]
+        assert saving([]).status_code == 200 and saved() == []
+
+
+class TestFiling:
+    """Where a domain belongs is stored with it (migration 011), filed by the
+    rule of the category list."""
+
+    def _listing(self, client, **params):
+        return TestCategories()._listing(client, **params)
+
+    def _names(self, body):
+        return TestCategories._names(body)
+
+    def _filed(self, db):
+        db.expire_all()
+        return {row.domain: (row.category, row.suffix) for row in db.query(ShortDomain)}
+
+    def test_an_import_stores_where_each_domain_is_filed(self, client, db_session):
+        res = client.post(
+            f"{ADMIN_ROOT}/domains", json={"domains": ["A.ipv64.net", "plain.example", "x.us.ci.ipv64.net"]},
+            headers=ADMIN,
+        )
+        assert res.status_code == 200 and res.json()["added"] == 3, res.text
+        assert self._filed(db_session) == {
+            "a.ipv64.net": ("ipv64", "ipv64.net"), "plain.example": ("", ""),
+            # Ends with a suffix of two categories: the first one in the list wins.
+            "x.us.ci.ipv64.net": ("ipv64", "ipv64.net"),
+        }
+        listed = {
+            row["domain"]: row["category"] for row in self._listing(client, per_page=100)["items"]
+        }
+        assert listed == {"a.ipv64.net": "ipv64", "plain.example": None, "x.us.ci.ipv64.net": "ipv64"}
+
+    def test_another_list_files_the_pool_again(self, client, db_session, monkeypatch):
+        db = db_session
+        _domain(db, "one.example")
+        _domain(db, "two.test.example")   # ends with both suffixes of the list
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [{"name": "own", "suffixes": ["example", "test.example"]}])
+        # Filed by the first request that finds the new list.
+        assert self._names(self._listing(client, category="own")) == ["one.example", "two.test.example"]
+        assert self._filed(db) == {
+            "one.example": ("own", "example"),
+            # Ends with two suffixes of the list: filed under the first of them.
+            "two.test.example": ("own", "example"),
+        }
+        stats = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
+        assert [(item["suffix"], item["total"]) for item in stats["categories"][0]["suffix_counts"]] == [
+            ("example", 2), ("test.example", 0),
+        ]
+
+        # The same suffixes in the other order: the name that ends with both
+        # moves, and is counted and listed under its new suffix only.
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", [{"name": "own", "suffixes": ["test.example", "example"]}])
+        assert self._names(self._listing(client, category="own", suffix="test.example")) == ["two.test.example"]
+        assert self._names(self._listing(client, category="own", suffix="example")) == ["one.example"]
+        assert self._filed(db)["two.test.example"] == ("own", "test.example")
+        stats = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN).json()
+        assert [(item["suffix"], item["total"]) for item in stats["categories"][0]["suffix_counts"]] == [
+            ("test.example", 1), ("example", 1),
+        ]
+
+        # Back to the defaults: in no category again.
+        monkeypatch.setattr(settings, "SHORT_CATEGORIES", DEFAULT_SHORT_CATEGORIES)
+        assert self._names(self._listing(client, uncategorized="true")) == ["one.example", "two.test.example"]
+        assert set(self._filed(db).values()) == {("", "")}
+
+    def test_rows_stored_without_a_filing_are_filed_on_the_way(self, client, db_session):
+        """Rows the earlier version inserts carry no filing (its columns are
+        empty): the first request of a process that needs them files them."""
+        row = _domain(db_session, "a.ipv64.net", category="", suffix="")
+        categories.forget_filed()
+        assert self._listing(client, category="ipv64")["total"] == 1
+        db_session.refresh(row)
+        assert (row.category, row.suffix) == ("ipv64", "ipv64.net")
+
+    def test_the_leader_files_the_pool_again(self, db_session, monkeypatch):
+        """Now and then, whatever this process believes: a row stored by a
+        process whose copy of the list was seconds old is put right too."""
+        from tests.conftest import TestingSessionLocal
+
+        row = _domain(db_session, "a.ipv64.net", category="stale", suffix="old")
+        monkeypatch.setattr(worker, "SessionLocal", TestingSessionLocal)
+        worker._file_pool()
+        db_session.refresh(row)
+        assert (row.category, row.suffix) == ("ipv64", "ipv64.net")
+
+    def test_filing_only_writes_what_moved(self, db_session):
+        for name in ("a.ipv64.net", "b.example", "c.home64.de"):
+            _domain(db_session, name)
+        with _queries_on(db_session, "short_domains") as statements:
+            assert categories.file(db_session) == 0
+        # The read; nothing to write.
+        assert len([statement for statement in statements if "short_domains" in statement]) == 1
+        assert categories.filing_of("x.us.ci.ipv64.net") == ("ipv64", "ipv64.net")
+        assert categories.filing_of("plain.example") == ("", "")
+
+    def test_a_missing_column_of_the_migration_answers_503(self, client, db_session):
+        _domain(db_session, "one.test")
+        db_session.execute(sql_text("ALTER TABLE short_domains DROP COLUMN category"))
+        db_session.commit()
+        res = client.get(f"{ADMIN_ROOT}/stats", headers=ADMIN)
+        assert res.status_code == 503 and "011_short_domain_scale" in res.json()["detail"], res.text

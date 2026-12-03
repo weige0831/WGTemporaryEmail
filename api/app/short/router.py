@@ -126,6 +126,7 @@ def create_short_address(
         )
 
     # Admission first: the categories are told only to a caller that may create.
+    categories.ensure_filed(db)
     pick = categories.creation_filter(request.category, request.suffix, request.uncategorized)
     address = mailboxes.create_mailbox(db, pick)
     return ShortAddressResponse(

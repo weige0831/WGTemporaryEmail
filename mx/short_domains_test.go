@@ -223,3 +223,20 @@ func TestShortRefreshIsThrottled(t *testing.T) {
 		t.Fatal("a re-read after the interval must be allowed")
 	}
 }
+
+// The poll that rebuilds the set slows down with the size of the pool: every
+// rebuild reads the whole pool.
+func TestShortDomainPollAfter(t *testing.T) {
+	for _, tc := range []struct {
+		count int
+		want  time.Duration
+	}{
+		{0, 5 * time.Second}, {50000, 5 * time.Second},
+		{100000, 10 * time.Second}, {250000, 25 * time.Second},
+		{500000, 50 * time.Second}, {2000000, 60 * time.Second},
+	} {
+		if got := shortDomainPollAfter(tc.count); got != tc.want {
+			t.Errorf("shortDomainPollAfter(%d) = %v, want %v", tc.count, got, tc.want)
+		}
+	}
+}

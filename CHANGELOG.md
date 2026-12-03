@@ -4,6 +4,90 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.29] - 2026-12-04
+
+### Added
+
+- **`shortmail.mx_nameservers`: the DNS resolvers the MX check asks**, up to
+  three IP addresses, on the module's settings card and in config.yaml; empty
+  for the server's own resolver. Every check is one cold lookup, so with a
+  large pool the resolver decides how long a round takes. Measured from one
+  cloud host in China, 100 lookups in flight, three rounds of 500 ready names
+  each: the path a container takes by default (the Docker resolver, which
+  forwards to 8.8.8.8 when the host has only a loopback resolver) answered
+  67-96 lookups a second and lost up to a tenth of them to timeouts;
+  `223.5.5.5` answered 174-201 a second without one lost. Only the MX check
+  asks these resolvers; receiving mail does not.
+
+### Changed
+
+- **The pool holds up to 500,000 domains** (it was 50,000). The module was
+  measured at that size on a throwaway database of half a million domains;
+  the figures below are from there.
+- **The MX check works through a backlog in slices of 5,000.** The domains
+  that were never checked come first - a fresh import, a domain switched back
+  on by hand - then the longest overdue, so an import does not wait behind a
+  large backlog. An import of up to 5,000 names is one slice and one
+  transaction, and enters the pool as a whole as before. A slice whose
+  lookups take more than 30 seconds (a zone that answers with timeouts) is
+  written as far as it got. A pass used to read every due domain and write
+  all of it in one transaction; it now holds one slice at a time.
+  - The lookups run 100 at a time (it was 50): a lookup waits on the network,
+    so more in flight means more per second.
+  - An unanswered lookup is tried again after 2 minutes, then 8, 32, 128, and
+    never later than the regular interval: a zone that stays silent costs no
+    more than a healthy domain. After a slice in which most lookups went
+    unanswered the checker pauses for 30 seconds.
+  - The regular interval is spread by a tenth up and down, so the domains of
+    one import do not all come due again in the same second.
+  - The log reports the progress of a long round every 50,000 domains, and
+    warns when a round outlasts `shortmail.mx_check_minutes`: the pool is too
+    large for the interval.
+  - The verdicts are written as arrays, one parameter per column, instead of
+    a `VALUES` list of eight per row: 109 ms against 278 ms for a slice of
+    5,000. The database side of a round is about half a second per slice;
+    the lookups take 26 seconds for a slice on a fast resolver.
+- **Where a domain belongs is stored with it** (`category` and `suffix` of
+  `short_domains`), so that counting, listing and picking by category are
+  index look-ups however large the pool is. On 500,000 domains: the admin
+  stats 91-106 ms, the public status 71 ms when its ten-second cache runs
+  out, the list by category 5-36 ms, and taking a domain of one category for
+  a mailbox 0.6-0.9 ms. Matching every name on each request would have taken
+  about a second at that size.
+  - The list is still `shortmail.categories` in config.yaml. A process files
+    the pool again, in the first request that finds another list, writing
+    only the domains that moved; the leading worker files it once more every
+    ten minutes. The first start after the migration files the whole pool:
+    about a second for 30,000 domains, 16-25 seconds for 500,000.
+  - A domain whose name ends with several suffixes of the list is filed under
+    the first of them and is counted, listed and offered under that one (it
+    used to be listed under each of them). The list can still be filtered by
+    a suffix that is not in the list: that is matched on the name.
+- **The mail server asks about one domain before it re-reads its set.** Mail
+  to an address or a domain that does not exist used to make it re-read every
+  ready domain, at most once a second; with half a million that is a quarter
+  of a second each time, and such mail is common. It now looks up that one
+  domain (0.3 ms) and re-reads the set only when the domain has become ready.
+  It also reads the set less often as the pool grows: every 5 seconds up to
+  50,000 domains, up to a minute from 600,000 on. Whether a mailbox exists is
+  read from the database for each recipient, so no answer depends on the set.
+
+### Upgrade
+
+- Apply `db/migrations/011_short_domain_scale.sql` before the 1.6.29 images:
+  two columns and indexes; 1.1 seconds on 500,000 rows, milliseconds on tens
+  of thousands. The 1.6.28 images keep working with it applied.
+- Then `git pull` and rebuild the `api`, `mx` and `web` images. The MX
+  restarts for a few seconds; senders retry.
+- With a large pool, look at `shortmail.mx_check_minutes`. A round takes
+  about the number of domains divided by the lookups per second of the
+  resolver: measured, 500,000 domains take about 45 minutes on a fast
+  resolver and about two hours on the default path of a container in China,
+  and 100,000 take 9 and 24 minutes. 60 minutes is enough for 100,000; for
+  500,000 leave 240 or more.
+- With hundreds of thousands of domains, name a resolver close to the server
+  in `shortmail.mx_nameservers`.
+
 ## [1.6.28] - 2026-12-04
 
 ### Changed

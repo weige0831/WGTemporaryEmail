@@ -132,7 +132,7 @@ ALLOWED_PATCH_SECTIONS = {
     # Short-domain module: every setting it has, edited on its own page.
     # categories is the list of {name, keywords} the pool is classified by.
     'shortmail': {
-        'address_lifetime_hours', 'mx_check_minutes', 'takes_per_domain_per_minute',
+        'address_lifetime_hours', 'mx_check_minutes', 'mx_nameservers', 'takes_per_domain_per_minute',
         'create_per_minute', 'read_per_minute', 'max_storage_mb', 'allow_api_creation',
         'categories',
     },
@@ -415,6 +415,11 @@ def apply_patch(config: dict, patch: dict) -> set:
                 from app.short.categories import validate_categories
 
                 value = validate_categories(value)
+            if k == ('shortmail', 'mx_nameservers'):
+                # Checked where the lookups are made, for the same reason.
+                from app.short.mxcheck import validate_nameservers
+
+                value = validate_nameservers(value, strict=True)
 
             # Consistency: username length bounds
             if k == ('tempmail', 'min_username_length') and value > config.get('tempmail', {}).get('max_username_length', 64):

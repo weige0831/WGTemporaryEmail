@@ -28,9 +28,10 @@ from app.utils import escape_like, valid_domain_syntax
 
 logger = logging.getLogger(__name__)
 
-# Sanity cap on the pool size, so a leaked token cannot insert domains
-# forever. "Thousands of domains" is the design target; this leaves room.
-MAX_TOTAL_DOMAINS = 50000
+# Cap on the pool size, so a leaked token cannot insert domains forever.
+# The module is built for a pool of this size (1.6.29): the MX check works
+# through it in slices, and everything else is an index look-up.
+MAX_TOTAL_DOMAINS = 500000
 # IN (...) lists are sent in slices: SQLite's variable limit is small.
 _CHUNK = 500
 
@@ -67,7 +68,12 @@ def add_domains(db, entries: Iterable[str]) -> dict:
 
     New domains are not ready yet: they wait for their first MX check, which
     the background worker starts within seconds.
+
+    Each domain is stored with the category and suffix it is filed under, the
+    same ones the lists and the stats read.
     """
+    cats = categories.categories()
+    categories.ensure_filed(db, cats)
     seen, candidates, invalid = set(), [], []
     duplicates = 0
     for entry in entries:
@@ -103,7 +109,11 @@ def add_domains(db, entries: Iterable[str]) -> dict:
                 insert(ShortDomain),
                 [
                     # last_taken_at starts the least-recently-taken order.
-                    {'domain': domain, 'created_at': now, 'last_taken_at': now, 'next_check_at': now}
+                    {
+                        'domain': domain, 'created_at': now, 'last_taken_at': now, 'next_check_at': now,
+                        'category': categories.filing_of(domain, cats)[0],
+                        'suffix': categories.filing_of(domain, cats)[1],
+                    }
                     for domain in pending
                 ],
             )
@@ -135,8 +145,8 @@ def to_result(row: ShortDomain, cats: Optional[List[dict]] = None) -> dict:
     return {
         'id': row.id,
         'domain': row.domain,
-        # Worked out from the category list, not stored with the domain.
-        'category': categories.category_of(row.domain, cats),
+        # Filed under the list in effect before the list was read.
+        'category': row.category or None,
         'enabled': bool(row.enabled),
         'auto_disabled': bool(row.auto_disabled),
         'mx_ok': bool(row.mx_ok),
@@ -176,13 +186,14 @@ def list_domains(
     suffix: Optional[str] = None,
 ) -> dict:
     """One page of the pool; the count and the rows come from the database, so
-    thousands of domains never have to be loaded at once.
+    the pool is never loaded as a whole, however large.
 
     ``exact`` narrows ``search`` to the one domain of that name; ``category``
     to the domains the module files under that name, ``uncategorized`` to
     those in no category, ``suffix`` to those whose name ends with it.
     """
     cats = categories.categories()
+    categories.ensure_filed(db, cats)
     filters = _status_filters(status)
     if search:
         # Names are stored in lower case, so the term is lowered and matched
@@ -309,8 +320,9 @@ def delete_domains(db, domain_ids: List[int]) -> tuple:
 
 
 def stats(db) -> dict:
-    """Totals for the module's page. Counted on request: every table here is
-    small except the mailbox tables, which have an index for the range."""
+    """Totals for the module's page. Counted on request, in one pass over the
+    domains: the four states are counted together, one scan however many
+    there are; the mailbox tables have an index for the range."""
     minute = queue.current_minute()
     limit = takes_per_minute()
     on = ShortDomain.enabled.is_(True)
@@ -319,16 +331,17 @@ def stats(db) -> dict:
     unchecked = ShortDomain.checked_at.is_(None)
     answered = ShortDomain.checked_at.isnot(None)
 
-    def count(*filters) -> int:
-        return db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
-
-    ready = count(on, ok)
-    pending = count(on, ShortDomain.mx_ok.is_(False), unchecked)
     # Switched off by the check, or still switched on with a failed check
     # behind it: both mean "the MX does not point here".
-    failed = count(or_(by_check, and_(on, ShortDomain.mx_ok.is_(False), answered)))
+    failed_rows = or_(by_check, and_(on, ShortDomain.mx_ok.is_(False), answered))
     # Only what the operator switched off.
-    disabled = count(ShortDomain.enabled.is_(False), by_check.is_(False))
+    disabled_rows = (ShortDomain.enabled.is_(False), by_check.is_(False))
+    ready, pending, failed, disabled = db.execute(select(
+        func.count().filter(on, ok),
+        func.count().filter(on, ShortDomain.mx_ok.is_(False), unchecked),
+        func.count().filter(failed_rows),
+        func.count().filter(*disabled_rows),
+    )).one()
 
     now = datetime.utcnow()
     return {

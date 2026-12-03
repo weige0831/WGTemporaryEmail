@@ -2,12 +2,24 @@
 
 A category has a name and a list of domain suffixes. A domain whose name ends
 with one of them, on a dot boundary (or is the suffix itself), belongs to the
-first such category, and to none when no suffix matches; nothing is stored per
-domain. Matching the ending only keeps a name that happens to contain the
-letters of a suffix elsewhere (``status.circle`` for ``us.ci``) out.
+first such category, and to none when no suffix matches. Matching the ending
+only keeps a name that happens to contain the letters of a suffix elsewhere
+(``status.circle`` for ``us.ci``) out.
 
-The list is the ``categories`` key of the ``shortmail`` section of config.yaml,
-so an edit applies at once and the module needs no migration for it.
+Where a domain belongs is stored with it (``category`` and ``suffix`` of
+short_domains, migration 011), filed by the rule written here once. Counting
+the pool by category, filtering the list by it and picking a domain of one
+category for a mailbox are then index look-ups, which cost about as much with
+half a million domains as with five hundred; matching every name on each
+request took about a second at that size. A domain whose name ends with
+several suffixes is filed under the first of them, in the order of the list,
+and that is the suffix it is counted, listed and offered under.
+
+The list itself is the ``categories`` key of the ``shortmail`` section of
+config.yaml and is not stored with the pool. Each process remembers the list
+it filed by, and files the pool again - only the domains that moved - in the
+first request that finds another list in effect; the worker that leads files
+it once more now and then, so nothing stays filed under a list that is gone.
 """
 
 import logging
@@ -17,7 +29,7 @@ import time
 from typing import List, Optional, Tuple
 
 from fastapi import HTTPException
-from sqlalchemy import and_, not_, or_, select, true
+from sqlalchemy import func, or_, select, text
 
 from app.config import DEFAULT_SHORT_CATEGORIES, settings
 from app.models import ShortDomain
@@ -136,53 +148,149 @@ def category_of(domain: str, cats: Optional[List[dict]] = None) -> Optional[str]
     return cats[index]['name'] if index is not None else None
 
 
+# --- Where the domains are filed ---
+
+# The list the domains were filed by, as far as this process knows. None until
+# this process has made sure: it cannot know what another process did.
+_filing_lock = threading.Lock()
+_filed = {'key': None}
+# One filing at a time per process: without this, the first requests of
+# several threads would each read and compare the whole pool side by side.
+_filing_single = threading.Lock()
+
+# Domains that moved are written this many rows per statement on PostgreSQL.
+_STATEMENT_ROWS = 1000
+
+# The rows go in as arrays, one parameter per column, which PostgreSQL parses
+# and plans much faster than a VALUES list (as for the verdicts of the MX
+# check). A space before each cast: SQLAlchemy does not recognise a bind
+# parameter that is immediately followed by "::".
+_FILING_UPDATE = text("""
+    UPDATE short_domains AS d
+       SET category = f.category,
+           suffix = f.suffix
+      FROM unnest(:ids ::integer[], :categories ::text[], :suffixes ::text[])
+            AS f(id, category, suffix)
+     WHERE d.id = f.id
+""")
+
+
+def _key(cats: List[dict]) -> list:
+    return [(category['name'], tuple(category['suffixes'])) for category in cats]
+
+
+def filing_of(domain: str, cats: Optional[List[dict]] = None) -> Tuple[str, str]:
+    """The (category, suffix) a domain name is filed under; ``('', '')`` for a
+    name in no category."""
+    cats = categories() if cats is None else cats
+    index, suffix = _place((domain or '').lower(), cats)
+    return (cats[index]['name'], suffix) if index is not None else ('', '')
+
+
+def forget_filed() -> None:
+    """Forget what the pool was filed by: the next use files it again."""
+    with _filing_lock:
+        _filed['key'] = None
+
+
+def _store_filing(db, rows: list) -> None:
+    """Write where the domains belong, inside the open transaction."""
+    if not rows:
+        return
+    if db.get_bind().dialect.name != 'postgresql':
+        # SQLite (tests): row by row, still one transaction.
+        db.bulk_update_mappings(ShortDomain, rows)
+        return
+    for start in range(0, len(rows), _STATEMENT_ROWS):
+        chunk = rows[start:start + _STATEMENT_ROWS]
+        db.execute(_FILING_UPDATE, {
+            'ids': [row['id'] for row in chunk],
+            'categories': [row['category'] for row in chunk],
+            'suffixes': [row['suffix'] for row in chunk],
+        })
+
+
+def file(db, cats: Optional[List[dict]] = None) -> int:
+    """File every domain of the pool under ``cats``. Returns how many moved.
+
+    Reads the names once and compares with what is stored; only the domains
+    whose place differs are written, which are none unless the list changed
+    or domains were added since. A pass over half a million names takes about
+    a second, so this runs for a new list, not for every request.
+    """
+    cats = categories() if cats is None else cats
+    rows = []
+    for id_, name, category, suffix in db.execute(
+        select(ShortDomain.id, ShortDomain.domain, ShortDomain.category, ShortDomain.suffix)
+    ):
+        want = filing_of(name, cats)
+        if (category or '') != want[0] or (suffix or '') != want[1]:
+            rows.append({'id': id_, 'category': want[0], 'suffix': want[1]})
+    _store_filing(db, rows)
+    db.commit()
+    with _filing_lock:
+        _filed['key'] = _key(cats)
+    if rows:
+        logger.info('Short-domain pool: %d domain(s) filed under the category list', len(rows))
+    return len(rows)
+
+
+def ensure_filed(db, cats: Optional[List[dict]] = None) -> None:
+    """File the pool when it was last filed under another list than this one."""
+    cats = categories() if cats is None else cats
+    key = _key(cats)
+    with _filing_lock:
+        filed_by = _filed['key']
+    if filed_by == key:
+        return
+    with _filing_single:
+        with _filing_lock:
+            filed_by = _filed['key']
+        if filed_by != key:
+            file(db, cats)
+
+
 # --- The same in SQL, so the pool is filtered and picked in the database ---
 
 def _ends_with(suffix: str):
     # No wildcard at the end: the name has to end with the suffix. LIKE, not
     # ILIKE: names are stored in lower case (normalize_domain) and suffixes
-    # are too, and on a pool of tens of thousands it is about twice as fast.
+    # are too.
     return or_(
         ShortDomain.domain == suffix,
         ShortDomain.domain.like(f'%.{escape_like(suffix)}', escape='\\'),
     )
 
 
-def _any(conditions: List) -> object:
-    conditions = list(conditions)
-    return conditions[0] if len(conditions) == 1 else or_(*conditions)
-
-
-def _suffixes_of(category: dict) -> object:
-    return _any([_ends_with(suffix) for suffix in category['suffixes']])
-
-
-def suffix_condition(suffix: str) -> object:
-    """Domains whose name ends with the suffix (already normalized)."""
-    return _ends_with(suffix)
-
-
 def category_condition(name: str, cats: Optional[List[dict]] = None):
     """Domains of one category, or None when there is no category of that name.
 
-    The same rule as category_of(): the first category a suffix of which the
-    name ends with wins, so a suffix of an earlier category keeps a domain out
-    of this one however well it matches.
+    The rule (the first category a suffix of which the name ends with wins)
+    was applied when the domains were filed, so this is a comparison with the
+    stored name of the category.
     """
     cats = categories() if cats is None else cats
-    for index, category in enumerate(cats):
-        if category['name'] == name:
-            condition = _suffixes_of(category)
-            earlier = [_suffixes_of(before) for before in cats[:index]]
-            return and_(condition, not_(_any(earlier))) if earlier else condition
-    return None
+    if not any(category['name'] == name for category in cats):
+        return None
+    return ShortDomain.category == name
 
 
 def uncategorized_condition(cats: Optional[List[dict]] = None) -> object:
     """Domains that belong to no category."""
+    return ShortDomain.category == ''
+
+
+def suffix_condition(suffix: str, cats: Optional[List[dict]] = None) -> object:
+    """Domains whose name ends with the suffix (already normalized).
+
+    A suffix of the list is stored with its domains, so that is one index
+    look-up. Any other ending is matched on the name, which reads the pool:
+    with no category claiming the suffix, a request for it is a rare thing.
+    """
     cats = categories() if cats is None else cats
-    conditions = [_suffixes_of(category) for category in cats]
-    return not_(_any(conditions)) if conditions else true()
+    if any(suffix in category['suffixes'] for category in cats):
+        return ShortDomain.suffix == suffix
+    return _ends_with(suffix)
 
 
 def filters(
@@ -213,7 +321,7 @@ def filters(
                 detail='suffix must be the ending of a domain name: letters, digits, dots and hyphens '
                        f'only, up to {MAX_SUFFIX_LENGTH} characters',
             )
-        rows.append(suffix_condition(name))
+        rows.append(suffix_condition(name, cats))
     return rows
 
 
@@ -261,7 +369,7 @@ def creation_filter(
                 detail='suffix must be the ending of a domain name: letters, digits, dots and hyphens '
                        f'only, up to {MAX_SUFFIX_LENGTH} characters',
             )
-        return [suffix_condition(name)], 'suffix:' + name, {'suffix': name}
+        return [suffix_condition(name, cats)], 'suffix:' + name, {'suffix': name}
     return [], '', {}
 
 
@@ -269,13 +377,12 @@ def stats(db, cats: Optional[List[dict]] = None) -> dict:
     """How many domains each category and each of its suffixes has, and how
     many domains are in no category.
 
-    The names are read once and filed in Python, by the rule itself. One pass
-    over a pool of tens of thousands takes some tens of milliseconds; an
-    aggregate per category was a scan of the pool each, with a string match
-    per suffix per row (over a second for 25,000 names in four categories).
+    One aggregate over the stored filing: the database reads the groups from
+    the index (``idx_short_domains_filing``) instead of matching every name.
     """
     cats = categories() if cats is None else cats
-    out, per_suffix = [], []
+    ensure_filed(db, cats)
+    out, counted = [], []
     for category in cats:
         out.append({
             'name': category['name'],
@@ -286,26 +393,35 @@ def stats(db, cats: Optional[List[dict]] = None) -> dict:
             # already claimed is not listed under this one's suffix.
             'suffix_counts': [{'suffix': suffix, 'total': 0} for suffix in category['suffixes']],
         })
-        per_suffix.append(dict.fromkeys(category['suffixes'], 0))
+        counted.append(dict.fromkeys(category['suffixes'], 0))
+    by_name = {item['name']: (item, per_suffix) for item, per_suffix in zip(out, counted)}
     outside = 0
-    for name, enabled, mx_ok in db.execute(select(ShortDomain.domain, ShortDomain.enabled, ShortDomain.mx_ok)):
-        index, suffix = _place(name.lower(), cats)
-        if index is None:
-            outside += 1
+    usable = (ShortDomain.enabled.is_(True), ShortDomain.mx_ok.is_(True))
+    grouped = (func.count(), func.count().filter(*usable))
+    for category, suffix, total, ready in db.execute(
+        select(ShortDomain.category, ShortDomain.suffix, *grouped)
+        .group_by(ShortDomain.category, ShortDomain.suffix)
+    ):
+        found = by_name.get(category)
+        if found is None:
+            outside += total
             continue
-        out[index]['total'] += 1
-        out[index]['ready'] += bool(enabled and mx_ok)
-        per_suffix[index][suffix] += 1
-    for category, counted in zip(out, per_suffix):
-        for item in category['suffix_counts']:
-            item['total'] = counted[item['suffix']]
+        item, per_suffix = found
+        item['total'] += total
+        item['ready'] += ready
+        if suffix in per_suffix:
+            per_suffix[suffix] += total
+    for item, per_suffix in zip(out, counted):
+        for entry in item['suffix_counts']:
+            entry['total'] = per_suffix[entry['suffix']]
     return {'categories': out, 'uncategorized': outside}
 
 
 # --- What the public page offers ---
 
 # How long the answer for the public page is reused. Every visitor's page load
-# asks for it, and counting means a pass over the pool.
+# asks for it; the answer changes only when a domain becomes ready or is
+# switched off.
 OFFERED_CACHE_SECONDS = 10.0
 
 _offered_lock = threading.Lock()
@@ -328,32 +444,29 @@ def offered(db) -> dict:
     a suffix or the domains in no category that creation would have to
     refuse. With no category configured every domain is in none, which is the
     whole pool: that is not a choice of its own, so it is not offered.
-
-    The ready names are read once and filed in Python, as in stats().
     """
     cats = categories()
-    key = [(item['name'], tuple(item['suffixes'])) for item in cats]
+    key = _key(cats)
     with _offered_lock:
         state = dict(_offered)
     if state['key'] == key and time.monotonic() - state['at'] < OFFERED_CACHE_SECONDS:
         return state['value']
 
+    ensure_filed(db, cats)
     ready = (ShortDomain.enabled.is_(True), ShortDomain.mx_ok.is_(True))
-    total, per_suffix, outside = [0] * len(cats), [{} for _ in cats], 0
-    for (name,) in db.execute(select(ShortDomain.domain).where(*ready)):
-        index, suffix = _place(name.lower(), cats)
-        if index is None:
-            outside += 1
-        else:
-            total[index] += 1
-            per_suffix[index][suffix] = per_suffix[index].get(suffix, 0) + 1
-    value = {'categories': [], 'uncategorized': bool(cats) and outside > 0}
-    for category, count, counted in zip(cats, total, per_suffix):
-        if count:
-            value['categories'].append({
-                'name': category['name'],
-                'suffixes': [suffix for suffix in category['suffixes'] if counted.get(suffix)],
-            })
+    # The groups that have a ready domain, read from the index of the ready
+    # domains alone.
+    have = {
+        (category, suffix) for category, suffix in db.execute(
+            select(ShortDomain.category, ShortDomain.suffix).where(*ready)
+            .group_by(ShortDomain.category, ShortDomain.suffix)
+        )
+    }
+    value = {'categories': [], 'uncategorized': bool(cats) and ('', '') in have}
+    for category in cats:
+        suffixes = [suffix for suffix in category['suffixes'] if (category['name'], suffix) in have]
+        if suffixes:
+            value['categories'].append({'name': category['name'], 'suffixes': suffixes})
     with _offered_lock:
         _offered.update(key=key, at=time.monotonic(), value=value)
     return value

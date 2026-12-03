@@ -59,8 +59,8 @@ def allow_api_creation() -> bool:
 
 
 def ensure_ready(db) -> None:
-    """503 with the fix when the module's tables (or the column of migration
-    010, which every endpoint of the module reads) are missing.
+    """503 with the fix when the module's tables (or a column a later
+    migration added, which the endpoints of the module read) are missing.
 
     The tables come from db/migrations/009_short_domains.sql. Nothing else in
     the service depends on them, so a missing migration must not surface as a
@@ -70,15 +70,16 @@ def ensure_ready(db) -> None:
         return
     try:
         # PostgreSQL names the unknown column whether or not the table has rows.
-        db.execute(text('SELECT auto_disabled FROM short_domains LIMIT 1'))
+        db.execute(text('SELECT auto_disabled, category, suffix FROM short_domains LIMIT 1'))
     except Exception:
         logger.error(
             'short-domain module is not installed completely: apply '
-            'db/migrations/009_short_domains.sql and db/migrations/010_short_domain_auto_disable.sql'
+            'db/migrations/009_short_domains.sql, db/migrations/010_short_domain_auto_disable.sql '
+            'and db/migrations/011_short_domain_scale.sql'
         )
         raise HTTPException(
             status_code=503,
-            detail='Short-domain module is not installed: apply db/migrations/009_short_domains.sql '
-                   'and db/migrations/010_short_domain_auto_disable.sql',
+            detail='Short-domain module is not installed: apply db/migrations/009_short_domains.sql, '
+                   'db/migrations/010_short_domain_auto_disable.sql and db/migrations/011_short_domain_scale.sql',
         )
     _schema['ok'] = True

@@ -59,6 +59,13 @@ class ShortDomain(Base):
     # Least-recently-taken order for the queue.
     last_taken_at = Column(DateTime, nullable=False, default=datetime.utcnow)
     created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    # The category of shortmail.categories the name is filed under, and the
+    # suffix of it that the name ends with; '' for a domain in no category.
+    # Written by app.short.categories, from the rule and the list, so that
+    # counting, filtering and picking by category is an index look-up on a
+    # pool of any size (migration 011).
+    category = Column(String(40), nullable=False, default='')
+    suffix = Column(String(63), nullable=False, default='')
 
     def is_ready(self) -> bool:
         """Whether the creation queue may hand this domain out right now."""

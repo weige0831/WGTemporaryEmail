@@ -281,9 +281,9 @@ ALTER TABLE email_recipients SET (
 -- ============================================================================
 -- Short-domain temp mail module
 -- Kept identical to db/migrations/009_short_domains.sql followed by
--- 010_short_domain_auto_disable.sql. Independent of the
--- temp/permanent mailbox tables above: nothing here is read or written by that
--- code.
+-- 010_short_domain_auto_disable.sql and 011_short_domain_scale.sql.
+-- Independent of the temp/permanent mailbox tables above: nothing here is
+-- read or written by that code.
 -- ============================================================================
 
 -- Table: short_domains
@@ -311,16 +311,42 @@ CREATE TABLE short_domains (
     take_count SMALLINT NOT NULL DEFAULT 0,
     taken_total INTEGER NOT NULL DEFAULT 0,
     last_taken_at TIMESTAMP NOT NULL DEFAULT NOW(),
-    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- The category of shortmail.categories the name is filed under and the
+    -- suffix of it the name ends with ('' for none); set by the API, so that
+    -- counting, filtering and picking by category is an index look-up.
+    category VARCHAR(40) NOT NULL DEFAULT '',
+    suffix VARCHAR(63) NOT NULL DEFAULT ''
 );
 
 -- The queue picks the least recently taken ready domain that still has quota.
+-- INCLUDE (domain) lets the mail server read the name of every ready domain
+-- from the index alone.
 CREATE INDEX idx_short_domains_queue
-    ON short_domains (last_taken_at, id) INCLUDE (take_minute, take_count)
+    ON short_domains (last_taken_at, id) INCLUDE (take_minute, take_count, domain)
     WHERE enabled IS TRUE AND mx_ok IS TRUE;
-CREATE INDEX idx_short_domains_next_check ON short_domains(next_check_at);
+-- Creation narrowed to one category, or to one suffix of the list.
+CREATE INDEX idx_short_domains_queue_category
+    ON short_domains (category, last_taken_at, id) INCLUDE (take_minute, take_count)
+    WHERE enabled IS TRUE AND mx_ok IS TRUE;
+CREATE INDEX idx_short_domains_queue_suffix
+    ON short_domains (suffix, last_taken_at, id) INCLUDE (take_minute, take_count)
+    WHERE enabled IS TRUE AND mx_ok IS TRUE;
+-- Counting the pool by category and by suffix, and the list filtered by them.
+CREATE INDEX idx_short_domains_filing
+    ON short_domains (category, suffix) INCLUDE (enabled, mx_ok);
+CREATE INDEX idx_short_domains_ready_filing
+    ON short_domains (category, suffix) WHERE enabled IS TRUE AND mx_ok IS TRUE;
+-- The MX check takes its next slice from these two: first the domains never
+-- checked (a fresh import), then the longest overdue.
+CREATE INDEX idx_short_domains_due
+    ON short_domains (next_check_at, id) WHERE enabled IS TRUE OR auto_disabled IS TRUE;
+CREATE INDEX idx_short_domains_unchecked
+    ON short_domains (next_check_at, id) WHERE checked_at IS NULL;
 
 COMMENT ON TABLE short_domains IS 'Domain pool of the short-domain temp mail module (independent of config.yaml domains)';
+COMMENT ON COLUMN short_domains.category IS 'Name of the category of shortmail.categories the domain is filed under (set by the API; empty string for none)';
+COMMENT ON COLUMN short_domains.suffix IS 'The suffix of that category the name ends with (set by the API; empty string for none)';
 
 -- Table: short_addresses
 -- Mailboxes created on short domains by the queue
