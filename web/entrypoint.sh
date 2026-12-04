@@ -32,6 +32,18 @@ WEB_CONFIG_FILE=/web-config/web-config.env
 # without changing the API-layer settings or the source defaults.
 EDGE_LIMITS_ENABLED=${EDGE_LIMITS_ENABLED:-true}
 
+# PROXY protocol in front of ports 80 and 443 ("1", "v1" or "v2"): only for
+# a port forwarder that sends the header too (frp:
+# transport.proxyProtocolVersion). nginx then sees each client's own address,
+# in its logs and in the per-IP edge buckets; a connection without a header
+# is closed and not served.
+PROXY_PROTOCOL=$(printf '%s' "${PROXY_PROTOCOL:-}" | tr 'A-Z' 'a-z')
+
+# Whether a mail may load images from other servers when it is shown. Off by
+# default: a remote image tells the sender that the mail was opened, and from
+# where. Written next to the pages for the front end (web/lib/runtime.ts).
+REMOTE_IMAGES=${REMOTE_IMAGES:-false}
+
 USE_PLACEHOLDER="false"
 
 # Pick the real certificate when one exists, otherwise the placeholder.
@@ -74,15 +86,22 @@ cat > /etc/nginx/conf.d/00-http.conf <<'HTTP_EOF'
 # Request paths look like /api/v1/<token>/emails/<id>; the token segment is a
 # mailbox credential, so it never reaches the log file unchanged.
 map $request_uri $redacted_uri {
-    # Tokens are 64 chars today; the optional tail also covers bare
-    # /api/v1/<token> and request_uri query strings.
-    # Include a bare token followed by ?query, and percent-encoded variants
-    # (nginx logs $request_uri before the backend decodes it).
-    "~^(/api/v1/)([A-Za-z0-9_%.-]{20,})([/?#].*)?$"  $1<token>$3;
+    # Tokens are 64 hex characters today; the class and the length are wider
+    # than that, so that a token in another alphabet, or a URI with a query
+    # string or a sub-path appended, is covered as well (nginx logs
+    # $request_uri before the backend decodes it).
+    #
+    # The slash between the prefix and the token may be written encoded
+    # (%2F): the API decodes it before routing, so such a request works as
+    # well as the plain one and the log must not carry the token. The same
+    # goes for a doubled leading slash and for upper case, which is why the
+    # patterns are not anchored on the exact spelling of the prefix.
+    #
     # Short-domain module mailboxes put the token one segment later. Its
     # static paths (status, addresses, domains) are shorter than 20
     # characters and stay readable.
-    "~^(/api/v1/short/)([A-Za-z0-9_%.-]{20,})([/?#].*)?$"  $1<token>$3;
+    "~*^(/api/v1/short(?:/|%2f))([A-Za-z0-9_.%-]{20,})([/?#].*)?$"  $1<token>$3;
+    "~*^(/*api/v1(?:/|%2f))([A-Za-z0-9_.%-]{20,})([/?#].*)?$"       $1<token>$3;
     default                                   $request_uri;
 }
 log_format redacted '$remote_addr - $remote_user [$time_local] '
@@ -237,6 +256,7 @@ build_security_headers() {
     echo 'add_header X-Content-Type-Options "nosniff" always;'
     echo 'add_header X-Frame-Options "DENY" always;'
     echo 'add_header Referrer-Policy "strict-origin-when-cross-origin" always;'
+    echo 'add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;'
     echo 'add_header Content-Security-Policy "default-src '"'"'self'"'"'; script-src '"'"'self'"'"' '"'"'unsafe-inline'"'"'; style-src '"'"'self'"'"' '"'"'unsafe-inline'"'"'; img-src '"'"'self'"'"' data: https:; font-src '"'"'self'"'"' data:; connect-src '"'"'self'"'"'; frame-src '"'"'self'"'"' data:; frame-ancestors '"'"'none'"'"'; base-uri '"'"'self'"'"'; form-action '"'"'self'"'"'; object-src '"'"'none'"'"'" always;'
     if [ "$FORCE_HTTPS" = "true" ]; then
       echo 'add_header Strict-Transport-Security "max-age=31536000" always;'
@@ -249,11 +269,57 @@ build_security_headers() {
     echo 'add_header X-Content-Type-Options "nosniff" always;'
     echo 'add_header X-Frame-Options "DENY" always;'
     echo 'add_header Referrer-Policy "strict-origin-when-cross-origin" always;'
+    echo 'add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()" always;'
     echo 'add_header Content-Security-Policy "default-src '"'"'self'"'"'; script-src '"'"'self'"'"' '"'"'unsafe-inline'"'"' https://cdn.jsdelivr.net; style-src '"'"'self'"'"' '"'"'unsafe-inline'"'"' https://cdn.jsdelivr.net; img-src '"'"'self'"'"' data: https:; font-src '"'"'self'"'"' data: https://cdn.jsdelivr.net; connect-src '"'"'self'"'"'; frame-src '"'"'self'"'"' data:; frame-ancestors '"'"'none'"'"'; base-uri '"'"'self'"'"'; form-action '"'"'self'"'"'; object-src '"'"'none'"'"'" always;'
     if [ "$FORCE_HTTPS" = "true" ]; then
       echo 'add_header Strict-Transport-Security "max-age=31536000" always;'
     fi
   } > /etc/nginx/security-headers-docs.conf
+}
+
+# The setup wizard and the admin API get the tight bucket (brute force) in
+# every configuration. Left to the catch-all rule for /api/ they would have
+# the roomy one whenever the docs are off or access is limited to the panel.
+write_strict_api_locations() {
+  cat >> /etc/nginx/conf.d/default.conf <<'STRICT_EOF'
+    location ^~ /api/v1/setup/ {
+        limit_req zone=api_strict burst=120 nodelay;
+        limit_req_status 429;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        proxy_pass http://api_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ^~ /api/v1/admin/ {
+        limit_req zone=api_strict burst=120 nodelay;
+        limit_req_status 429;
+        include /etc/nginx/security-headers.conf;
+        add_header Cache-Control "no-store" always;
+        proxy_pass http://api_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+STRICT_EOF
+}
+
+# Nothing under the static root is a dotfile or a source map: a request for
+# one is answered without looking, so a file that ends up there by mistake
+# is not served.
+write_denied_paths() {
+  cat >> /etc/nginx/conf.d/default.conf <<'DENY_EOF'
+    location ~ /\. { return 404; }
+    location ~* \.map$ { return 404; }
+DENY_EOF
 }
 
 write_security_headers() {
@@ -414,6 +480,9 @@ CATCH_EOF
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+LIMIT_EOF
+    write_strict_api_locations
+    cat >> /etc/nginx/conf.d/default.conf <<'LIMIT2_EOF'
     location = /api {
         include /etc/nginx/security-headers.conf;
         add_header Cache-Control "no-cache" always;
@@ -442,7 +511,7 @@ CATCH_EOF
     }
     location /_next/ { try_files $uri =404; }
     location / { return 302 @REDIRECT_SCHEME@://@WEB_HOSTNAME@$request_uri; }
-LIMIT_EOF
+LIMIT2_EOF
     if [ "$DOCS_ENABLED" = "true" ]; then
       cat >> /etc/nginx/conf.d/default.conf <<'LIMITDOCS_EOF'
     location /docs {
@@ -526,6 +595,10 @@ FULL_EOF
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
     }
+NODOCS_EOF
+    write_strict_api_locations
+    write_denied_paths
+    cat >> /etc/nginx/conf.d/default.conf <<'NODOCS2_EOF'
     # The catch-all serves /admin too; keep the same no-store/noindex policy
     # as the canonical-host configuration.
     location ^~ /admin {
@@ -566,17 +639,32 @@ FULL_EOF
         rewrite ^(.+)/$ $1 permanent;
         try_files $uri $uri.html $uri/index.html =404;
     }
-NODOCS_EOF
+NODOCS2_EOF
     fi
   fi
   echo "}" >> /etc/nginx/conf.d/default.conf
 
   sed -i "s|@SERVER_NAME@|$SERVER_NAME|g; s|@WEB_HOSTNAME@|$WEB_HOSTNAME|g; s|@REDIRECT_HOST@|$REDIRECT_HOST|g; s|@REDIRECT_SCHEME@|$REDIRECT_SCHEME|g; s|@CERT@|$CERT|g; s|@KEY@|$KEY|g" /etc/nginx/conf.d/default.conf
+  # The listeners take the client address from the PROXY header at the start
+  # of every connection. Regenerated with the rest, so switching it on or
+  # off needs a restart of this container, not only a reload.
+  case "$PROXY_PROTOCOL" in
+    1|on|true|yes|v1|v2)
+      sed -i -E 's/^([[:space:]]*listen (80|443)( ssl)?)( default_server)?;/\1\4 proxy_protocol;/' \
+        /etc/nginx/conf.d/default.conf
+      ;;
+  esac
   if [ "$EDGE_LIMITS_ENABLED" = "false" ]; then
     sed -i -E '/^[[:space:]]*limit_req /d; /^[[:space:]]*limit_conn /d; /^[[:space:]]*limit_req_status /d; /^[[:space:]]*limit_conn_status /d' \
       /etc/nginx/conf.d/default.conf
   fi
 }
+
+case "$REMOTE_IMAGES" in
+  true|1|yes|on) REMOTE_IMAGES_JSON=true ;;
+  *) REMOTE_IMAGES_JSON=false ;;
+esac
+printf '{"remote_images": %s}\n' "$REMOTE_IMAGES_JSON" > /usr/share/nginx/html/__runtime.json
 
 prepare_locations
 generate_conf

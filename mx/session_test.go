@@ -165,7 +165,7 @@ This is a test without subject.
 			}
 
 			s := &Session{from: tt.fromAddr}
-			emailData := s.extractEmailData(envelope, []byte(tt.rawMessage), int64(len(tt.rawMessage)))
+			emailData := s.extractEmailData(envelope, []byte(tt.rawMessage), int64(len(tt.rawMessage)), tt.fromAddr)
 
 			if emailData == nil {
 				t.Fatal("extractEmailData() returned nil")

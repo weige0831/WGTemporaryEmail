@@ -14,6 +14,7 @@ export const hi: Partial<Dict> = {
     auto: "स्वतः",
     searchEmails: "ईमेल खोजें...",
     clearSearch: "खोज हटाएँ",
+    retry: "पुनः प्रयास करें",
     noEmailsYet: "अभी कोई ईमेल नहीं",
     autoRefreshingEvery: "हर {sec} सेकंड में स्वतः रीफ़्रेश",
     noSubject: "(कोई विषय नहीं)",
@@ -157,5 +158,10 @@ export const hi: Partial<Dict> = {
     failedLogin: "टोकन अमान्य या मेलबॉक्स मौजूद नहीं",
     usernameTaken: "यह उपयोगकर्ता नाम पहले से लिया गया है",
     needUsername: "उपयोगकर्ता नाम दर्ज करें",
+  },
+  mailView: {
+    remoteBlocked: "दूसरे सर्वर की छवियाँ नहीं दिखाई जातीं: उन्हें लोड करने से भेजने वाले को पता चल जाएगा कि यह मेल खोला गया है।",
+    showImages: "छवियाँ दिखाएँ",
+    imageBlocked: "छवि लोड नहीं हुई",
   },
 }

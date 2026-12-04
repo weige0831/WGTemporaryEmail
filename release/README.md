@@ -25,19 +25,20 @@ python release/build.py --dry-run  # 只做脱敏与扫描，不写文件
 产物：
 
 ```
-release/tempmail-server-<版本>-src.tar.gz
-release/tempmail-server-<版本>-src.tar.gz.sha256
-release/tempmail-server-<版本>-src.zip
-release/tempmail-server-<版本>-src.zip.sha256
+release/tempmail-server-<版本>.tar.gz
+release/tempmail-server-<版本>.tar.gz.sha256
+release/tempmail-server-<版本>.zip
+release/tempmail-server-<版本>.zip.sha256
 ```
 
-版本号取自 `api/app/main.py` 的 `version=`，与 CHANGELOG 保持一致。
+版本号取自 `api/app/main.py` 的 `version=`，与 CHANGELOG 保持一致。包内文件的权限取自
+仓库（`setup.sh` 可执行，其余只读），与打包机器是 Windows 还是 Linux 无关。
 
 ## 包里有什么、没有什么
 
 - **有**：全部跟踪的源码——api / mx / web / db（含迁移与初始 schema）/ docs / 各语言 README / 测试 / 部署脚本 / Dockerfile / compose。
 - **没有**：`.git`、`node_modules`、`web/out`、`.venv*`、`__pycache__`、任何本地配置（`config.yaml`、`.env`、证书与私钥）。这些本来就不在版本控制里，`git archive` 只打包跟踪文件。
-- **脱敏**：`sensitive.txt` 里的标识（以及通用检查命中的公网 IP、私钥、形似凭据的赋值）会在打包时替换为示例值，随后对整个包做一次扫描；只要还有残留，构建就会**失败**而不是产出包。脚本本身也不含任何真实域名——清单在仓库之外。
+- **脱敏**：`sensitive.txt` 里的标识会在打包时替换为示例值（不区分大小写）。随后对整个包做一次扫描：残留的标识、公网 IP、任何形式的私钥、形似凭据的赋值和 URL 里的密码、常见服务的令牌格式，任何一处命中都会让构建**失败**而不是产出包——通用检查只拦截、不替换。报告只给出文件和行号，不打印命中的内容。不是 UTF-8 文本的文件、二进制文件和压缩包无法扫描，同样会被拒绝。脚本本身也不含任何真实域名——清单在仓库之外。
 
 允许的例外（有意为之）：
 
@@ -50,8 +51,8 @@ release/tempmail-server-<版本>-src.zip.sha256
 ## 校验
 
 ```bash
-sha256sum -c tempmail-server-<版本>-src.tar.gz.sha256    # Linux / macOS
-certutil -hashfile tempmail-server-<版本>-src.zip SHA256 # Windows
+sha256sum -c tempmail-server-<版本>.tar.gz.sha256    # Linux / macOS
+certutil -hashfile tempmail-server-<版本>.zip SHA256 # Windows
 ```
 
 ## 注意

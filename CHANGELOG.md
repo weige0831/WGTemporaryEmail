@@ -4,6 +4,174 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.30] - 2026-12-05
+
+A full audit of the service - what it does and where it can be broken - over
+the mail server, the API, the web panel, the nginx configuration, the
+installer and the release process. Everything below came out of it.
+
+### Security
+
+- **MX: the structure of a mail is walked before the MIME parser gets it.**
+  The parser had no limits of its own. A message with more parts than
+  `max_mime_parts` was counted only after every part had been allocated, one
+  nested deeper than the limit was parsed to its end, and the stray bytes of
+  a base64 part were collected one error per byte, without bound. A walk over
+  the message (`mx/mime_walk.go`) now counts parts and nesting exactly as the
+  parser will find them and caps both before anything is allocated; a message
+  past the caps is refused with a 552 instead of being parsed anyway, and the
+  stray bytes of a base64 part are replaced rather than collected. The walk
+  refuses the rare message whose boundaries it cannot tell apart the way the
+  parser will read them (554), rather than guessing. On the final code it was
+  checked against the parser on 4 million generated messages in 100
+  structured families and 60,000 random ones, and with stray bytes in base64
+  parts on 240,000 more (about 100,000 of them cleaned by the walk, 3,000
+  refused); every cleaned copy decodes to exactly what the parser finds in
+  the original. Cost: a 25 MB message nested to the limit takes 0.7-0.9 s in
+  the worst case, a realistic base64 attachment about 40 ms, and a message
+  past the part cap is refused in about 50 ms.
+- **MX: a message is no longer cut off for taking longer than 30 seconds.**
+  The library's read timeout started when the DATA command arrived and was
+  the whole message's time, so a large mail on a slow line was dropped midway
+  and its sender retried until it gave up. The deadline now follows the
+  bytes: a sender that keeps sending is never cut off, one that stops is,
+  after the idle time.
+- **MX: lines up to 256 KB are taken.** The library's own limit is 2000
+  bytes and applied to message lines too, so mail that was merely
+  long-lined - a signature not folded, an attachment sent as one base64 line
+  - had its connection dropped. A line past the limit is a 552: the message
+  can never be taken as it is, and the sender must not keep trying.
+- **MX: every statement to the database has a timeout** (15 s; a transaction
+  that stores a message gets three), so a lock, a bloated table or a server
+  that stopped answering cannot pin a session and the message it holds in
+  memory for good. The storage-cap check reads the total in one goroutine at
+  a time; a flood arriving with the cache stale used to start one full-table
+  scan per delivery.
+- **MX: a mailbox that expired or was deleted between RCPT and DATA is a
+  permanent answer** (550) for that recipient, not an error the sender
+  retries for days. The other recipients of the message still get their copy.
+- **MX: values the sender controls are stripped of control characters before
+  they reach the log** - a MAIL FROM domain, a DKIM `d=` tag, a DNS record,
+  or an error quoting any of them could forge log lines. A rejected recipient
+  is no longer logged together with the list of all accepted domains.
+- **MX: the database password is masked when a start fails**, both in the
+  line a YAML parser quotes back and in the connection error of the driver.
+- **MX: `server.max_connections_per_ip`** (new; absent or 0 = off) caps how
+  many SMTP sessions one source address may have open at once. It is meant
+  for a listener that sees the client addresses (see the PROXY protocol
+  below): behind a forwarder that does not pass them on, every client has the
+  same address and the limit would apply to all of them at once.
+- **PROXY protocol, off unless `PROXY_PROTOCOL=1`** in `.env`. Behind a port
+  forwarder (frp, a load balancer in TCP mode) every connection came from the
+  forwarder's address: the logs named one sender for all mail, and every
+  limit per IP counted everyone as one client. With the header, the `mx` and
+  `web` containers take each client's own address - in the logs, in the
+  per-IP limits, in the nginx buckets. The MX reads the header on a
+  connection's first read, so a client that connects and says nothing holds
+  nothing up, and a header is waited for only 5 seconds. The forwarder has to
+  send the header: a connection without one is closed.
+- **MX: negative numbers in config.yaml are refused at start** where a minus
+  was taken silently - as "no limit" for the message size, or as a typo
+  everywhere else.
+- **MX: a clean stop.** On SIGTERM the messages in flight get up to 8
+  seconds to finish instead of being dropped, and the daily counters are
+  flushed on every way out, a failed start included.
+- **Web: images from other servers are not loaded when a mail is shown**, on
+  every page that shows one - loading one tells the sender that the mail was
+  opened, and from where. A notice above the mail offers "Show images" for
+  that one mail; `REMOTE_IMAGES=true` in `.env` loads them for every mail as
+  before. An image that a style sheet points at is left out as well. Media
+  elements are removed from a mail altogether, along with the forms that
+  already were.
+- **Web: links in a mail open a tab of their own** (with `noopener`), where
+  before a click did nothing at all: the frame the mail is shown in allowed
+  no popups.
+- **nginx: the access log cannot be made to write a mailbox token.** A token
+  path with the slash written as `%2F`, with a doubled leading slash or in
+  upper case reached the API and was logged as it came. The rules are
+  checked by `web/scripts/check_redaction.py` (13 spellings covered, 15
+  ordinary paths kept readable), which also runs in CI.
+- **nginx: the setup wizard and the admin API get the brute-force bucket in
+  every configuration.** With the docs off (the default) or access limited
+  to the panel, `/api/v1/setup/` and `/api/v1/admin/` fell through to the
+  roomy `/api/` bucket.
+- **nginx: `Permissions-Policy` is sent with every page**, and a dotfile or a
+  source map under the static root is not served.
+- **API: a configuration reload is all or nothing, and refuses the example
+  credentials.** A hand-edited config.yaml that brought back the example
+  admin token or the example database URL used to put that public token into
+  the running process for good, because the watcher only logs a rejected
+  reload. A file that cannot be read leaves every setting as it was; a
+  section written empty is read as empty, not as missing.
+- **API: the setup wizard runs under the configuration lock and cannot be
+  replayed.** A request that had waited for the lock used to apply a
+  completed setup's key once more and overwrite the configuration; the key
+  of a completed setup is refused now.
+- **API: numbers have ceilings.** An integer setting above its ceiling
+  (`max_message_size_mb` 1024, rate limits 1,000,000 and so on) is refused
+  rather than stored. The admin token must be one a browser can send.
+- **API: rate limit buckets per client.** An IPv6 address counts by its /64,
+  the smallest block a provider hands out, and an IPv4 address mapped into
+  IPv6 is that IPv4 address: a host could otherwise take a fresh bucket with
+  every request. The table of counters forgets clients that have been idle
+  for a window and holds at most 50,000 keys, where a flood of new addresses
+  could grow it without end; past the cap new clients share one bucket.
+- **API: `shortmail.create_per_minute` defaults to 20** for a configuration
+  that does not name it. The queue hands the pool out in order, so a script
+  creating without a limit walks through every domain of the pool and uses up
+  the take quota meant for everyone. An installation behind a port mapper,
+  where every client shares one address, should set it to 0 as before.
+- **API: a database password with an `@` in it is masked whole** in the
+  panel's configuration view; only the part before the `@` used to be.
+- **API: request bounds.** An absurd page number is a 422 instead of a 500;
+  the import limit of the domain pool counts names, not list items, so 5,000
+  names in one item are one import; the wizard refuses a token that could
+  not be sent.
+- **Release: the package is scanned for what no list knows** - private keys
+  of every kind, credentials in assignments and in URLs, tokens of well-known
+  services, public addresses - on top of the configured identifiers; every
+  file is scanned and one that cannot be scanned is refused; file modes come
+  from git, whatever the build platform; the report names the file and the
+  line, never the value.
+- **CI: the lint rule set is named** (`api/ruff.toml`). Newer ruff releases
+  switch more rules on by default, and the lint job had been failing over
+  hundreds of findings in code that was never written against them. The six
+  real ones they were hiding are fixed. Workflows run with read-only
+  access and no stored credentials, on Go 1.26 (the version `mx/go.mod`
+  asks for), and check the web sources too.
+- **Installer: everything it creates is private from its first line**
+  (`umask 077`), where config.yaml and `.env` held the database password and
+  the admin token world-readable for the moment before their `chmod`. The
+  first characters of a secret are no longer echoed. The server IP, the
+  Let's Encrypt address and the path the script runs from are checked; the
+  web port has an upper bound.
+
+### Fixed
+
+- **Web: the home page refetches at once when the search is cleared** (the
+  list used to keep showing the search results until the next refresh), and
+  says on the page when the list could not be loaded, with a retry; it used
+  to look like an empty inbox.
+- **Web, admin panel**: storage sizes are shown in the right unit (megabytes
+  and gigabytes instead of a five-digit number of kilobytes); the
+  mailbox list returns to page 1 after an address is created; a retention of
+  0 days reads "No limit (emails are kept)" on both pages that show it;
+  running the retention cleanup, cleaning up the short-domain module and
+  disabling the selected domains ask first; each trend chart names its own
+  busiest day (both showed the day with the most mail, with a number from
+  another day); a wildcard domain is not offered for a permanent mailbox (the
+  server refuses the literal); the polling of an issued certificate stops
+  when the operator leaves the page; the token and key fields of the `/api`
+  page are password fields.
+- **Installer: the documented defaults work again.** Pressing Enter for the
+  web port, the address lifetime, the message size or the maximum number of
+  emails was refused as "must be a number".
+- **Installer: a path with spaces** no longer breaks the certificate renewal
+  script and its cron line.
+- **Migration 011 can be run a second time** (`idx_short_domains_due`).
+- **API: listing short domains without a suffix no longer scans the pool**,
+  and saving a configuration with a section written empty no longer fails.
+
 ## [1.6.29] - 2026-12-04
 
 ### Added

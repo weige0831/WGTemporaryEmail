@@ -109,6 +109,14 @@ Admin-Panel → Funktionsschalter → **Zugriff auf den Nutzerbereich per IP / a
 - AN (Standard): jede Adresse kann den Nutzerbereich erreichen
 - AUS: Zugriffe über fremde Domains oder IPs werden auf die offizielle Panel-Domain umgeleitet; `/admin`, `/api/*`, `/docs` und der ACME-Challenge-Pfad bleiben von jeder Adresse erreichbar, sodass man sich nie aussperrt
 
+### Hinter einer Portweiterleitung (NAT, frp)
+
+Wenn die Ports 25, 80 und 443 über eine Portweiterleitung den Server erreichen, scheinen alle Verbindungen von der Adresse des Weiterleiters zu kommen: Im Log gibt es für alle Mails nur einen Absender, und die Grenzen pro IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip` und die nginx-Buckets) zählen alle als einen einzigen Client. Kann der Weiterleiter den **PROXY-protocol**-Header senden (frp: `transport.proxyProtocolVersion = "v1"`), setze in `.env` `PROXY_PROTOCOL=1`; die Container `mx` und `web` entnehmen dann jedem Header die eigene Adresse des Clients. Nur zusammen mit dem Weiterleiter einschalten: Eine Verbindung ohne den Header wird geschlossen. `server.max_connections_per_ip` (Standard 0 = aus) ist genau für diesen Fall gedacht.
+
+### Bilder in einer Mail
+
+Beim Anzeigen einer Mail bleiben Bilder von anderen Servern ungeladen, weil das Laden eines Bildes dem Absender verrät, dass die Mail geöffnet wurde. Der Leser kann sie für eine einzelne Mail einblenden („Bilder anzeigen“ über der Mail). Damit sie in allen Mails von vornherein geladen werden, setze in `.env` für den `web`-Container `REMOTE_IMAGES=true`.
+
 ### Automatische Log- und Datenträgerbereinigung
 
 - Mail-Daten: abgelaufene Adressen werden automatisch gelöscht, das Gesamtvolumen ist über `max_storage_mb` (Standard 1 GB) begrenzt - älteste zuerst

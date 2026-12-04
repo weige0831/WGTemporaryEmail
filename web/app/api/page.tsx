@@ -36,6 +36,10 @@ interface TestResult {
   body: string
 }
 
+// A mailbox token or an API key typed into a test field is a credential: it
+// is not shown as plain text on a screen someone else may be looking at.
+const SECRET_PARAMS = new Set(["token", "X-API-Key", "setup_key", "admin_token"])
+
 const METHOD_STYLES: Record<Method, string> = {
   GET: "bg-green-500/15 text-green-600 dark:text-green-400 border-green-500/30",
   POST: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
@@ -637,9 +641,12 @@ export default function ApiDocsPage() {
                 ) : (
                   <Input
                     key={p.name}
+                    type={SECRET_PARAMS.has(p.name) ? "password" : "text"}
                     value={getParam(ep, p.name)}
                     onChange={(e) => setParam(ep, p.name, e.target.value)}
                     placeholder={p.placeholder || p.name}
+                    autoComplete="off"
+                    spellCheck={false}
                     className="font-mono"
                   />
                 ),

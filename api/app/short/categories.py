@@ -334,11 +334,18 @@ def creation_filter(
     (``{'category': name}``, ``{'suffix': name}`` or ``{'uncategorized': True}``)
     that a refusal names.
 
-    One of ``category`` (the domains of that category), ``suffix`` (the
-    domains whose name ends with it) and ``uncategorized`` (the domains in no
-    category: with no category configured, the whole pool), each narrowed to
-    what is ready by the queue. 422 for more than one of them at once, a
-    category that does not exist and a suffix that cannot be one.
+    One of ``category`` (the domains of that category), ``suffix`` and
+    ``uncategorized`` (the domains in no category: with no category
+    configured, the whole pool), each narrowed to what is ready by the
+    queue. 422 for more than one of them at once, a category that does not
+    exist and a suffix that cannot be one.
+
+    A suffix of the category list is stored with its domains, so the pick is
+    one index look-up. Anything else is taken for a whole domain name, which
+    is one index look-up too, the names being unique. Matching any other
+    ending on every name of the pool would be a scan of the pool per request,
+    for whoever asks - and a request costs nothing to repeat with a different
+    ending each time.
     """
     category = category.strip() if isinstance(category, str) and category.strip() else None
     suffix = suffix.strip() if isinstance(suffix, str) and suffix.strip() else None
@@ -369,7 +376,11 @@ def creation_filter(
                 detail='suffix must be the ending of a domain name: letters, digits, dots and hyphens '
                        f'only, up to {MAX_SUFFIX_LENGTH} characters',
             )
-        return [suffix_condition(name, cats)], 'suffix:' + name, {'suffix': name}
+        cats = categories() if cats is None else cats
+        listed = any(name in item['suffixes'] for item in cats)
+        condition = ShortDomain.suffix == name if listed else ShortDomain.domain == name
+        scope = {'suffix': name} if listed else {'suffix': name, 'listed': False}
+        return [condition], 'suffix:' + name, scope
     return [], '', {}
 
 

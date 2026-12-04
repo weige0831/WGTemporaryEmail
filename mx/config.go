@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -42,13 +43,18 @@ type ServerConfig struct {
 	MaxMsgSizeMB int    `yaml:"max_message_size_mb"`
 	Hostname     string `yaml:"hostname"`
 	// Concurrency and abuse limits. 0 values fall back to the defaults below,
-	// except the two pointer fields where a present 0 means "no limit".
+	// except the three pointer fields where a present 0 means "no limit".
 	MaxConnections int `yaml:"max_connections"`
 	// Per source IP, per hour. Absent -> 300. Present and 0 (or negative) ->
 	// unlimited, which is what an operator running a high-volume sink wants.
 	MaxMessagesPerHourIP *int `yaml:"max_messages_per_hour_per_ip"`
 	// Per message. Absent -> 100. Present and 0 -> unlimited.
 	MaxMIMEParts *int `yaml:"max_mime_parts"`
+	// Connections at once, per source address. Absent or 0 -> no limit.
+	// Only for a listener that sees the client addresses: behind a port
+	// forwarder that does not pass them on (see the PROXY protocol) every
+	// client has the same address, and a limit would apply to all of them.
+	MaxConnectionsPerIP *int `yaml:"max_connections_per_ip"`
 }
 
 // Config holds the MX server configuration loaded from YAML
@@ -130,6 +136,28 @@ func LoadConfig(configPath string) (*Config, error) {
 	}
 	if cfg.Tempmail.MaxEmailsPerAddress == 0 {
 		cfg.Tempmail.MaxEmailsPerAddress = 100
+	}
+
+	// A negative number is a typo, not a setting. Zero already means "the
+	// default" for these, and for the message size a negative one would
+	// switch the limit off altogether: the library and GetMaxMessageSize
+	// take nothing above zero as a limit. (max_messages_per_hour_per_ip and
+	// max_mime_parts are pointers on purpose: there a negative does mean
+	// "unlimited".)
+	for _, setting := range []struct {
+		name  string
+		value int
+	}{
+		{"server.mx_port", cfg.Server.MXPort},
+		{"server.max_message_size_mb", cfg.Server.MaxMsgSizeMB},
+		{"server.max_connections", cfg.Server.MaxConnections},
+		{"database.pool_size", cfg.Database.PoolSize},
+		{"tempmail.max_emails_per_address", cfg.Tempmail.MaxEmailsPerAddress},
+		{"tempmail.max_storage_mb", cfg.Tempmail.MaxStorageMB},
+	} {
+		if setting.value < 0 {
+			return nil, fmt.Errorf("%s must not be negative (got %d)", setting.name, setting.value)
+		}
 	}
 
 	// Set TLS defaults
@@ -221,6 +249,15 @@ func (c *Config) GetMaxMessagesPerHourIP() int {
 	return *c.Server.MaxMessagesPerHourIP
 }
 
+// GetMaxConnectionsPerIP caps the connections one source address may have
+// open at once. Absent, 0 or negative -> no limit.
+func (c *Config) GetMaxConnectionsPerIP() int {
+	if c.Server.MaxConnectionsPerIP == nil || *c.Server.MaxConnectionsPerIP < 0 {
+		return 0
+	}
+	return *c.Server.MaxConnectionsPerIP
+}
+
 // GetMaxMIMEParts caps the number of MIME parts parsed from one message.
 // Absent -> 100; present and 0 -> unlimited.
 func (c *Config) GetMaxMIMEParts() int {
@@ -228,4 +265,23 @@ func (c *Config) GetMaxMIMEParts() int {
 		return 100
 	}
 	return *c.Server.MaxMIMEParts
+}
+
+// hideSecrets masks the password of the database wherever a connection
+// error or a line a YAML parser quotes back may carry it: before the host of
+// a URL (up to the last @, a password with an @ in it included), or as a
+// password= parameter.
+var secretsInMessage = []struct {
+	pattern     *regexp.Regexp
+	replacement string
+}{
+	{regexp.MustCompile(`(?i)(://)[^/\s]*@`), "${1}***@"},
+	{regexp.MustCompile(`(?i)(password\s*=)[^\s&;]*`), "${1}***"},
+}
+
+func hideSecrets(message string) string {
+	for _, secret := range secretsInMessage {
+		message = secret.pattern.ReplaceAllString(message, secret.replacement)
+	}
+	return message
 }

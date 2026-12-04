@@ -1,39 +1,132 @@
 import { type ClassValue, clsx } from "clsx"
 import { twMerge } from "tailwind-merge"
-import DOMPurify from "dompurify"
+import DOMPurify, { type Config } from "dompurify"
 import { currentLang } from "@/lib/i18n"
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-// Sanitize untrusted email HTML before rendering it inside an iframe.
-// DOMPurify strips scripts, event handlers, and other active content. The
-// iframe also uses sandbox="" so this is defense in depth, not the only layer.
-// Forms and form controls are removed: a rendered email must not be able to
-// present a convincing credential form inside the trusted site frame.
-export function sanitizeHtml(html: string): string {
-  if (!html) return ""
+// --- mail HTML ---------------------------------------------------------------
+// What a mail may contain when it is shown. DOMPurify strips scripts, event
+// handlers and other active content, and the frame the result goes into is
+// sandboxed (EMAIL_SANDBOX): neither is enough on its own.
+// Forms and form controls are removed: a rendered mail must not be able to
+// present a convincing credential form inside the trusted site frame. So is
+// everything that plays media, or has the browser fetch one.
+const MAIL_FORBIDDEN_TAGS = [
+  "form", "input", "button", "select", "option", "textarea", "base", "link", "meta",
+  "video", "audio", "source", "track", "object", "embed", "iframe", "frame", "frameset",
+]
+const MAIL_FORBIDDEN_ATTRS = ["formaction", "poster", "background", "srcdoc", "ping"]
+
+// The frame's sandbox: no scripts and no origin of its own, but a link may
+// open a tab, and that tab is a normal one (see sanitizeEmailHtml).
+export const EMAIL_SANDBOX = "allow-popups allow-popups-to-escape-sandbox"
+
+export interface SanitizedMail {
+  html: string
+  // Images from other servers that were left out; 0 when they are allowed.
+  blockedImages: number
+}
+
+// sanitizeEmailHtml makes a mail's HTML safe to show, and returns how many
+// remote images it had to leave out.
+export function sanitizeEmailHtml(
+  html: string,
+  options: { remoteImages?: boolean; blockedImageNote?: string } = {},
+): SanitizedMail {
+  const empty: SanitizedMail = { html: "", blockedImages: 0 }
+  if (!html) return empty
   if (typeof window === "undefined") {
     // DOMPurify has no DOM on the server; every call site is a client
     // component, so this only fires if one is ever rendered server-side.
-    console.warn("sanitizeHtml called without a DOM - returning empty content")
-    return ""
+    console.warn("sanitizeEmailHtml called without a DOM - returning empty content")
+    return empty
   }
   try {
-    return DOMPurify.sanitize(html, {
+    const settings: Config & { RETURN_DOM: true } = {
       USE_PROFILES: { html: true },
-      FORBID_TAGS: ["form", "input", "button", "select", "option", "textarea", "base", "link", "meta"],
-      FORBID_ATTR: ["formaction"],
-    })
+      FORBID_TAGS: MAIL_FORBIDDEN_TAGS,
+      FORBID_ATTR: MAIL_FORBIDDEN_ATTRS,
+      RETURN_DOM: true,
+    }
+    const clean = DOMPurify.sanitize(html, settings)
+
+    // A link opens a tab of its own: inside the sandboxed frame it would go
+    // nowhere, and the tab must not get a handle on this page.
+    for (const link of Array.from(clean.querySelectorAll("a[href]"))) {
+      link.setAttribute("target", "_blank")
+      link.setAttribute("rel", "noopener noreferrer")
+    }
+
+    const blockedImages = options.remoteImages
+      ? 0
+      : blockRemoteImages(clean, options.blockedImageNote ?? "")
+    return { html: clean.innerHTML, blockedImages }
   } catch (e) {
     console.warn("Failed to sanitize email HTML", e)
-    return ""
+    return empty
   }
 }
 
+// sanitizeHtml is sanitizeEmailHtml for a caller that only wants the markup,
+// with remote images left out.
+export function sanitizeHtml(html: string): string {
+  return sanitizeEmailHtml(html).html
+}
+
+// A remote image is a call home: it hands the sender the reader's address
+// and the moment the mail was opened. Unless the site allows them, every
+// image from another server is taken out and replaced by a notice.
+function blockRemoteImages(root: Element, note: string): number {
+  const doc = root.ownerDocument
+  let blocked = 0
+  for (const image of Array.from(root.querySelectorAll("img"))) {
+    if (!isRemoteImage(image.getAttribute("src"), image.getAttribute("srcset"))) continue
+    const box = doc.createElement("span")
+    box.setAttribute("data-blocked-image", "1")
+    box.style.cssText =
+      "display:inline-block;padding:14px 18px;margin:8px 0;border:1px dashed #9ca3af;" +
+      "border-radius:4px;color:#6b7280;font:13px/1.4 sans-serif;background:#f9fafb"
+    box.textContent = note
+    const alt = image.getAttribute("alt")
+    if (alt) box.setAttribute("title", alt)
+    image.replaceWith(box)
+    blocked++
+  }
+  // A style sheet can point at an image as well as an <img> can.
+  for (const styled of Array.from(root.querySelectorAll<HTMLElement>("[style]"))) {
+    const kept = withoutRemoteUrls(styled.getAttribute("style") || "")
+    if (kept.trim()) styled.setAttribute("style", kept)
+    else styled.removeAttribute("style")
+  }
+  for (const sheet of Array.from(root.querySelectorAll("style"))) {
+    sheet.textContent = withoutRemoteUrls(sheet.textContent || "")
+  }
+  return blocked
+}
+
+// A source is remote when it names a server: with a scheme, or without one.
+function isRemoteImage(src: string | null, srcset: string | null): boolean {
+  const names = (url: string) => /^(https?:)?\/\//i.test(url.trim())
+  if (src && names(src)) return true
+  // srcset is a list of "url descriptor" candidates.
+  return (srcset || "").split(",").some((candidate) => names(candidate.trim().split(/\s+/)[0]))
+}
+
+// Drops every @import and every declaration that points at a file. Images
+// inside the mail (data:) stay.
+function withoutRemoteUrls(css: string): string {
+  return css
+    .replace(/@import[^;{}]*;?/gi, "")
+    .replace(/[^{};]*(?:url|image-set|-webkit-image-set)\(\s*(['"]?)(?!data:)[^)]*\)[^{};]*;?/gi, "")
+}
+
 export function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B'
+  // Not a size (a field the API left out, say) reads as nothing, not as
+  // "NaN undefined".
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
   const k = 1024
   const sizes = ['B', 'KB', 'MB', 'GB']
   const i = Math.floor(Math.log(bytes) / Math.log(k))

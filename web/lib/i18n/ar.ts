@@ -14,6 +14,7 @@ export const ar: Partial<Dict> = {
     auto: "تلقائي",
     searchEmails: "البحث في الرسائل...",
     clearSearch: "مسح البحث",
+    retry: "إعادة المحاولة",
     noEmailsYet: "لا توجد رسائل بعد",
     autoRefreshingEvery: "تحديث تلقائي كل {sec} ثانية",
     noSubject: "(بدون موضوع)",
@@ -157,5 +158,10 @@ export const ar: Partial<Dict> = {
     failedLogin: "الرمز غير صالح أو الصندوق غير موجود",
     usernameTaken: "اسم المستخدم هذا مستخدم بالفعل",
     needUsername: "أدخل اسم مستخدم",
+  },
+  mailView: {
+    remoteBlocked: "لا تُعرض الصور من خوادم أخرى: تحميلها سيُعلم المرسل بأن هذه الرسالة فُتحت.",
+    showImages: "عرض الصور",
+    imageBlocked: "لم يتم تحميل الصورة",
   },
 }

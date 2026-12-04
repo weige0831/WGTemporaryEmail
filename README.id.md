@@ -109,6 +109,14 @@ Panel admin → Sakelar → **Izinkan akses panel pengguna via IP / domain lain*
 - AKTIF (default): panel dapat diakses dari alamat mana pun
 - NONAKTIF: akses dari domain tidak resmi dan IP dialihkan ke domain resmi panel; `/admin`, `/api/*`, `/docs`, dan jalur tantangan ACME tetap dapat diakses dari alamat mana pun agar Anda tidak pernah terkunci
 
+### Di balik penerus port (NAT, frp)
+
+Saat port 25, 80, dan 443 mencapai server melalui penerus port, semua koneksi tampak berasal dari alamat penerus: log menampilkan satu pengirim untuk semua email, dan batas per IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip`, serta bucket nginx) menghitung semua orang sebagai satu klien. Jika penerus dapat mengirim header **PROXY protocol** (frp: `transport.proxyProtocolVersion = "v1"`), atur `PROXY_PROTOCOL=1` di `.env` dan kontainer `mx` serta `web` akan mengambil alamat asli tiap klien dari header itu. Aktifkan hanya bersamaan dengan penerus: koneksi tanpa header akan ditutup. `server.max_connections_per_ip` (default 0 = nonaktif) memang disediakan untuk kasus ini.
+
+### Gambar di dalam email
+
+Saat email ditampilkan, gambar dari server lain tidak dimuat, karena memuat satu gambar saja memberi tahu pengirim bahwa email telah dibuka. Pembaca dapat menampilkannya untuk satu email ("Tampilkan gambar", di atas email). Agar langsung dimuat di semua email, atur `REMOTE_IMAGES=true` di `.env` untuk kontainer `web`.
+
 ### Pembersihan otomatis log & disk
 
 - Data email: alamat kedaluwarsa dihapus otomatis, total dibatasi `max_storage_mb` (default 1GB) - yang terlama dibersihkan lebih dulu

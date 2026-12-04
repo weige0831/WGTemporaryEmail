@@ -6,8 +6,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { EmailHtmlFrame } from "@/components/email-html"
 import type { InboxApi, EmailSummary, EmailDetail } from "@/lib/api"
-import { formatRelativeTime, formatBytes, sanitizeHtml } from "@/lib/utils"
+import { formatRelativeTime, formatBytes } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 
 const AUTO_REFRESH_INTERVAL = 15000 // 15 seconds
@@ -365,12 +366,9 @@ export default function InboxView({ mailApi, token, onGone, onError }: InboxView
 
                 <div className="border-t pt-3 sm:pt-4">
                   {viewMode === "html" && selectedEmail.body_html ? (
-                    <iframe
-                      srcDoc={sanitizeHtml(selectedEmail.body_html)}
+                    <EmailHtmlFrame
+                      html={selectedEmail.body_html}
                       className="w-full min-h-[400px] border-0 bg-white dark:bg-gray-900"
-                      sandbox=""
-                      referrerPolicy="no-referrer"
-                      title="Email content"
                     />
                   ) : selectedEmail.body_plain ? (
                     <pre className="whitespace-pre-wrap text-xs sm:text-sm font-mono bg-muted p-3 sm:p-4 rounded-md overflow-x-auto">

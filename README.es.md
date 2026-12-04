@@ -109,6 +109,14 @@ Panel admin → Interruptores → **Permitir acceso al panel de usuario por IP /
 - ACTIVADO (por defecto): cualquier dirección puede acceder al panel de usuario
 - DESACTIVADO: los dominios no oficiales y las IP se redirigen al dominio oficial del panel; `/admin`, `/api/*`, `/docs` y la ruta de desafío ACME siguen accesibles desde cualquier dirección para que nunca te quedes fuera
 
+### Detrás de un reenviador de puertos (NAT, frp)
+
+Cuando los puertos 25, 80 y 443 llegan al servidor a través de un reenviador de puertos, todas las conexiones proceden de la dirección del reenviador: los registros muestran un único remitente para todo el correo, y los límites por IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip` y los cubos de nginx) cuentan a todos como un solo cliente. Si el reenviador puede enviar la cabecera **PROXY protocol** (frp: `transport.proxyProtocolVersion = "v1"`), define `PROXY_PROTOCOL=1` en `.env` y los contenedores `mx` y `web` tomarán de ella la dirección real de cada cliente. Actívalo solo junto con el reenviador: una conexión sin la cabecera se cierra. `server.max_connections_per_ip` (0 por defecto = desactivado) está pensado precisamente para este caso.
+
+### Imágenes en un correo
+
+Al mostrar un correo, las imágenes alojadas en otros servidores no se cargan, porque cargar una de ellas avisa al remitente de que el correo se ha abierto. El lector puede mostrarlas en un correo concreto ("Mostrar imágenes", sobre el correo). Para cargarlas en todos los correos, define `REMOTE_IMAGES=true` en `.env` para el contenedor `web`.
+
 ### Limpieza automática de logs y disco
 
 - Datos de correo: las direcciones caducadas se eliminan automáticamente y el total se limita con `max_storage_mb` (1 GB por defecto); se limpian primero los más antiguos

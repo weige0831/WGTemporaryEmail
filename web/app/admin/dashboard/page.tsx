@@ -298,8 +298,6 @@ export default function AdminDashboard() {
               bucketDays={data?.series_bucket_days ?? 1}
               from={data?.from ?? ""}
               to={data?.to ?? ""}
-              peak={data?.peak_day ?? null}
-              peakField="emails_received"
               barA={{ label: t("admin.trendReceived"), className: "bg-primary", value: (p) => p.emails_received }}
               barB={{ label: t("admin.tipPermanentLabel"), className: "bg-emerald-500/60", value: (p) => p.permanent_emails_received }}
               t={t}
@@ -310,8 +308,6 @@ export default function AdminDashboard() {
               bucketDays={data?.series_bucket_days ?? 1}
               from={data?.from ?? ""}
               to={data?.to ?? ""}
-              peak={data?.peak_day ?? null}
-              peakField="addresses_created"
               barA={{ label: t("admin.legendTemp"), className: "bg-muted-foreground/50", value: (p) => p.addresses_created }}
               barB={{ label: t("admin.legendPermanentCreated"), className: "bg-emerald-500/60", value: (p) => p.permanent_created }}
               t={t}
@@ -526,8 +522,6 @@ function ActivityChartCard({
   bucketDays,
   from,
   to,
-  peak,
-  peakField,
   barA,
   barB,
   t,
@@ -537,8 +531,6 @@ function ActivityChartCard({
   bucketDays: number
   from: string
   to: string
-  peak: { day: string; received: number } | null
-  peakField: "emails_received" | "addresses_created"
   barA: BarSpec
   barB: BarSpec
   t: (key: string, vars?: Record<string, string | number>) => string
@@ -546,11 +538,30 @@ function ActivityChartCard({
   const chartRef = useRef<HTMLDivElement | null>(null)
   const [hover, setHover] = useState<number | null>(null)
 
-  const max = useMemo(
-    () => Math.max(1, ...points.map((p) => Math.max(barA.value(p), barB.value(p)))),
+  // A value the API left out counts as none, rather than as a column of
+  // "NaN px".
+  const columnValue = (p: StatsSeriesPoint) => {
+    const a = barA.value(p)
+    const b = barB.value(p)
+    return (Number.isFinite(a) ? a : 0) + (Number.isFinite(b) ? b : 0)
+  }
+
+  // The tallest column, by the two bars of this chart alone. A day the API
+  // names as the peak is the peak of received mail: that is not the peak of
+  // every chart, and this chart may show another number for that day.
+  const { max, peak } = useMemo(() => {
+    let tallest = 1
+    let best: { day: string; value: number } | null = null
+    for (const p of points) {
+      const v = columnValue(p)
+      tallest = Math.max(tallest, v)
+      if (v > 0 && (!best || v > best.value)) {
+        best = { day: p.to ? `${p.day} → ${p.to}` : p.day, value: v }
+      }
+    }
+    return { max: tallest, peak: best }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [points],
-  )
+  }, [points])
 
   const handleMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
@@ -576,12 +587,7 @@ function ActivityChartCard({
     return { left: `${index * (column + gap)}px`, width: `${column}px` }
   }
 
-  const height = (value: number) => Math.round((value / max) * 108)
-
-  const peakValue =
-    peak && points.length
-      ? Math.max(...points.map((p) => (peakField === "emails_received" ? p.emails_received : p.addresses_created + p.permanent_created)))
-      : 0
+  const height = (v: number) => Math.round(((Number.isFinite(v) ? v : 0) / max) * 108)
 
   return (
     <Card>
@@ -653,7 +659,7 @@ function ActivityChartCard({
         {points.length > 0 && (
           <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground mt-2">
             <span>{from}</span>
-            {peakValue > 0 && <span>{t("admin.peakDay", { day: peak?.day ?? "", n: peakValue })}</span>}
+            {peak && <span>{t("admin.peakDay", { day: peak.day, n: peak.value })}</span>}
             <span>{to}</span>
           </div>
         )}

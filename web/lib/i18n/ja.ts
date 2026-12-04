@@ -14,6 +14,7 @@ export const ja: Partial<Dict> = {
     auto: "自動",
     searchEmails: "メールを検索...",
     clearSearch: "検索をクリア",
+    retry: "再試行",
     noEmailsYet: "メールはまだありません",
     autoRefreshingEvery: "{sec} 秒ごとに自動更新",
     noSubject: "（件名なし）",
@@ -157,5 +158,10 @@ export const ja: Partial<Dict> = {
     failedLogin: "トークンが無効か、メールボックスが存在しません",
     usernameTaken: "このユーザー名は使用されています",
     needUsername: "ユーザー名を入力してください",
+  },
+  mailView: {
+    remoteBlocked: "他のサーバーの画像は表示していません。読み込むと、送信者にこのメールが開かれたことが伝わります。",
+    showImages: "画像を表示",
+    imageBlocked: "画像は読み込まれていません",
   },
 }

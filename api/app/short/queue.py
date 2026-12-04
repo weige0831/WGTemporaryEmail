@@ -53,6 +53,10 @@ def _ending(scope: dict) -> str:
     if 'category' in scope:
         return f' in the category "{scope["category"]}"'
     if 'suffix' in scope:
+        # A suffix of the category list is matched on the ending of the names;
+        # anything else is taken for a whole domain name.
+        if scope.get('listed') is False:
+            return f' named "{scope["suffix"]}"'
         return f' ending with "{scope["suffix"]}"'
     if scope.get('uncategorized'):
         return ' that is in no category'

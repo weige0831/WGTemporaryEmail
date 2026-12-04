@@ -5,6 +5,20 @@
 
 set -e
 
+# Everything this script creates starts out private. config.yaml and .env
+# hold the database password and the admin token from their first line, and
+# key material should never pass through a world-readable mode; what has to
+# be readable (the certificate, the cron files, the config for the api
+# container) gets its mode explicitly where it is made.
+umask 077
+
+# The renewal script and its cron line quote this path; these characters
+# could still break out of them.
+if printf '%s' "$(pwd)" | grep -q '["`$%\\]'; then
+    echo "❌ Run this script from a directory whose path contains none of: \" \` \$ % \\"
+    exit 1
+fi
+
 # Install a host cron job that renews a host-issued Let's Encrypt certificate
 # and republishes it into ./certs (set to false to manage renewal yourself).
 INSTALL_RENEW_CRON="${INSTALL_RENEW_CRON:-true}"
@@ -138,18 +152,23 @@ done
 echo ""
 echo "Enter your server's public IP address (for DNS setup):"
 read -r SERVER_IP
+# It only goes into the DNS instructions, but there it is written to a file.
+if ! printf '%s' "${SERVER_IP}" | grep -Eq '^[0-9a-fA-F:.]{2,45}$'; then
+    echo "❌ Invalid IP address: '${SERVER_IP}' (expected something like 203.0.113.10 or 2001:db8::1)"
+    exit 1
+fi
 
 # 3. Database password
 echo ""
 echo "Generating secure database password..."
 DB_PASSWORD=$(openssl rand -base64 32 | tr -d "=+/" | cut -c1-32)
-echo "✓ Generated: ${DB_PASSWORD:0:8}... (will be saved in .env)"
+echo "✓ Generated (32 characters, saved in .env)"
 
 # 3.5 Admin panel token
 echo ""
 echo "Generating admin panel token..."
 ADMIN_TOKEN=$(openssl rand -base64 32 | tr -d "=+/" | cut -c1-32)
-echo "✓ Generated: ${ADMIN_TOKEN:0:8}... (will be saved in config.yaml)"
+echo "✓ Generated (32 characters, saved in config.yaml)"
 
 # 3.6 Integration API key (for creating permanent mailboxes via API)
 INTEGRATION_API_KEY=$(openssl rand -base64 32 | tr -d "=+/" | cut -c1-32)
@@ -159,53 +178,55 @@ echo "✓ Integration API key generated (will be saved in config.yaml)"
 echo ""
 echo "Web panel port - user panel and admin panel (default: 80):"
 read -r WEB_PORT
+# An empty answer is the default. It used to be refused as "not a number",
+# so the default could never be taken.
+WEB_PORT=${WEB_PORT:-80}
 case "${WEB_PORT}" in
-    ''|*[!0-9]*) echo "❌ web port must be a number"; exit 1 ;;
+    *[!0-9]*) echo "❌ web port must be a number"; exit 1 ;;
 esac
-if [ "${WEB_PORT}" -lt 1 ]; then
-    echo "❌ web port must be >= 1"
+if [ "${WEB_PORT}" -lt 1 ] || [ "${WEB_PORT}" -gt 65535 ]; then
+    echo "❌ web port must be between 1 and 65535"
     exit 1
 fi
-WEB_PORT=${WEB_PORT:-80}
 
 # 4. Address lifetime
 echo ""
 echo "Address lifetime in hours (default: 24):"
 read -r ADDRESS_LIFETIME
+ADDRESS_LIFETIME=${ADDRESS_LIFETIME:-24}
 case "${ADDRESS_LIFETIME}" in
-    ''|*[!0-9]*) echo "❌ address lifetime (hours) must be a number"; exit 1 ;;
+    *[!0-9]*) echo "❌ address lifetime (hours) must be a number"; exit 1 ;;
 esac
 if [ "${ADDRESS_LIFETIME}" -lt 1 ]; then
     echo "❌ address lifetime (hours) must be >= 1"
     exit 1
 fi
-ADDRESS_LIFETIME=${ADDRESS_LIFETIME:-24}
 
 # 5. Max message size
 echo ""
 echo "Maximum message size in MB (default: 10):"
 read -r MAX_MSG_SIZE
+MAX_MSG_SIZE=${MAX_MSG_SIZE:-10}
 case "${MAX_MSG_SIZE}" in
-    ''|*[!0-9]*) echo "❌ max message size (MB) must be a number"; exit 1 ;;
+    *[!0-9]*) echo "❌ max message size (MB) must be a number"; exit 1 ;;
 esac
 if [ "${MAX_MSG_SIZE}" -lt 1 ]; then
     echo "❌ max message size (MB) must be >= 1"
     exit 1
 fi
-MAX_MSG_SIZE=${MAX_MSG_SIZE:-10}
 
 # 6. Max emails per address
 echo ""
 echo "Maximum emails per address (default: 100):"
 read -r MAX_EMAILS
+MAX_EMAILS=${MAX_EMAILS:-100}
 case "${MAX_EMAILS}" in
-    ''|*[!0-9]*) echo "❌ max emails per address must be a number"; exit 1 ;;
+    *[!0-9]*) echo "❌ max emails per address must be a number"; exit 1 ;;
 esac
 if [ "${MAX_EMAILS}" -lt 1 ]; then
     echo "❌ max emails per address must be >= 1"
     exit 1
 fi
-MAX_EMAILS=${MAX_EMAILS:-100}
 
 # 7. Server hostname
 echo ""
@@ -272,6 +293,12 @@ case $TLS_CHOICE in
         echo "----------------------------"
         echo "Enter your email for Let's Encrypt notifications:"
         read -r LETSENCRYPT_EMAIL
+        # certbot gets it on its command line, and would stop half way
+        # through the request over a malformed address.
+        if ! printf '%s' "${LETSENCRYPT_EMAIL}" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$'; then
+            echo "❌ Invalid email address: '${LETSENCRYPT_EMAIL}'"
+            exit 1
+        fi
         echo ""
         echo "IMPORTANT: Ensure that:"
         echo "  - Port 80 is open and accessible from the internet"
@@ -522,7 +549,7 @@ elif [ "$CERT_TYPE" = "letsencrypt" ]; then
               '# the containers. Installed by setup.sh; cron runs it twice a day.' \
               'set -e' \
               "LINEAGE=/etc/letsencrypt/live/${HOSTNAME}" \
-              "DEST=$(pwd)/certs" \
+              "DEST=\"$(pwd)/certs\"" \
               'certbot renew --quiet' \
               'cp -L "$LINEAGE/fullchain.pem" "$DEST/cert.pem"' \
               'cp -L "$LINEAGE/privkey.pem" "$DEST/key.pem"' \
@@ -530,7 +557,7 @@ elif [ "$CERT_TYPE" = "letsencrypt" ]; then
               'chmod 640 "$DEST/key.pem"' \
               > "$RENEW_SCRIPT"
             chmod 750 "$RENEW_SCRIPT"
-            ( crontab -l 2>/dev/null | grep -v "$RENEW_SCRIPT"; echo "17 3,15 * * * $RENEW_SCRIPT" ) | crontab -
+            ( crontab -l 2>/dev/null | grep -v "$RENEW_SCRIPT"; echo "17 3,15 * * * \"$RENEW_SCRIPT\"" ) | crontab -
             echo "✓ Renewal cron installed (twice daily): $RENEW_SCRIPT"
         else
             echo "NOTE: Let's Encrypt certificates expire in 90 days."

@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS idx_short_domains_queue_suffix
 -- switched off by hand costs nothing here. The index on next_check_at alone
 -- (009) is replaced by them.
 DROP INDEX IF EXISTS idx_short_domains_next_check;
-CREATE INDEX idx_short_domains_due
+CREATE INDEX IF NOT EXISTS idx_short_domains_due
     ON short_domains (next_check_at, id) WHERE enabled IS TRUE OR auto_disabled IS TRUE;
 CREATE INDEX IF NOT EXISTS idx_short_domains_unchecked
     ON short_domains (next_check_at, id) WHERE checked_at IS NULL;

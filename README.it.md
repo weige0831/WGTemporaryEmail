@@ -109,6 +109,14 @@ Pannello admin → Interruttori → **Consenti l'accesso al pannello utente da I
 - ATTIVO (predefinito): qualsiasi indirizzo può accedere al pannello utente
 - DISATTIVATO: i domini non ufficiali e gli IP vengono reindirizzati al dominio ufficiale del pannello; `/admin`, `/api/*`, `/docs` e il percorso di sfida ACME restano raggiungibili da qualsiasi indirizzo per non restare mai chiusi fuori
 
+### Dietro un inoltratore di porte (NAT, frp)
+
+Quando le porte 25, 80 e 443 raggiungono il server attraverso un inoltratore di porte, tutte le connessioni sembrano provenire dall'indirizzo dell'inoltratore: nei log c'è un solo mittente per tutta la posta, e i limiti per IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip` e i bucket di nginx) contano tutti come un unico client. Se l'inoltratore può inviare l'intestazione **PROXY protocol** (frp: `transport.proxyProtocolVersion = "v1"`), imposta `PROXY_PROTOCOL=1` in `.env` e i container `mx` e `web` ricaveranno da essa l'indirizzo reale di ogni client. Attivalo solo insieme all'inoltratore: una connessione senza l'intestazione viene chiusa. `server.max_connections_per_ip` (0 per impostazione predefinita = disattivato) serve esattamente a questo caso.
+
+### Immagini in una mail
+
+Quando viene mostrata, una mail non carica le immagini ospitate su altri server, perché caricarne una avvisa il mittente che la mail è stata aperta. Il lettore può mostrarle per una singola mail ("Mostra immagini", sopra la mail). Per caricarle in tutte le mail, imposta `REMOTE_IMAGES=true` in `.env` per il container `web`.
+
 ### Pulizia automatica di log e disco
 
 - Dati di posta: gli indirizzi scaduti vengono rimossi automaticamente e il totale è limitato da `max_storage_mb` (1 GB predefinito) - prima i più vecchi

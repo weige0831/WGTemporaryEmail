@@ -14,6 +14,7 @@ export const de: Partial<Dict> = {
     auto: "Auto",
     searchEmails: "E-Mails durchsuchen...",
     clearSearch: "Suche löschen",
+    retry: "Erneut versuchen",
     noEmailsYet: "Noch keine E-Mails",
     autoRefreshingEvery: "Automatische Aktualisierung alle {sec}s",
     noSubject: "(Kein Betreff)",
@@ -157,5 +158,10 @@ export const de: Partial<Dict> = {
     failedLogin: "Ungültiges Token oder Mailbox existiert nicht",
     usernameTaken: "Dieser Benutzername ist bereits vergeben",
     needUsername: "Bitte einen Benutzernamen eingeben",
+  },
+  mailView: {
+    remoteBlocked: "Bilder von anderen Servern werden nicht angezeigt: Ihr Laden würde dem Absender verraten, dass diese Mail geöffnet wurde.",
+    showImages: "Bilder anzeigen",
+    imageBlocked: "Bild nicht geladen",
   },
 }

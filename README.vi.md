@@ -109,6 +109,14 @@ Bảng quản trị → Công tắc → **Cho phép truy cập bảng người d
 - BẬT (mặc định): bảng truy cập được từ mọi địa chỉ
 - TẮT: truy cập từ tên miền không chính thức và IP được chuyển hướng sang tên miền chính thức của bảng; `/admin`, `/api/*`, `/docs` và đường dẫn thử thách ACME vẫn truy cập được từ mọi địa chỉ để bạn không bao giờ bị khóa ngoài
 
+### Đằng sau một bộ chuyển tiếp cổng (NAT, frp)
+
+Khi các cổng 25, 80 và 443 đến máy chủ qua bộ chuyển tiếp cổng, mọi kết nối đều có vẻ đến từ địa chỉ của bộ chuyển tiếp: nhật ký chỉ ghi một nguồn gửi cho toàn bộ thư, và các giới hạn theo IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip` cùng các bucket của nginx) tính mọi người là một máy khách duy nhất. Nếu bộ chuyển tiếp có thể gửi tiêu đề **PROXY protocol** (frp: `transport.proxyProtocolVersion = "v1"`), hãy đặt `PROXY_PROTOCOL=1` trong `.env`; các container `mx` và `web` sẽ lấy địa chỉ thật của từng máy khách từ tiêu đề đó. Chỉ bật cùng lúc với bộ chuyển tiếp: kết nối không có tiêu đề sẽ bị đóng. `server.max_connections_per_ip` (mặc định 0 = tắt) dành riêng cho trường hợp này.
+
+### Ảnh trong thư
+
+Khi hiển thị thư, các ảnh từ máy chủ khác không được tải, vì việc tải một ảnh cho người gửi biết thư đã được mở. Người đọc có thể hiển thị chúng cho từng thư ("Hiện hình ảnh", phía trên thư). Để tải chúng trong mọi thư, đặt `REMOTE_IMAGES=true` trong `.env` cho container `web`.
+
 ### Tự động dọn dẹp nhật ký và ổ đĩa
 
 - Dữ liệu thư: địa chỉ hết hạn tự xóa, tổng dung lượng giới hạn bởi `max_storage_mb` (mặc định 1GB) - thư cũ nhất được dọn trước

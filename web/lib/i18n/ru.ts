@@ -14,6 +14,7 @@ export const ru: Partial<Dict> = {
     auto: "Авто",
     searchEmails: "Поиск писем...",
     clearSearch: "Сбросить поиск",
+    retry: "Повторить",
     noEmailsYet: "Писем пока нет",
     autoRefreshingEvery: "Автообновление каждые {sec} с",
     noSubject: "(Без темы)",
@@ -157,5 +158,10 @@ export const ru: Partial<Dict> = {
     failedLogin: "Неверный токен или ящик не существует",
     usernameTaken: "Это имя пользователя уже занято",
     needUsername: "Введите имя пользователя",
+  },
+  mailView: {
+    remoteBlocked: "Изображения с других серверов не показаны: их загрузка сообщила бы отправителю, что это письмо открыто.",
+    showImages: "Показать изображения",
+    imageBlocked: "Изображение не загружено",
   },
 }

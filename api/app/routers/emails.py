@@ -68,7 +68,7 @@ def get_address_info(
 @router.get("/emails", response_model=EmailListResponse)
 def list_emails(
     token: str,
-    page: int = Query(1, ge=1, description="Page number"),
+    page: int = Query(1, ge=1, le=100000, description="Page number"),
     per_page: int = Query(50, ge=1, le=100, description="Items per page"),
     unread_only: bool = Query(False, description="Show only unread emails"),
     search: Optional[str] = Query(None, description="Search in subject, from, body"),

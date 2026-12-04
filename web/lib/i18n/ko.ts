@@ -14,6 +14,7 @@ export const ko: Partial<Dict> = {
     auto: "자동",
     searchEmails: "이메일 검색...",
     clearSearch: "검색 지우기",
+    retry: "다시 시도",
     noEmailsYet: "아직 이메일이 없습니다",
     autoRefreshingEvery: "{sec}초마다 자동 새로고침",
     noSubject: "(제목 없음)",
@@ -157,5 +158,10 @@ export const ko: Partial<Dict> = {
     failedLogin: "토큰이 잘못되었거나 메일함이 없습니다",
     usernameTaken: "이 사용자 이름은 이미 사용 중입니다",
     needUsername: "사용자 이름을 입력하세요",
+  },
+  mailView: {
+    remoteBlocked: "다른 서버의 이미지는 표시되지 않습니다. 불러오면 발신자에게 이 메일이 열렸음이 전달됩니다.",
+    showImages: "이미지 표시",
+    imageBlocked: "이미지가 로드되지 않음",
   },
 }

@@ -16,6 +16,11 @@ import (
 	"github.com/jhillyerd/enmime"
 )
 
+// ErrMailboxGone says that a mailbox accepted at RCPT no longer exists when
+// the message is stored: it expired or was deleted in between. That is a
+// permanent answer, not a reason to retry for days (see database.go).
+var ErrMailboxGone = errors.New("mailbox does not exist any more")
+
 // SessionDB defines the database operations needed by Session
 type SessionDB interface {
 	AddressExists(email string) (bool, error)
@@ -44,6 +49,14 @@ type Session struct {
 	validator  *Validator
 	domains    *DomainSet
 	rcptTries  int
+	// Gives this connection back to its address's count, where one is kept
+	// (server.max_connections_per_ip).
+	release func()
+	// Counts the transactions of this connection. Data notes the number when
+	// it starts and clears the session's state at its end only if that is
+	// still this transaction: with BDAT the library runs Data on a second
+	// goroutine, so the client may be a transaction further by then.
+	tx int
 }
 
 // DATA handling keeps the raw message, decoded bodies and attachments in
@@ -61,7 +74,8 @@ type Session struct {
 //
 // A sender that finds a pool exhausted waits dataQueueWait for a slot instead
 // of being refused at once. The wait must stay well below the server's 30s
-// ReadTimeout, which keeps running while the sender queues.
+// ReadTimeout, which keeps running from the DATA command while the sender
+// queues: the first byte of the message must come in within what is left.
 const (
 	maxConcurrentDataParses = 256
 	maxConcurrentLargeData  = 4
@@ -164,6 +178,7 @@ func (s *Session) Mail(from string, opts *smtp.MailOptions) error {
 	s.from = from
 	s.to = nil
 	s.shortTo = nil
+	s.tx++
 	return nil
 }
 
@@ -223,7 +238,7 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 		}
 	}
 	if !inConfig && !isShort {
-		log.Printf("[%s] REJECTED: Domain not accepted: %s (allowed: %v)", s.remoteAddr, sanitizeForLog(domain), s.cfg.Domains)
+		log.Printf("[%s] REJECTED: Domain not accepted: %s", s.remoteAddr, sanitizeForLog(domain))
 		return smtpError(550, [3]int{5, 7, 1}, "relay access denied")
 	}
 
@@ -290,8 +305,6 @@ func (s *Session) Rcpt(to string, opts *smtp.RcptOptions) error {
 
 // Data is called when the client sends DATA
 func (s *Session) Data(r io.Reader) error {
-	log.Printf("[%s] DATA: %s -> %d recipients", s.remoteAddr, sanitizeForLog(s.from), len(s.to))
-
 	// A repeated MAIL/EHLO can leave the library's recipient list populated
 	// while this Session's list is empty. Acknowledging DATA here would report
 	// success without storing anything.
@@ -299,6 +312,18 @@ func (s *Session) Data(r io.Reader) error {
 		log.Printf("[%s] REJECTED: DATA without accepted recipients", s.remoteAddr)
 		return smtpError(503, [3]int{5, 5, 1}, "no valid recipients")
 	}
+
+	// What this transaction holds, taken once. With BDAT the library runs Data
+	// on a second goroutine while the connection's own goroutine may already
+	// be handling an RSET, a MAIL or the next transaction: nothing of that
+	// may change what is stored here.
+	from, to := s.from, append([]string(nil), s.to...)
+	shortTo := make(map[string]bool, len(s.shortTo))
+	for email := range s.shortTo {
+		shortTo[email] = true
+	}
+	tx := s.tx
+	log.Printf("[%s] DATA: %s -> %d recipients", s.remoteAddr, sanitizeForLog(from), len(to))
 
 	// Bound concurrent message handling: the raw message, decoded bodies and
 	// attachments all live in memory until StoreEmail returns. Wait for a
@@ -310,16 +335,20 @@ func (s *Session) Data(r io.Reader) error {
 	}
 	defer func() { <-dataParseSlots }()
 	defer func() {
-		s.from = ""
-		s.to = nil
-		s.shortTo = nil
-		s.rcptTries = 0
+		// The state of this transaction only: a later one on the same
+		// session is left to its own DATA.
+		if s.tx == tx {
+			s.from = ""
+			s.to = nil
+			s.shortTo = nil
+			s.rcptTries = 0
+		}
 	}()
 
 	// Count the attempt before reading. An oversized or malformed DATA must
 	// still consume the per-IP budget; otherwise a sender can bypass the quota
 	// by sending only messages that are rejected after the read.
-	if !allowMessageFrom(s.getClientIP(), s.cfg.GetMaxMessagesPerHourIP()) {
+	if !allowMessageFrom(s.clientKey(), s.cfg.GetMaxMessagesPerHourIP()) {
 		log.Printf("[%s] REJECTED: per-IP message rate limit exceeded", s.remoteAddr)
 		return smtpError(451, [3]int{4, 7, 0}, "too many messages from your address, try again later")
 	}
@@ -334,10 +363,24 @@ func (s *Session) Data(r io.Reader) error {
 	if int64(firstLimit) > maxSize {
 		firstLimit = int(maxSize)
 	}
-	size, err := buf.ReadFrom(io.LimitReader(r, int64(firstLimit)))
-	if err != nil {
+	// What to answer when the message cannot be read to its end.
+	readError := func(err error) error {
+		if errors.Is(err, smtp.ErrDataTooLarge) {
+			return s.tooLarge()
+		}
+		if errors.Is(err, smtp.ErrTooLongLine) {
+			// The library will not read on past such a line, so the message
+			// can never be taken as it is: permanent, or the sender would
+			// retry it for days.
+			log.Printf("[%s] REJECTED: a line longer than %d KB", s.remoteAddr, maxSMTPLine/1024)
+			return smtpError(552, [3]int{5, 3, 4}, "a line of the message is too long")
+		}
 		log.Printf("[%s] ERROR: Failed to read message: %v", s.remoteAddr, err)
 		return smtpError(451, [3]int{4, 3, 0}, "error reading message")
+	}
+	size, err := buf.ReadFrom(io.LimitReader(r, int64(firstLimit)))
+	if err != nil {
+		return readError(err)
 	}
 	if int64(firstLimit) == largeMessageBytes && size >= largeMessageBytes {
 		if !acquireSlot(largeDataSlots) {
@@ -348,44 +391,62 @@ func (s *Session) Data(r io.Reader) error {
 		rest, err := buf.ReadFrom(io.LimitReader(r, maxSize-size))
 		size += rest
 		if err != nil {
-			log.Printf("[%s] ERROR: Failed to read message: %v", s.remoteAddr, err)
-			return smtpError(451, [3]int{4, 3, 0}, "error reading message")
+			return readError(err)
 		}
 	}
 
 	if size >= s.cfg.GetMaxMessageSize() {
-		log.Printf("[%s] REJECTED: Message too large (%d bytes, max %d)", s.remoteAddr, size, s.cfg.GetMaxMessageSize())
-		return smtpError(552, [3]int{5, 3, 4}, fmt.Sprintf("message too large (max %d MB)", s.cfg.Server.MaxMsgSizeMB))
+		return s.tooLarge()
 	}
 
 	rawMessage := buf.Bytes()
 	log.Printf("[%s] Received message (%d bytes)", s.remoteAddr, size)
 
-	// Cap the number of MIME parts before the parser allocates per-part state.
-	// Only multipart messages can create MIME parts; counting every line that
-	// starts with "--" also rejected legitimate plain-text mail (signatures,
-	// diffs, SQL dumps) that happened to contain more than the cap.
-	if limit := s.cfg.GetMaxMIMEParts(); limit > 0 && isMultipartMessage(rawMessage) {
-		if parts := countMIMEParts(rawMessage); parts > limit {
-			log.Printf("[%s] REJECTED: too many MIME parts (%d > %d)", s.remoteAddr, parts, limit)
-			return smtpError(552, [3]int{5, 3, 4}, "message has too many MIME parts")
-		}
+	// The parser keeps every part it finds and has no limits of its own, so
+	// the structure of the message is walked first (see mime_walk.go): parts
+	// and nesting are capped, and the stray bytes of a base64 part are
+	// replaced rather than reported one at a time.
+	limit := s.cfg.GetMaxMIMEParts()
+	checked, err := checkMIME(rawMessage, limit)
+	switch {
+	case errors.Is(err, errTooManyMIMEParts), errors.Is(err, errMIMEDepth), errors.Is(err, errMIMEBoundary):
+		log.Printf("[%s] REJECTED: %v (%d parts, depth %d)", s.remoteAddr, err, checked.parts, checked.depth)
+		return smtpError(552, [3]int{5, 3, 4}, "message structure is too complex")
+	case errors.Is(err, errMIMEUncertain):
+		// Boundaries the walk cannot tell apart from the parser's reading of
+		// them: no client sends such a message by accident.
+		log.Printf("[%s] REJECTED: %v (%d bytes)", s.remoteAddr, err, size)
+		return smtpError(554, [3]int{5, 6, 0}, "message structure cannot be processed")
+	case err != nil:
+		log.Printf("[%s] ERROR: %v", s.remoteAddr, err)
+		return smtpError(451, [3]int{4, 3, 0}, "error processing message")
 	}
 
 	// Parse the email with MIME support
-	envelope, err := enmime.ReadEnvelope(bytes.NewReader(rawMessage))
-	if err != nil {
+	envelope, err := parseMessage(checked.raw)
+	switch {
+	case errors.Is(err, errParseTooSlow):
+		log.Printf("[%s] ERROR: Parsing ran past its deadline (%d bytes)", s.remoteAddr, size)
+		return smtpError(451, [3]int{4, 3, 0}, "temporary server error")
+	case err != nil:
 		log.Printf("[%s] ERROR: Failed to parse email: %v", s.remoteAddr, err)
 		return smtpError(554, [3]int{5, 6, 0}, "error processing message")
 	}
+	// The walk decides what the parser is given; what the parser built is
+	// counted once more, so the two cannot drift apart unnoticed.
+	if parts, depth := parsedIs(envelope.Root); depth > maxMIMEDepth || parts > checked.ceiling {
+		log.Printf("[%s] REJECTED: the parser built %d parts at depth %d, the walk found %d at depth %d",
+			s.remoteAddr, parts, depth, checked.parts, checked.depth)
+		return smtpError(552, [3]int{5, 3, 4}, "message structure is too complex")
+	}
 
 	// Extract email data
-	emailData := s.extractEmailData(envelope, rawMessage, size)
+	emailData := s.extractEmailData(envelope, rawMessage, size, from)
 
 	// Perform validation if enabled
 	if s.validator != nil {
-		clientIP := s.getClientIP()
-		validationResult := s.validator.ValidateEmail(rawMessage, s.from, clientIP, s.hostname)
+		clientIP := s.clientKey()
+		validationResult := s.validator.ValidateEmail(rawMessage, from, clientIP, s.hostname)
 
 		emailData.DKIMValid = validationResult.DKIMValid
 		emailData.SPFResult = validationResult.SPFResult
@@ -403,14 +464,21 @@ func (s *Session) Data(r io.Reader) error {
 
 	// Store email for each recipient. A short-domain recipient is stored in
 	// the module's own tables; every other recipient as before.
-	for _, recipient := range s.to {
+	stored := 0
+	for _, recipient := range to {
 		emailData.ToAddr = recipient
 
 		store := s.db.StoreEmail
-		if s.shortTo[recipient] {
+		if shortTo[recipient] {
 			store = s.db.StoreShortEmail
 		}
 		if err := store(emailData, attachments); err != nil {
+			if errors.Is(err, ErrMailboxGone) {
+				// Expired or deleted between RCPT and DATA. Permanent for that
+				// mailbox; the other recipients still get their copy.
+				log.Printf("[%s] REJECTED: mailbox gone since RCPT: %s", s.remoteAddr, sanitizeForLog(recipient))
+				continue
+			}
 			if errors.Is(err, ErrStorageFull) {
 				log.Printf("[%s] REJECTED: global storage limit reached", s.remoteAddr)
 				return smtpError(452, [3]int{4, 2, 2}, "mailbox storage limit reached, try again later")
@@ -418,12 +486,22 @@ func (s *Session) Data(r io.Reader) error {
 			log.Printf("[%s] ERROR: Failed to store email for %s: %v", s.remoteAddr, sanitizeForLog(recipient), err)
 			return smtpError(451, [3]int{4, 3, 0}, "error storing message")
 		}
-
+		stored++
 		log.Printf("[%s] ✓ Stored email for %s", s.remoteAddr, recipient)
 	}
 
-	log.Printf("[%s] ✓ SUCCESS: Email delivered to %d recipients", s.remoteAddr, len(s.to))
+	if stored == 0 {
+		return smtpError(550, [3]int{5, 1, 1}, "mailbox unavailable")
+	}
+	log.Printf("[%s] ✓ SUCCESS: Email delivered to %d recipients", s.remoteAddr, stored)
 	return nil
+}
+
+// tooLarge is the answer to a message past max_message_size: the library's
+// fixed cap (it was raised on reload) and this server's own agree on it.
+func (s *Session) tooLarge() error {
+	log.Printf("[%s] REJECTED: Message too large (max %d MB)", s.remoteAddr, s.cfg.Server.MaxMsgSizeMB)
+	return smtpError(552, [3]int{5, 3, 4}, fmt.Sprintf("message too large (max %d MB)", s.cfg.Server.MaxMsgSizeMB))
 }
 
 // Reset is called when the client sends RSET
@@ -442,6 +520,10 @@ func (s *Session) Reset() {
 // Logout is called when the client disconnects
 func (s *Session) Logout() error {
 	log.Printf("[%s] QUIT: Connection closed", s.remoteAddr)
+	if s.release != nil {
+		s.release()
+		s.release = nil
+	}
 	return nil
 }
 
@@ -451,8 +533,9 @@ func (s *Session) AuthPlain(username, password string) error {
 	return fmt.Errorf("authentication not supported on MX server")
 }
 
-// extractEmailData extracts structured data from email envelope
-func (s *Session) extractEmailData(envelope *enmime.Envelope, rawMessage []byte, size int64) *EmailData {
+// extractEmailData extracts structured data from email envelope. from is the
+// sender of the transaction being stored (see Data).
+func (s *Session) extractEmailData(envelope *enmime.Envelope, rawMessage []byte, size int64, from string) *EmailData {
 	// Extract headers
 	messageID := envelope.GetHeader("Message-ID")
 	subject := envelope.GetHeader("Subject")
@@ -487,7 +570,7 @@ func (s *Session) extractEmailData(envelope *enmime.Envelope, rawMessage []byte,
 	return &EmailData{
 		MessageID:  messageID,
 		Subject:    subject,
-		FromAddr:   s.from,
+		FromAddr:   from,
 		RawHeaders: rawHeaders.String(),
 		BodyPlain:  bodyPlain,
 		BodyHTML:   bodyHTML,
@@ -531,6 +614,35 @@ func (s *Session) getClientIP() string {
 		return s.remoteAddr
 	}
 	return host
+}
+
+// clientKey is the client's address as the per-address limits count it: an
+// IPv6 address by its /64, since one host has a whole /64 to itself and
+// could otherwise go through it address by address.
+func (s *Session) clientKey() string {
+	return limitKey(s.getClientIP())
+}
+
+func limitKey(ip string) string {
+	parsed := net.ParseIP(ip)
+	if parsed == nil || parsed.To4() != nil {
+		return ip
+	}
+	return parsed.Mask(net.CIDRMask(64, 128)).String()
+}
+
+// mimeParser reads messages that passed checkMIME. It keeps at most a few of
+// the errors it collects per part, where it had no limit: a header block made
+// of malformed lines used to be reported one error per line.
+var mimeParser = enmime.NewParser(enmime.MaxStoredPartErrors(8))
+
+// parseMessage reads the message through a deadline, which ends a parse that
+// has run far longer than a message of its size can explain.
+func parseMessage(raw []byte) (*enmime.Envelope, error) {
+	return mimeParser.ReadEnvelope(&parseDeadline{
+		r:        bytes.NewReader(raw),
+		deadline: time.Now().Add(parseBudget(int64(len(raw)))),
+	})
 }
 
 // formatBoolPtr formats a nullable bool pointer for logging
@@ -601,49 +713,4 @@ func allowMessageFrom(ip string, limit int) bool {
 	}
 	w.count++
 	return true
-}
-
-// countMIMEParts counts multipart boundary markers so parsing work is bounded
-// before the message is handed to the MIME parser.
-// countMIMEParts counts boundary lines ("--" at the start of a line) in a
-// single pass.
-//
-// It used to call bytes.Split, which allocates one slice header per line before
-// the loop can stop: a 10 MB message consisting only of newlines produced ten
-// million headers (~240 MB) and could take the container down. Walking the
-// bytes keeps the cost linear in the message size with no allocation.
-// isMultipartMessage reports whether the header block declares a multipart
-// content type. Only those messages can produce MIME parts; the part cap must
-// not be charged against plain-text bodies that happen to contain "--" lines.
-func isMultipartMessage(raw []byte) bool {
-	headerEnd := len(raw)
-	if i := bytes.Index(raw, []byte("\r\n\r\n")); i >= 0 {
-		headerEnd = i
-	} else if i := bytes.Index(raw, []byte("\n\n")); i >= 0 {
-		headerEnd = i
-	}
-	// Headers are normally tiny; cap the scan so a header-only flood cannot
-	// make this pre-check allocate a full-message lowercase copy.
-	if headerEnd > 64*1024 {
-		headerEnd = 64 * 1024
-	}
-	lower := bytes.ToLower(raw[:headerEnd])
-	return bytes.Contains(lower, []byte("content-type:")) &&
-		bytes.Contains(lower, []byte("multipart/"))
-}
-
-func countMIMEParts(raw []byte) int {
-	parts := 0
-	atLineStart := true
-	for i := 0; i < len(raw); i++ {
-		b := raw[i]
-		if atLineStart && b == '-' && i+2 < len(raw) && raw[i+1] == '-' && raw[i+2] != '\n' {
-			parts++
-			if parts > 100000 {
-				return parts
-			}
-		}
-		atLineStart = b == '\n'
-	}
-	return parts
 }

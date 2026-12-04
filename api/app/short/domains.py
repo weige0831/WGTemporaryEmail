@@ -15,7 +15,7 @@ from sqlalchemy import and_, func, insert, or_, select
 from sqlalchemy.exc import IntegrityError
 
 from app.models import ShortAddress, ShortAttachment, ShortDomain, ShortEmail
-from app.schemas.short import MAX_INVALID_ECHO
+from app.schemas.short import MAX_DOMAINS_PER_REQUEST, MAX_INVALID_ECHO
 from app.short import categories, queue
 from app.short.common import (
     STATUS_DISABLED,
@@ -76,11 +76,21 @@ def add_domains(db, entries: Iterable[str]) -> dict:
     categories.ensure_filed(db, cats)
     seen, candidates, invalid = set(), [], []
     duplicates = 0
+    # The request limit is on names, not on list items: an item may hold a
+    # pasted line of any length, which would put the whole limit in one entry.
+    names = 0
     for entry in entries:
         # An entry may itself be a pasted line holding several names.
         for name in _SPLIT.split(str(entry or '')):
             if not name:
                 continue
+            names += 1
+            if names > MAX_DOMAINS_PER_REQUEST:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f'{MAX_DOMAINS_PER_REQUEST} domain names at most in one request; '
+                           'send the rest in another',
+                )
             domain = normalize_domain(name)
             if domain is None:
                 invalid.append({'domain': name[:253], 'reason': 'not a valid domain name'})

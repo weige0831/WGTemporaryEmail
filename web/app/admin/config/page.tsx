@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Save, RefreshCw, KeyRound, ShieldCheck, Copy, Gauge } from "lucide-react"
@@ -183,6 +183,16 @@ export default function AdminConfig() {
     }
   }
 
+  // The polling of an issued certificate stops when the operator leaves the
+  // page: it would go on asking for minutes, for a page that is gone.
+  const onPage = useRef(true)
+  useEffect(() => {
+    onPage.current = true
+    return () => {
+      onPage.current = false
+    }
+  }, [])
+
   const handleIssueCert = async () => {
     const email = tlsEmail.trim()
     if (!email) {
@@ -198,6 +208,7 @@ export default function AdminConfig() {
       // 轮询签发状态（最多 3 分钟）
       for (let i = 0; i < 36; i++) {
         await new Promise((r) => setTimeout(r, 5000))
+        if (!onPage.current) break
         const st = await adminApi.getTlsStatus()
         setTlsStatus(st)
         if (!st.job_pending) {

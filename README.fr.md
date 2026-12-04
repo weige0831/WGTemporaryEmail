@@ -109,6 +109,14 @@ Panneau admin → Interrupteurs → **Autoriser l'accès au panneau utilisateur 
 - ACTIVÉ (défaut) : n'importe quelle adresse peut accéder au panneau utilisateur
 - DÉSACTIVÉ : les domaines non officiels et les IP sont redirigés vers le domaine officiel du panneau ; `/admin`, `/api/*`, `/docs` et le chemin de défi ACME restent accessibles depuis n'importe quelle adresse afin de ne jamais vous enfermer dehors
 
+### Derrière un redirecteur de ports (NAT, frp)
+
+Quand les ports 25, 80 et 443 arrivent au serveur à travers un redirecteur de ports, toutes les connexions semblent venir de l'adresse du redirecteur : les journaux n'indiquent qu'un seul expéditeur pour tous les messages, et les limites par IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip` et les buckets nginx) comptent tout le monde comme un seul client. Si le redirecteur peut envoyer l'en-tête **PROXY protocol** (frp : `transport.proxyProtocolVersion = "v1"`), définissez `PROXY_PROTOCOL=1` dans `.env` : les conteneurs `mx` et `web` prennent alors dans cet en-tête l'adresse réelle de chaque client. À n'activer qu'en même temps que côté redirecteur : une connexion sans l'en-tête est fermée. `server.max_connections_per_ip` (0 par défaut = désactivé) est prévu exactement pour ce cas.
+
+### Images dans un message
+
+À l'affichage d'un message, les images hébergées sur d'autres serveurs ne sont pas chargées, car en charger une indique à l'expéditeur que le message a été ouvert. Le lecteur peut les afficher pour un message donné (« Afficher les images », au-dessus du message). Pour les charger dans tous les messages, définissez `REMOTE_IMAGES=true` dans `.env` pour le conteneur `web`.
+
 ### Nettoyage automatique des logs et du disque
 
 - Données de courrier : les adresses expirées sont supprimées automatiquement et le total est plafonné à `max_storage_mb` (1 Go par défaut) - les plus anciens sont nettoyés en premier

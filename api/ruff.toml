@@ -1,0 +1,12 @@
+# The rules the API code is held to, named here so that `ruff check app/`
+# means the same thing wherever it runs. Without it the result depends on
+# the ruff that happens to be installed: newer releases switch more rules on
+# by default, and the CI lint job went red over hundreds of findings -
+# `Optional[X]` against `X | None`, `except Exception` around a log line,
+# FastAPI's `Depends()` in a default - in code that was never written
+# against them.
+#
+# To widen the set, pick the rules here and clean up what they find first.
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

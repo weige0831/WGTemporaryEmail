@@ -15,10 +15,14 @@ import ssl
 import subprocess
 import threading
 from contextlib import contextmanager
+from urllib.parse import urlsplit, urlunsplit
 
 import yaml
 
 from app.config import is_placeholder, settings
+
+# The admin token rule, shared with the setup wizard that first sets it.
+from app.schemas.setup import ADMIN_TOKEN_RE, ADMIN_TOKEN_RULE
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +212,26 @@ _POSITIVE_INT_KEYS = {
     ('shortmail', 'takes_per_domain_per_minute'),
 }
 
+# Ceilings for the integer settings. Some of them become a size the mail
+# server or the database works with; none of them can sensibly be past these.
+_MAX_INT = {
+    ('server', 'max_message_size_mb'): 1024,
+    ('server', 'max_connections'): 100000,
+    ('server', 'max_messages_per_hour_per_ip'): 10000000,
+    ('server', 'max_mime_parts'): 10000,
+    ('tempmail', 'address_lifetime_hours'): 8760,
+    ('tempmail', 'max_emails_per_address'): 1000000,
+    ('tempmail', 'cleanup_interval_hours'): 720,
+    ('tempmail', 'permanent_email_retention_days'): 36500,
+    ('tempmail', 'max_permanent_addresses'): 10000000,
+    ('tempmail', 'max_storage_mb'): 100000000,
+    ('database', 'pool_size'): 1000,
+    ('database', 'max_overflow'): 1000,
+    ('shortmail', 'address_lifetime_hours'): 8760,
+    ('shortmail', 'max_storage_mb'): 100000000,
+}
+_INT_CEILING = 1000000      # every other integer setting: rate limits and the like
+
 # Hostname syntax accepted for server.hostname / web.hostname. Kept in sync
 # with the validation in api/app/routers/admin.py; the values end up in the
 # generated nginx config and in the certbot command line, so anything that is
@@ -312,14 +336,32 @@ def mask_config(config: dict) -> dict:
     """
     masked = copy.deepcopy(config)
 
-    # Mask password inside database.url
-    url = masked.get('database', {}).get('url')
+    # Mask the password inside database.url. Taken apart rather than cut at
+    # the first "@": a password may contain one, and the rest of it would
+    # then stay visible after the mask.
+    database = masked.get('database')
+    url = database.get('url') if isinstance(database, dict) else None
     if isinstance(url, str):
-        masked['database']['url'] = re.sub(
-            r'://([^:/@]+):([^@]+)@', r'://\1:***@', url
-        )
+        masked['database']['url'] = _mask_url_password(url)
 
     return _mask_secrets(masked)
+
+
+def _mask_url_password(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        if parts.password is None:
+            return url
+        host = parts.hostname or ''
+        if ':' in host:
+            host = '[%s]' % host
+        if parts.port is not None:
+            host += ':%d' % parts.port
+        userinfo = '' if parts.username is None else parts.username + ':'
+        return urlunsplit((parts.scheme, userinfo + '***@' + host, parts.path, parts.query, parts.fragment))
+    except ValueError:
+        # Not a URL the parser understands: hide all of it rather than guess.
+        return '***'
 
 
 def apply_patch(config: dict, patch: dict) -> set:
@@ -349,6 +391,9 @@ def apply_patch(config: dict, patch: dict) -> set:
                     raise ValueError(f'{section}.{key} 必须是整数')
                 if k in _POSITIVE_INT_KEYS and value < 1:
                     raise ValueError(f'{section}.{key} 必须 >= 1')
+                ceiling = _MAX_INT.get(k, _INT_CEILING)
+                if value > ceiling:
+                    raise ValueError(f'{section}.{key} 不能大于 {ceiling}')
                 if section == 'rate_limits' and value < 0:
                     raise ValueError('限流值不能为负数（0 表示关闭该限制）')
                 if section == 'shortmail' and key in (
@@ -370,10 +415,10 @@ def apply_patch(config: dict, patch: dict) -> set:
                     raise ValueError(f'{section}.{key} 必须 >= 0（0 表示不限制/永久保留）')
                 if section == 'database' and key in ('pool_size', 'max_overflow'):
                     pool = value if key == 'pool_size' else int(
-                        config.get('database', {}).get('pool_size', 10)
+                        (config.get('database') or {}).get('pool_size', 10)
                     )
                     overflow = value if key == 'max_overflow' else int(
-                        config.get('database', {}).get('max_overflow', 20)
+                        (config.get('database') or {}).get('max_overflow', 20)
                     )
                     # Each API worker has pool_size + max_overflow slots; the
                     # MX uses the same pool_size. Keep 20 slots for
@@ -403,10 +448,13 @@ def apply_patch(config: dict, patch: dict) -> set:
                 or (value.strip() and not _HOSTNAME_RE.match(value.strip()))
             ):
                 raise ValueError('web.hostname 必须是合法主机名，或留空表示不单独配置面板域名')
-            if k == ('admin', 'token') and (
-                not isinstance(value, str) or not 16 <= len(value.strip()) <= 128
-            ):
-                raise ValueError('admin.token 必须是 16-128 字符的字符串')
+            if k == ('admin', 'token'):
+                # Stored exactly as it can be sent: whitespace around a pasted
+                # token is dropped, and only header characters are taken.
+                if isinstance(value, str):
+                    value = value.strip()
+                if not isinstance(value, str) or not ADMIN_TOKEN_RE.match(value):
+                    raise ValueError('admin.token ' + ADMIN_TOKEN_RULE)
             if k == ('admin', 'token') and is_placeholder(value):
                 raise ValueError('admin.token 不能使用示例占位符')
             if k == ('shortmail', 'categories'):
@@ -421,23 +469,31 @@ def apply_patch(config: dict, patch: dict) -> set:
 
                 value = validate_nameservers(value, strict=True)
 
-            # Consistency: username length bounds
-            if k == ('tempmail', 'min_username_length') and value > config.get('tempmail', {}).get('max_username_length', 64):
-                raise ValueError('min_username_length 不能大于 max_username_length')
-            if k == ('tempmail', 'max_username_length') and value < config.get('tempmail', {}).get('min_username_length', 3):
-                raise ValueError('max_username_length 不能小于 min_username_length')
+            # A section written as "web:" with nothing after the colon is None,
+            # not a mapping; it is replaced rather than crashed on.
+            target = config.get(section)
+            if not isinstance(target, dict):
+                target = {}
+                config[section] = target
+
+            if k in (('tempmail', 'min_username_length'), ('tempmail', 'max_username_length')):
+                other = (config.get('tempmail') or {})
+                if key == 'min_username_length' and value > other.get('max_username_length', 64):
+                    raise ValueError('min_username_length 不能大于 max_username_length')
+                if key == 'max_username_length' and value < other.get('min_username_length', 3):
+                    raise ValueError('max_username_length 不能小于 min_username_length')
 
             if k in (('server', 'hostname'), ('web', 'hostname')) and isinstance(value, str):
                 value = value.strip().lower()
 
-            if config.get(section, {}).get(key) != value:
+            if target.get(key) != value:
                 changed.add(k)
-            config.setdefault(section, {})[key] = value
+            target[key] = value
 
     # Consistency: the restricted-panel mode only means anything when a panel
     # hostname is configured. Without it nginx would serve every host (fail
     # open) while the panel claimed access was restricted.
-    web = config.get('web', {})
+    web = config.get('web') or {}
     if web.get('allow_ip_access') is False and not (web.get('hostname') or '').strip():
         raise ValueError(
             'web.allow_ip_access 不能在没有 web.hostname 时关闭（否则无法限制访问）'
@@ -446,7 +502,7 @@ def apply_patch(config: dict, patch: dict) -> set:
     # Credentialed CORS and a wildcard origin are mutually exclusive; storing
     # that pair would make the runtime silently disable credentials and leave
     # the panel claiming a setting that is not in effect.
-    cors = config.get('cors', {})
+    cors = config.get('cors') or {}
     if 'cors' in patch and cors.get('allow_credentials') and '*' in (cors.get('allow_origins') or []):
         raise ValueError('cors.allow_credentials 不能与通配符 origin (*) 同时启用')
 

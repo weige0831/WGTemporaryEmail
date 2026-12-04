@@ -14,6 +14,7 @@ export const es: Partial<Dict> = {
     auto: "Auto",
     searchEmails: "Buscar correos...",
     clearSearch: "Limpiar búsqueda",
+    retry: "Reintentar",
     noEmailsYet: "Aún no hay correos",
     autoRefreshingEvery: "Actualización automática cada {sec}s",
     noSubject: "(Sin asunto)",
@@ -157,5 +158,10 @@ export const es: Partial<Dict> = {
     failedLogin: "Token inválido o el buzón no existe",
     usernameTaken: "Este nombre de usuario ya está en uso",
     needUsername: "Introduce un nombre de usuario",
+  },
+  mailView: {
+    remoteBlocked: "Las imágenes de otros servidores no se muestran: cargarlas avisaría al remitente de que abriste este correo.",
+    showImages: "Mostrar imágenes",
+    imageBlocked: "Imagen no cargada",
   },
 }

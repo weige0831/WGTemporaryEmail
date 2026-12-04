@@ -68,7 +68,14 @@ export default function AdminCleanup() {
       }),
     },
     { icon: FileText, text: t("admin.autoCleanupLogs") },
-    { icon: Mail, text: t("admin.autoCleanupRetention", { d: stats?.permanent_email_retention_days ?? 30 }) },
+    {
+      icon: Mail,
+      // 0 is a setting, not a missing number: nothing is deleted by age.
+      text:
+        stats?.permanent_email_retention_days === 0
+          ? t("admin.autoCleanupRetentionOff")
+          : t("admin.autoCleanupRetention", { d: stats?.permanent_email_retention_days ?? 30 }),
+    },
     { icon: HardDrive, text: t("admin.autoCleanupBuild") },
     { icon: Package, text: t("admin.autoCleanupApt") },
     { icon: ScrollText, text: t("admin.autoCleanupJournald") },

@@ -106,6 +106,14 @@ server:
   #                                  sender pool, e.g. AWS SES, delivers more)
   #   max_mime_parts               - MIME parts per message        (default 100,
   #                                  0 = unlimited)
+  #   max_connections_per_ip       - SMTP sessions per source IP    (default 0 =
+  #                                  off. Only for an MX that sees the client
+  #                                  addresses: behind a port forwarder that
+  #                                  does not pass them on (see
+  #                                  PROXY_PROTOCOL in docker-compose.yml)
+  #                                  every client has the forwarder's address,
+  #                                  and the limit would apply to all of them
+  #                                  at once)
   # Messages in DATA are handled in memory, so at most 256 messages of 512 KiB
   # or less plus 4 larger ones are processed at once; a sender beyond that
   # queues for up to 10s before it gets a 451. Fixed in mx/session.go, not a
@@ -113,6 +121,7 @@ server:
   max_connections: 200
   max_messages_per_hour_per_ip: 300
   max_mime_parts: 100
+  # max_connections_per_ip: 20
   # Mail server hostname (MX record target) - also the SAN of the TLS cert
   hostname: mail.example.com
 
@@ -255,8 +264,9 @@ shortmail:
   # 每个域名每个自然分钟最多被取出（创建邮箱）的次数，1-20
   takes_per_domain_per_minute: 2
 
-  # 创建接口的每 IP 每分钟请求上限，0 = 不限（真正的限制是上面的队列额度）
-  create_per_minute: 0
+  # 创建接口的每 IP 每分钟请求上限，0 = 不限。队列按先后顺序发放域名，没有这个限制时，
+  # 一个脚本可以把整个域名池按顺序取一遍，并占满本该给大家的队列额度
+  create_per_minute: 20
 
   # 取件接口的每 IP 每分钟请求上限，0 = 不限
   read_per_minute: 300

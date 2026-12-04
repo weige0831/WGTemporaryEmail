@@ -14,6 +14,7 @@ export const id: Partial<Dict> = {
     auto: "Otomatis",
     searchEmails: "Cari email...",
     clearSearch: "Hapus pencarian",
+    retry: "Coba lagi",
     noEmailsYet: "Belum ada email",
     autoRefreshingEvery: "Penyegaran otomatis setiap {sec} detik",
     noSubject: "(Tanpa subjek)",
@@ -157,5 +158,10 @@ export const id: Partial<Dict> = {
     failedLogin: "Token tidak valid atau kotak tidak ada",
     usernameTaken: "Nama pengguna ini sudah dipakai",
     needUsername: "Masukkan nama pengguna",
+  },
+  mailView: {
+    remoteBlocked: "Gambar dari server lain tidak ditampilkan: memuatnya akan memberi tahu pengirim bahwa email ini telah dibuka.",
+    showImages: "Tampilkan gambar",
+    imageBlocked: "Gambar tidak dimuat",
   },
 }

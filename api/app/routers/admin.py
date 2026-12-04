@@ -57,8 +57,6 @@ from app.runtime_config import (
 from app import adaptive, stats
 from app import system_metrics
 from app.utils import escape_like
-
-logger = logging.getLogger(__name__)
 from app.schemas.address import PermanentAddressCreate
 from app.schemas.admin import (
     DomainCheckResult,
@@ -87,6 +85,8 @@ from app.schemas.admin import (
     TlsIssueRequest,
     TlsStatus,
 )
+
+logger = logging.getLogger(__name__)
 
 _START_TIME = time.time()
 
@@ -370,7 +370,6 @@ def get_stats_overview(window: str = Query('7d'), db: Session = Depends(get_db))
     span = len(points) or 1
     peak = max(points, key=lambda p: p['emails_received']) if points else None
 
-    now = datetime.utcnow()
     # The table-wide counts are cached for a few seconds (see the stats cache
     # above); the cheap per-request fields are refreshed every call.
     live = dict(_cached_stats('live', lambda: _compute_live_counts(db)))
@@ -424,7 +423,7 @@ def get_stats_overview(window: str = Query('7d'), db: Session = Depends(get_db))
 
 @router.get('/addresses', response_model=AdminAddressList)
 def list_addresses(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
@@ -437,7 +436,6 @@ def list_addresses(
     total = query.count()
     items = query.order_by(Address.created_at.desc()).offset((page - 1) * per_page).limit(per_page).all()
 
-    now = datetime.utcnow()
     ids = [a.id for a in items]
 
     email_counts = {}
@@ -580,7 +578,7 @@ def _email_summary(email: Email, recipients) -> dict:
 
 @router.get('/emails', response_model=AdminEmailList)
 def list_emails(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
     db: Session = Depends(get_db),
@@ -1285,7 +1283,7 @@ def permanent_stats(db: Session = Depends(get_db)):
 
 @router.get('/permanent-addresses', response_model=AdminPermanentAddressList)
 def list_permanent_addresses(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
     sort: str = Query('created', pattern='^(created|emails|email)$'),

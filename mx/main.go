@@ -1,13 +1,21 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 )
+
+// shutdownGrace is how long connections in flight get to finish when the
+// server is told to stop. It fits the ten seconds a container is given
+// before it is killed, with room for the daily counters to be written on
+// the way out; a message not through by then is sent again.
+const shutdownGrace = 8 * time.Second
 
 func main() {
 	log.Println("Tempmail Server MX Server starting...")
@@ -26,7 +34,9 @@ func main() {
 	log.Printf("Loading configuration from: %s", configPath)
 	cfg, err := LoadConfig(configPath)
 	if err != nil {
-		log.Fatalf("Failed to load configuration: %v", err)
+		// A parser quoting a line back, or a driver naming the URL, would
+		// put the database password into the log.
+		log.Fatalf("Failed to load configuration: %s", hideSecrets(err.Error()))
 	}
 	SetCurrentConfig(cfg)
 
@@ -48,7 +58,7 @@ func main() {
 	// Connect to database
 	db, err := NewDB(cfg.Database.URL, cfg.Database.PoolSize)
 	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+		log.Fatalf("Failed to connect to database: %s", hideSecrets(err.Error()))
 	}
 	defer db.Close()
 	log.Println("Database connection established")
@@ -84,11 +94,18 @@ func main() {
 
 	select {
 	case err := <-errChan:
-		log.Fatalf("Server error: %v", err)
+		log.Printf("Server error: %v", err)
+		// Not log.Fatalf: the daily counters are flushed on the way out.
+		_ = db.Close()
+		os.Exit(1)
 	case sig := <-sigChan:
+		// Let the messages being received finish. Closing outright dropped
+		// them midway, and the sender had to send them again.
 		log.Printf("Received signal %v, shutting down gracefully...", sig)
-		if err := server.Close(); err != nil {
-			log.Printf("Error closing server: %v", err)
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownGrace)
+		defer cancel()
+		if err := server.Shutdown(ctx); err != nil {
+			log.Printf("Connections still busy after %v: %v", shutdownGrace, err)
 		}
 	}
 

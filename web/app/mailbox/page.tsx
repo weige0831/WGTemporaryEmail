@@ -11,9 +11,10 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { EmailHtmlFrame } from "@/components/email-html"
 import { DomainBanner } from "@/components/domain-banner"
 import { api, type EmailSummary, type EmailDetail } from "@/lib/api"
-import { copyToClipboard, sanitizeHtml, formatBytes, formatRelativeTime } from "@/lib/utils"
+import { copyToClipboard, formatBytes, formatRelativeTime } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 import { SiteHeader } from "@/components/site-header"
 
@@ -118,8 +119,12 @@ export default function MailboxPage() {
       }
       try {
         const data = await api.getDomains()
-        setDomains(data.domains)
-        if (data.domains.length > 0) setSelectedDomain(data.domains[0])
+        // A wildcard ("*.example.com") is not a domain a permanent mailbox
+        // can be created on: the sub-domain has to be chosen, which the
+        // picker here does not do, and the server refuses the literal.
+        const names = data.domains.filter((d) => !d.startsWith("*."))
+        setDomains(names)
+        if (names.length > 0) setSelectedDomain(names[0])
       } catch {
         // 忽略域名加载失败
       }
@@ -574,12 +579,9 @@ export default function MailboxPage() {
 
                         <div className="border-t pt-3 sm:pt-4">
                           {viewMode === "html" && detail.body_html ? (
-                            <iframe
-                              srcDoc={sanitizeHtml(detail.body_html)}
+                            <EmailHtmlFrame
+                              html={detail.body_html}
                               className="w-full min-h-[400px] border-0 bg-white dark:bg-gray-900"
-                              sandbox=""
-                              referrerPolicy="no-referrer"
-                              title="Email content"
                             />
                           ) : detail.body_plain ? (
                             <pre className="whitespace-pre-wrap text-xs sm:text-sm font-mono bg-muted p-3 sm:p-4 rounded-md overflow-x-auto">

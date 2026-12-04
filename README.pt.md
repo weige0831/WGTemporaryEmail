@@ -109,6 +109,14 @@ Painel admin → Interruptores → **Permitir acesso ao painel de usuário por I
 - ATIVADO (padrão): qualquer endereço pode acessar o painel de usuário
 - DESATIVADO: domínios não oficiais e IPs são redirecionados ao domínio oficial do painel; `/admin`, `/api/*`, `/docs` e o caminho de desafio ACME permanecem acessíveis de qualquer endereço para que você nunca fique trancado para fora
 
+### Atrás de um encaminhador de portas (NAT, frp)
+
+Quando as portas 25, 80 e 443 chegam ao servidor por meio de um encaminhador de portas, todas as conexões parecem vir do endereço do encaminhador: os registros mostram um único remetente para todos os e-mails, e os limites por IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip` e os buckets do nginx) contam todos como um único cliente. Se o encaminhador puder enviar o cabeçalho **PROXY protocol** (frp: `transport.proxyProtocolVersion = "v1"`), defina `PROXY_PROTOCOL=1` no `.env` e os contêineres `mx` e `web` pegarão nele o endereço real de cada cliente. Ative apenas junto com o encaminhador: uma conexão sem o cabeçalho é fechada. `server.max_connections_per_ip` (0 por padrão = desativado) existe exatamente para esse caso.
+
+### Imagens em um e-mail
+
+Ao exibir um e-mail, as imagens hospedadas em outros servidores não são carregadas, porque carregar uma delas avisa ao remetente que o e-mail foi aberto. O leitor pode exibi-las em um e-mail específico ("Mostrar imagens", acima do e-mail). Para carregá-las em todos os e-mails, defina `REMOTE_IMAGES=true` no `.env` para o contêiner `web`.
+
 ### Limpeza automática de logs e disco
 
 - Dados de e-mail: endereços expirados são removidos automaticamente e o total é limitado por `max_storage_mb` (1 GB por padrão) - os mais antigos primeiro

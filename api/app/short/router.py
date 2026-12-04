@@ -42,8 +42,7 @@ from app.short import categories, domains, mailboxes, tallies
 from app.short.common import STATUSES, allow_api_creation, ensure_ready, lifetime_hours
 
 # The module's own per-IP limits (shortmail.create_per_minute / read_per_minute).
-# Creation defaults to no limit: the queue quota is the real bound.
-create_rate_limit = ip_rate_limit(0, 60, scope='short_create', setting_name='SHORT_CREATE_PER_MINUTE')
+create_rate_limit = ip_rate_limit(20, 60, scope='short_create', setting_name='SHORT_CREATE_PER_MINUTE')
 read_rate_limit = ip_rate_limit(300, 60, scope='short_read', setting_name='SHORT_READ_PER_MINUTE')
 
 router = APIRouter(prefix='/api/v1/short', tags=['short'])
@@ -88,9 +87,11 @@ def create_short_address(
 
     The request body carries nothing, or one of three ways to narrow the pick:
     `category` chooses among the ready domains of that category of
-    `shortmail.categories`, `suffix` among the ready domains whose name ends
-    with it, and `uncategorized` (true) among the ready domains that belong
-    to no category. Giving more than one of them, an unknown category, or
+    `shortmail.categories`, `suffix` among the ready domains filed under that
+    suffix of the list (the status lists the ones that have a ready domain),
+    and `uncategorized` (true) among the ready domains that belong to no
+    category. A `suffix` that is not one of the list is taken for a whole
+    domain name. Giving more than one of them, an unknown category, or
     `domain` or `username`, is a 422. Each domain is handed out at most
     ``shortmail.takes_per_domain_per_minute`` times per natural minute.
 
@@ -159,7 +160,7 @@ def short_address_info(token: str, db: Session = Depends(get_db), _: None = Depe
 @router.get('/{token}/emails', response_model=EmailListResponse)
 def list_short_emails(
     token: str,
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(50, ge=1, le=100),
     unread_only: bool = Query(False),
     search: Optional[str] = Query(None, description="Search in subject, from, body"),
@@ -280,7 +281,7 @@ def token_add_domains(request: ShortDomainAddRequest, db: Session = Depends(get_
 
 @domain_router.get('', response_model=ShortDomainListResponse)
 def token_list_domains(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None, description="ready | pending | mx_failed | disabled"),

@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 from typing import List
 import re
 import secrets
-import random
 import string
 
 from app.config import settings

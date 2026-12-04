@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,16 +18,30 @@ import (
 // of accepting mail that cannot be persisted under the configured cap.
 var ErrStorageFull = errors.New("mail storage limit reached")
 
+// statementTimeout bounds one statement, and with it the time an SMTP session
+// waits on the database. A query that hangs - a lock, a bloated table, a
+// server that stopped answering - would otherwise pin the session and the
+// message it holds in memory for good. A transaction that stores a message
+// gets three of these: it writes the message and its attachments.
+const statementTimeout = 15 * time.Second
+
+// timed is the context of one statement.
+func timed() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), statementTimeout)
+}
+
 // DB wraps the database connection
 type DB struct {
 	conn *sql.DB
 
 	// Cached total email size for the inline storage-cap gate. The API cleanup
 	// loop still enforces the cap hourly; this check stops a single flood from
-	// filling the disk between cleanup runs.
+	// filling the disk between cleanup runs. refreshing is set while one
+	// goroutine reads the total: the others go by the last one meanwhile.
 	storageMu      sync.Mutex
 	storageChecked time.Time
 	storageBytes   int64
+	refreshing     bool
 
 	// Daily counters are accumulated in memory and flushed every few seconds;
 	// one transaction per stored message would otherwise touch the same
@@ -79,7 +94,9 @@ func NewDB(databaseURL string, poolSize int) (*DB, error) {
 	conn.SetConnMaxLifetime(5 * time.Minute)
 
 	// Test connection
-	if err := conn.Ping(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), statementTimeout)
+	defer cancel()
+	if err := conn.PingContext(ctx); err != nil {
 		return nil, fmt.Errorf("failed to ping database: %w", err)
 	}
 
@@ -153,7 +170,10 @@ func truncateRunes(value string, maxBytes int) string {
 
 // storageFull checks the global email-size cap before an insert. The last
 // total is cached for 30 seconds so a flood does not turn every delivery into
-// a full-table SUM; a failed check fails open (availability over the cap).
+// a full-table SUM, and the sum is read by one goroutine at a time: a flood
+// arriving with the cache stale would otherwise start one scan per delivery.
+// While the scan runs the others go by the old total; a failed scan fails
+// open (availability over the cap).
 func (db *DB) storageFull(incoming int64) bool {
 	cfg := GetCurrentConfig()
 	if cfg == nil || cfg.Tempmail.MaxStorageMB <= 0 {
@@ -162,21 +182,27 @@ func (db *DB) storageFull(incoming int64) bool {
 	limit := int64(cfg.Tempmail.MaxStorageMB) * 1024 * 1024
 
 	db.storageMu.Lock()
-	if time.Since(db.storageChecked) < 30*time.Second {
-		used := db.storageBytes
+	used := db.storageBytes
+	if time.Since(db.storageChecked) < 30*time.Second || db.refreshing {
 		db.storageMu.Unlock()
 		return used+incoming > limit
 	}
+	db.refreshing = true
 	db.storageMu.Unlock()
 
-	var used int64
-	if err := db.conn.QueryRow(`SELECT COALESCE(SUM(size_bytes), 0) FROM emails`).Scan(&used); err != nil {
+	defer func() {
+		db.storageMu.Lock()
+		db.refreshing = false
+		db.storageMu.Unlock()
+	}()
+	ctx, cancel := timed()
+	defer cancel()
+	if err := db.conn.QueryRowContext(ctx, `SELECT COALESCE(SUM(size_bytes), 0) FROM emails`).Scan(&used); err != nil {
 		log.Printf("Warning: storage cap check failed (allowing delivery): %v", err)
 		return false
 	}
 	db.storageMu.Lock()
-	db.storageBytes = used
-	db.storageChecked = time.Now()
+	db.storageBytes, db.storageChecked = used, time.Now()
 	db.storageMu.Unlock()
 	return used+incoming > limit
 }
@@ -186,7 +212,9 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 	if db.storageFull(email.SizeBytes) {
 		return ErrStorageFull
 	}
-	tx, err := db.conn.Begin()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*statementTimeout)
+	defer cancel()
+	tx, err := db.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
@@ -194,7 +222,7 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 
 	// Insert email
 	var emailID string
-	err = tx.QueryRow(`
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO emails (
 			message_id, subject, from_address, to_address, domain, domain_rev, raw_headers,
 			body_plain, body_html, raw_message, size_bytes,
@@ -225,13 +253,13 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 	log.Printf("Stored email %s with ID %s", sanitizeForLog(email.MessageID), emailID)
 
 	// Find address for recipient (must already exist)
-	addressID, addressType, err := db.getAddress(tx, email.ToAddr)
+	addressID, addressType, err := db.getAddress(ctx, tx, email.ToAddr)
 	if err != nil {
 		return fmt.Errorf("failed to get address: %w", err)
 	}
 
 	// Link email to address
-	_, err = tx.Exec(`
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO email_recipients (email_id, address_id)
 		VALUES ($1, $2)
 	`, emailID, addressID)
@@ -241,7 +269,7 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 
 	// Store attachments
 	for _, att := range attachments {
-		_, err = tx.Exec(`
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO attachments (email_id, filename, content_type, size_bytes, data)
 			VALUES ($1, $2, $3, $4, $5)
 		`, emailID, sanitizeText(att.Filename, 255), sanitizeText(att.ContentType, 127),
@@ -278,7 +306,7 @@ func (db *DB) StoreEmail(email *EmailData, attachments []AttachmentData) error {
 }
 
 // getAddress gets existing address by email (does not create)
-func (db *DB) getAddress(tx *sql.Tx, email string) (string, string, error) {
+func (db *DB) getAddress(ctx context.Context, tx *sql.Tx, email string) (string, string, error) {
 	// Normalize email to lowercase for case-insensitive matching
 	normalizedEmail := strings.ToLower(email)
 
@@ -287,13 +315,15 @@ func (db *DB) getAddress(tx *sql.Tx, email string) (string, string, error) {
 	var addressID, addressType string
 	// Same expiry rule as AddressExists: never store into an address that is
 	// already expired (the cleanup loop is about to delete it).
-	err := tx.QueryRow(`
+	err := tx.QueryRowContext(ctx, `
 		SELECT id, address_type FROM addresses
 		WHERE email = $1 AND (expires_at IS NULL OR expires_at > NOW())
 	`, normalizedEmail).Scan(&addressID, &addressType)
 
 	if err == sql.ErrNoRows {
-		return "", "", fmt.Errorf("address does not exist: %s", normalizedEmail)
+		// Expired or deleted since RCPT. Wrapped, so the session sees ErrMailboxGone
+		// and does not have the sender retry for days.
+		return "", "", fmt.Errorf("%w: %s", ErrMailboxGone, normalizedEmail)
 	}
 
 	if err != nil {
@@ -313,7 +343,9 @@ func (db *DB) AddressExists(email string) (bool, error) {
 	// deletes them on the next pass, so accepting mail for one delivers into a
 	// row that is about to vanish. Permanent mailboxes (expires_at IS NULL)
 	// never expire.
-	err := db.conn.QueryRow(`
+	ctx, cancel := timed()
+	defer cancel()
+	err := db.conn.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM addresses
 			WHERE email = $1 AND (expires_at IS NULL OR expires_at > NOW())
@@ -381,7 +413,9 @@ func (db *DB) flushStatsLocked() {
 }
 
 func (db *DB) writeStats(day string, deltas map[string]int64) error {
-	_, err := db.conn.Exec(`
+	ctx, cancel := timed()
+	defer cancel()
+	_, err := db.conn.ExecContext(ctx, `
 		INSERT INTO stats_daily
 			(day, emails_received, permanent_emails_received, bytes_received, emails_purged)
 		VALUES ($1, $2, $3, $4, $5)
@@ -413,7 +447,9 @@ func (db *DB) EnforceEmailLimit(addressID string) error {
 	// Only this mailbox's recipient links are dropped, and only messages left
 	// without any recipient afterwards: deleting the shared emails row would
 	// also delete the copy another mailbox received.
-	result, err := db.conn.Exec(`
+	ctx, cancel := timed()
+	defer cancel()
+	result, err := db.conn.ExecContext(ctx, `
 		WITH removed AS (
 			DELETE FROM email_recipients
 			WHERE id IN (

@@ -22,6 +22,7 @@ export const en = {
     auto: "Auto",
     searchEmails: "Search emails...",
     clearSearch: "Clear Search",
+    retry: "Retry",
     noEmailsYet: "No emails yet",
     autoRefreshingEvery: "Auto-refreshing every {sec}s",
     noSubject: "(No Subject)",
@@ -298,7 +299,9 @@ export const en = {
     mbCapUnlimited: "No limit configured",
     mbRetentionTitle: "Email retention",
     mbRetentionDays: "{n} days",
+    mbRetentionOff: "No limit (emails are kept)",
     mbRunRetention: "Run cleanup now",
+    mbRetentionConfirm: "Run the retention cleanup now? Emails past the retention period in permanent mailboxes are deleted for good.",
     mbRetentionRan: "Retention cleanup removed {n} email(s).",
     mbCreateTitle: "Create a permanent address",
     mbCreateDesc: "The access token is shown once - hand it to the owner, it is the only way to read this mailbox.",
@@ -415,6 +418,7 @@ export const en = {
     shortCleanupBtn: "Clean up now",
     shortCleanupHint: "Removes expired mailboxes with their mail and trims mail above the storage cap.",
     shortCleanupNotice: "Removed {n} expired mailbox(es), trimmed {m} email(s) above the cap.",
+    shortCleanupConfirm: "Clean up the short-domain module now? Expired mailboxes and, over the storage limit, the oldest emails are deleted for good.",
     shortAddTitle: "Add a domain",
     shortAddPlaceholder: "example.com",
     shortAdding: "Adding...",
@@ -462,6 +466,7 @@ export const en = {
     shortSelected: "{n} selected",
     shortBatchDelete: "Delete selected",
     shortBatchDeleteConfirm: "Delete {n} domains? Their mailboxes and mail are deleted too.",
+    shortBatchDisableConfirm: "Disable the {n} selected domain(s)? Their addresses stop being handed out for new mailboxes.",
     shortBatchDone: "{n} domain(s) updated.",
     shortLookupTitle: "Find a mailbox",
     shortLookupDesc: "See whether a given address was created here and what it received.",
@@ -738,6 +743,7 @@ export const en = {
     cleanupFailed: "Cleanup failed. Please try again.",
     cleanupConfirm: "Run expired-address cleanup now? All expired addresses and their emails will be deleted.",
     autoCleanupRetention: "Permanent mailboxes: emails older than {d} days are deleted automatically",
+    autoCleanupRetentionOff: "Permanent mailboxes: emails are kept, none is deleted by age",
     retentionDeletedEmails: "Emails deleted by retention: {n}",
     autoCleanupTitle: "Automatic cleanup",
     autoCleanupMail: "Mail data: expired addresses (every {h}h) and the oldest emails exceeding the storage cap ({m} MB)",
@@ -946,6 +952,12 @@ export const en = {
   maintenance: {
     title: "Service under maintenance",
     notice: "Service is under maintenance. Please try again later.",
+  },
+  // Shown with a mail's HTML, wherever a mail is read.
+  mailView: {
+    remoteBlocked: "Images from other servers are not shown: loading them would tell the sender that this mail was opened.",
+    showImages: "Show images",
+    imageBlocked: "Image not loaded",
   },
 }
 

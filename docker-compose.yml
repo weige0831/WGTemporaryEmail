@@ -125,6 +125,12 @@ services:
     container_name: tempmail_mx
     environment:
       CONFIG_PATH: /config/config.yaml
+      # PROXY protocol in front of port 25 ("1"/"v1" or "v2"): only when the
+      # port forwarder sends the header too (frp: transport.proxyProtocolVersion).
+      # The MX then sees each client's own address, in its logs and in
+      # server.max_connections_per_ip. A forwarder that does not send the
+      # header has every connection closed.
+      PROXY_PROTOCOL: ${PROXY_PROTOCOL:-}
     volumes:
       - ./config.yaml:/config/config.yaml:ro
       - ./certs:/config/certs:ro  # Maps host ./certs/ to container /config/certs/
@@ -170,6 +176,14 @@ services:
       # Public hosts keep the per-IP nginx buckets. A deployment behind a
       # port mapper (all clients share the ingress IP) sets this to false.
       EDGE_LIMITS_ENABLED: ${EDGE_LIMITS_ENABLED:-true}
+      # PROXY protocol in front of 80/443 ("1"/"v1" or "v2"), for a port
+      # forwarder that sends the header (frp: transport.proxyProtocolVersion).
+      # The per-IP edge buckets then count each client by its own address,
+      # and EDGE_LIMITS_ENABLED can go back to true.
+      PROXY_PROTOCOL: ${PROXY_PROTOCOL:-}
+      # Let a mail load images from other servers when it is shown. Off by
+      # default: a remote image tells the sender that the mail was opened.
+      REMOTE_IMAGES: ${REMOTE_IMAGES:-false}
     ports:
       - "${WEB_PORT:-80}:80"
       - "443:443"

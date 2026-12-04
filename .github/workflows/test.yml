@@ -6,16 +6,22 @@ on:
   pull_request:
     branches: [main, develop]
 
+# Reading the repository is all these jobs need.
+permissions:
+  contents: read
+
 jobs:
   test-api:
     name: Test Python API
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
@@ -42,12 +48,15 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
-
-      - name: Set up Go
-        uses: actions/setup-go@v4
+      - uses: actions/checkout@v4
         with:
-          go-version: '1.24'
+          persist-credentials: false
+
+      # The version mx/go.mod asks for; an older one cannot build the module.
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
 
       - name: Install dependencies
         working-directory: ./mx
@@ -62,10 +71,12 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Set up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
           python-version: '3.11'
 
@@ -78,15 +89,28 @@ jobs:
         working-directory: ./api
         run: ruff check app/
 
+      - name: Check the web sources
+        # No dependencies: both read the sources as text.
+        working-directory: ./web
+        run: |
+          python scripts/check_i18n.py
+          python scripts/check_redaction.py
+
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v5
         with:
-          go-version: '1.24'
+          go-version: '1.26'
 
       - name: Lint Go code
         working-directory: ./mx
         run: |
-          go fmt ./...
+          # `go fmt` rewrites and says nothing: a check has to fail instead.
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "not in gofmt format:"
+            echo "$unformatted"
+            exit 1
+          fi
           go vet ./...
 
   docker-build:
@@ -94,7 +118,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build API Docker image
         run: docker build -t tempmail-api:test ./api

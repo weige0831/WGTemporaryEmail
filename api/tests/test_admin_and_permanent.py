@@ -272,6 +272,17 @@ class TestSharedMessageDeletion:
 # setup wizard
 # --------------------------------------------------------------------------
 
+def _setup_section_of_the_file(**section):
+    """Rewrite the setup section of the test config file (it may hold a key,
+    or say the wizard is done: the endpoint decides on the file, not on a
+    worker's copy of the settings)."""
+    with io.open(settings.CONFIG_PATH, encoding="utf-8") as f:
+        data = yaml.safe_load(f)
+    data["setup"] = section
+    with io.open(settings.CONFIG_PATH, "w", encoding="utf-8", newline="\n") as f:
+        yaml.safe_dump(data, f, sort_keys=False)
+
+
 class TestSetupWizard:
     def test_status_exposes_retention_days(self, client, config_file):
         res = client.get("/api/v1/setup/status")
@@ -281,6 +292,7 @@ class TestSetupWizard:
         assert data["initialized"] is True
 
     def test_complete_requires_setup_key_when_uninitialized(self, client, monkeypatch, config_file):
+        _setup_section_of_the_file(key="expected-key")
         monkeypatch.setattr(settings, "SETUP_INITIALIZED", False)
         monkeypatch.setattr(settings, "SETUP_KEY", "expected-key")
 
@@ -299,6 +311,9 @@ class TestSetupWizard:
             },
         )
         assert res.status_code == 403
+        # Neither attempt left a mark.
+        with io.open(settings.CONFIG_PATH, encoding="utf-8") as f:
+            assert yaml.safe_load(f)["setup"] == {"key": "expected-key"}
 
     def test_complete_is_forbidden_once_initialized(self, client, config_file):
         res = client.post(
@@ -308,12 +323,37 @@ class TestSetupWizard:
         assert res.status_code == 403
         assert "already been completed" in res.text
 
+    def test_the_key_of_a_completed_setup_cannot_be_replayed_by_a_stale_worker(
+        self, client, monkeypatch, config_file
+    ):
+        """A worker that has not reloaded yet still believes the wizard is
+        open and still holds the key. The file says otherwise, and the file
+        decides: a replay must not write the configuration a second time and
+        replace the admin token the operator was just shown."""
+        _setup_section_of_the_file(initialized=True)
+        monkeypatch.setattr(settings, "SETUP_INITIALIZED", False)
+        monkeypatch.setattr(settings, "SETUP_KEY", "the-old-key")
+        before = io.open(settings.CONFIG_PATH, encoding="utf-8").read()
+
+        res = client.post(
+            "/api/v1/setup/complete",
+            json={
+                "domains": ["taken.example.com"],
+                "hostname": "mx.taken.example.com",
+                "setup_key": "the-old-key",
+                "admin_token": "an-attacker-chosen-token",
+            },
+        )
+        assert res.status_code == 403 and "already been completed" in res.text
+        assert io.open(settings.CONFIG_PATH, encoding="utf-8").read() == before
+
     def test_complete_drops_the_one_time_key(
         self, client, monkeypatch, tmp_path, config_file
     ):
         """The key is only needed for the wizard, so it must not stay in config.yaml."""
         from app import runtime_config
 
+        _setup_section_of_the_file(key="expected-key")
         monkeypatch.setattr(runtime_config, "WEB_CONFIG_PATH", str(tmp_path / "web-config.env"))
         monkeypatch.setattr(settings, "SETUP_INITIALIZED", False)
         monkeypatch.setattr(settings, "SETUP_KEY", "expected-key")

@@ -11,6 +11,14 @@ _DOMAIN_RE = re.compile(
     r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$'
 )
 
+# What the admin token may consist of: printable ASCII without the space, the
+# quotes and the backslash, the characters an HTTP header carries unchanged.
+# The token is sent in the Authorization header, and a browser refuses
+# anything outside Latin-1, so another character would store a token that can
+# never be presented. Shared with the config patch validation.
+ADMIN_TOKEN_RE = re.compile(r'^[\x21\x23-\x5b\x5d-\x7e]{16,128}$')
+ADMIN_TOKEN_RULE = '只能是 16-128 个可见 ASCII 字符（不含空格、引号和反斜杠）'
+
 
 def _normalize_domain_entry(value: str) -> str:
     """Accept "example.com" and the wildcard form "*.example.com".
@@ -85,6 +93,8 @@ class SetupCompleteRequest(BaseModel):
                 raise ValueError('管理令牌至少 16 个字符')
             if len(v) > 128:
                 raise ValueError('管理令牌不能超过 128 个字符')
+            if not ADMIN_TOKEN_RE.match(v):
+                raise ValueError('管理令牌' + ADMIN_TOKEN_RULE)
             if is_placeholder(v):
                 raise ValueError('管理令牌不能使用示例占位符')
         return v

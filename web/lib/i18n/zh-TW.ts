@@ -14,6 +14,7 @@ export const zhTW: Partial<Dict> = {
     auto: "自動",
     searchEmails: "搜尋郵件...",
     clearSearch: "清除搜尋",
+    retry: "重試",
     noEmailsYet: "尚無郵件",
     autoRefreshingEvery: "每 {sec} 秒自動重新整理",
     noSubject: "（無主旨）",
@@ -157,5 +158,10 @@ export const zhTW: Partial<Dict> = {
     failedLogin: "權杖無效或信箱不存在",
     usernameTaken: "該使用者名稱已被使用",
     needUsername: "請輸入使用者名稱",
+  },
+  mailView: {
+    remoteBlocked: "未顯示來自其他伺服器的圖片：載入圖片會讓寄件者知道這封郵件已被開啟。",
+    showImages: "顯示圖片",
+    imageBlocked: "圖片未載入",
   },
 }

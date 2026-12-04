@@ -21,7 +21,7 @@ import {
   type AdminPermanentStats,
   type AdminPermanentCreated,
 } from "@/lib/admin-api"
-import { copyToClipboard } from "@/lib/utils"
+import { copyToClipboard, formatBytes } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 
 const PER_PAGE = 20
@@ -71,7 +71,10 @@ export default function AdminMailboxes() {
     adminApi
       .listDomains(false)
       .then((d) => {
-        const names = (d.domains || []).map((x) => x.domain)
+        // A wildcard ("*.example.com") is not an address a mailbox can be
+        // created on: the sub-domain has to be chosen, which this form
+        // does not do.
+        const names = (d.domains || []).map((x) => x.domain).filter((name) => !name.startsWith("*."))
         setDomains(names)
         if (names.length) setDomain((prev) => prev || names[0])
       })
@@ -100,6 +103,8 @@ export default function AdminMailboxes() {
       setCreated(res)
       setUsername("")
       fetchStats()
+      // The list starts over at the first page; the buttons must say so.
+      setPage(1)
       fetchList(1, search)
     } catch (e) {
       if (e instanceof ApiError) setError(e.message)
@@ -137,6 +142,7 @@ export default function AdminMailboxes() {
   }
 
   const handleRunRetention = async () => {
+    if (!confirm(t("admin.mbRetentionConfirm"))) return
     setError("")
     setNotice("")
     try {
@@ -198,7 +204,7 @@ export default function AdminMailboxes() {
           <CardHeader className="pb-2">
             <CardDescription>{t("admin.mbStorage")}</CardDescription>
             <CardTitle className="text-2xl">
-              {stats ? `${(stats.size_bytes / 1024).toFixed(1)} KB` : "-"}
+              {stats ? formatBytes(stats.size_bytes) : "-"}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
@@ -210,7 +216,12 @@ export default function AdminMailboxes() {
             <CardDescription>{t("admin.mbRetentionTitle")}</CardDescription>
             <CardTitle className="text-2xl flex items-center gap-1">
               <Clock className="h-4 w-4 text-muted-foreground" />
-              {stats ? t("admin.mbRetentionDays", { n: stats.retention_days }) : "-"}
+              {/* 0 is a setting (keep everything), not a number of days. */}
+              {stats
+                ? stats.retention_days > 0
+                  ? t("admin.mbRetentionDays", { n: stats.retention_days })
+                  : t("admin.mbRetentionOff")
+                : "-"}
             </CardTitle>
           </CardHeader>
           <CardContent>
@@ -348,7 +359,7 @@ export default function AdminMailboxes() {
                       {m.unread_count > 0 ? <Badge variant="default">{m.unread_count}</Badge> : "0"}
                     </td>
                     <td className="p-3 whitespace-nowrap text-muted-foreground">
-                      {m.size_bytes > 1024 ? `${(m.size_bytes / 1024).toFixed(1)} KB` : `${m.size_bytes} B`}
+                      {formatBytes(m.size_bytes)}
                     </td>
                     <td className="p-3 whitespace-nowrap text-muted-foreground">{formatDate(m.created_at)}</td>
                     <td className="p-3 whitespace-nowrap text-muted-foreground">

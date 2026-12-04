@@ -21,5 +21,12 @@ COPY maintenance.html /usr/share/nginx/html/maintenance.html
 COPY locations.conf /etc/nginx/locations.conf
 COPY entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
+# What entrypoint.sh reads at start (compose passes them through):
+#   EDGE_LIMITS_ENABLED  per-IP nginx buckets
+#   PROXY_PROTOCOL       the port forwarder sends the PROXY header
+#   REMOTE_IMAGES        a mail may load images from other servers
+ENV EDGE_LIMITS_ENABLED=true \
+    PROXY_PROTOCOL="" \
+    REMOTE_IMAGES=false
 EXPOSE 80 443
 ENTRYPOINT ["/bin/sh", "/entrypoint.sh"]

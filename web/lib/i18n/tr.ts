@@ -14,6 +14,7 @@ export const tr: Partial<Dict> = {
     auto: "Otomatik",
     searchEmails: "E-postaları ara...",
     clearSearch: "Aramayı temizle",
+    retry: "Yeniden dene",
     noEmailsYet: "Henüz e-posta yok",
     autoRefreshingEvery: "Her {sec} saniyede bir otomatik yenileme",
     noSubject: "(Konu yok)",
@@ -157,5 +158,10 @@ export const tr: Partial<Dict> = {
     failedLogin: "Anahtar geçersiz veya posta kutusu yok",
     usernameTaken: "Bu kullanıcı adı zaten alınmış",
     needUsername: "Bir kullanıcı adı girin",
+  },
+  mailView: {
+    remoteBlocked: "Diğer sunuculardaki görseller gösterilmiyor: yüklenmeleri, gönderene bu e-postanın açıldığını bildirir.",
+    showImages: "Görselleri göster",
+    imageBlocked: "Görsel yüklenmedi",
   },
 }

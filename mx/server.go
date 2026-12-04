@@ -1,26 +1,36 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"log"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/emersion/go-smtp"
 	"golang.org/x/net/netutil"
 )
 
+// maxSMTPLine is the longest line of input the server takes, commands and
+// message lines alike. The library's own limit is 2000 bytes, the standard's
+// 998 characters plus a margin: mail that is merely long-lined - a signature
+// not folded, an attachment sent as one unwrapped base64 line, minified
+// HTML - had its connection dropped over it, and the sender retried until it
+// gave up. Memory for a line is bounded by this, per connection.
+const maxSMTPLine = 256 << 10
+
 // Backend implements SMTP server backend
 type Backend struct {
 	cfg       *Config
-	db        *DB
+	db        SessionDB
 	validator *Validator
 	domains   *DomainSet
 }
 
 // NewBackend creates a new SMTP backend
-func NewBackend(cfg *Config, db *DB, validator *Validator) *Backend {
+func NewBackend(cfg *Config, db SessionDB, validator *Validator) *Backend {
 	return &Backend{
 		cfg:       cfg,
 		db:        db,
@@ -48,9 +58,61 @@ func (bkd *Backend) NewSession(c *smtp.Conn) (smtp.Session, error) {
 		tlsInfo = fmt.Sprintf(" [TLS %s]", tlsVersionString(state.Version))
 	}
 
-	log.Printf("[%s] New connection from: %s%s", remoteAddr, sanitizeForLog(hostname), tlsInfo)
+	log.Printf("[%s] New connection from: %s%s", sanitizeForLog(remoteAddr), sanitizeForLog(hostname), tlsInfo)
 
-	return NewSession(remoteAddr, hostname, cfg, bkd.db, bkd.validator, cfg.GetDomainSet()), nil
+	// Per address, when the operator set a limit: one host must not be able
+	// to take every connection the server has. Behind a port forwarder that
+	// does not pass the client address on, every client has the same one, so
+	// this is off unless set.
+	var release func()
+	if limit := cfg.GetMaxConnectionsPerIP(); limit > 0 {
+		key := connectionKey(remoteAddr)
+		if !takeAddressConnection(key, limit) {
+			log.Printf("[%s] REJECTED: too many connections from %s", sanitizeForLog(remoteAddr), key)
+			return nil, smtpError(421, [3]int{4, 7, 0}, "too many connections from your address")
+		}
+		release = func() { releaseAddressConnection(key) }
+	}
+
+	session := NewSession(remoteAddr, hostname, cfg, bkd.db, bkd.validator, cfg.GetDomainSet())
+	session.release = release
+	return session, nil
+}
+
+// connectionKey is what connections are counted by: the address, an IPv6
+// one by its /64 (see limitKey).
+func connectionKey(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return remoteAddr
+	}
+	return limitKey(host)
+}
+
+var (
+	addressConnectionsMu sync.Mutex
+	addressConnections   = map[string]int{}
+)
+
+// takeAddressConnection counts one more connection of key, and says whether
+// limit allows it.
+func takeAddressConnection(key string, limit int) bool {
+	addressConnectionsMu.Lock()
+	defer addressConnectionsMu.Unlock()
+	if addressConnections[key] >= limit {
+		return false
+	}
+	addressConnections[key]++
+	return true
+}
+
+// releaseAddressConnection gives a connection of key back.
+func releaseAddressConnection(key string) {
+	addressConnectionsMu.Lock()
+	defer addressConnectionsMu.Unlock()
+	if addressConnections[key]--; addressConnections[key] <= 0 {
+		delete(addressConnections, key)
+	}
 }
 
 // SMTPServer wraps the SMTP server
@@ -86,6 +148,7 @@ func NewSMTPServer(cfg *Config, db *DB) (*SMTPServer, error) {
 	s.WriteTimeout = 30 * time.Second
 	s.MaxMessageBytes = cfg.GetMaxMessageSize()
 	s.MaxRecipients = 50 // Reasonable limit for tempmail
+	s.MaxLineLength = maxSMTPLine
 	s.AllowInsecureAuth = false
 	// go-smtp v0.25 removed the AuthDisabled switch: AUTH is only advertised
 	// when the session implements an auth mechanism. Session.AuthPlain returns
@@ -106,13 +169,20 @@ func NewSMTPServer(cfg *Config, db *DB) (*SMTPServer, error) {
 		log.Printf("⚠ TLS/STARTTLS disabled - connections will be unencrypted")
 	}
 
+	perIP := "no limit"
+	if n := cfg.GetMaxConnectionsPerIP(); n > 0 {
+		perIP = fmt.Sprintf("%d at once", n)
+	}
+
 	log.Printf("SMTP MX Server configured:")
 	log.Printf("  Listen address: %s", s.Addr)
 	log.Printf("  Server domain: %s", s.Domain)
 	log.Printf("  Max message size: %d MB", cfg.Server.MaxMsgSizeMB)
+	log.Printf("  Max line length: %d KB", maxSMTPLine/1024)
 	log.Printf("  Max recipients: %d", s.MaxRecipients)
 	log.Printf("  Message rate limit: %s", describeLimit(cfg.GetMaxMessagesPerHourIP(), "per hour per source IP"))
 	log.Printf("  Max MIME parts: %s", describeLimit(cfg.GetMaxMIMEParts(), "per message"))
+	log.Printf("  Connections per IP: %s", perIP)
 	log.Printf("  Concurrent DATA: %d messages up to %d KB, %d larger", maxConcurrentDataParses, largeMessageBytes/1024, maxConcurrentLargeData)
 	log.Printf("  Accepted domains: %v", cfg.Domains)
 
@@ -137,10 +207,59 @@ func (s *SMTPServer) Start() error {
 	if err != nil {
 		return fmt.Errorf("SMTP listen error: %w", err)
 	}
+	if proxyProtocol() {
+		log.Printf("PROXY protocol: the client address is read from the start of every connection")
+		// Under the cap: a connection without a header is closed by its
+		// first read and ends at once.
+		listener = &proxyListener{Listener: listener, idle: s.server.ReadTimeout}
+	}
+	// Outermost, so that every byte read, the PROXY header included, moves
+	// the deadline.
+	listener = &progressListener{Listener: listener, idle: s.server.ReadTimeout}
 	if err := s.server.Serve(netutil.LimitListener(listener, limit)); err != nil {
 		return fmt.Errorf("SMTP server error: %w", err)
 	}
 	return nil
+}
+
+// progressListener gives every connection the idle time for its next bytes,
+// whatever the library reads through it. The library sets the read deadline
+// when it reads a command, and for DATA that was the whole message's time: a
+// message on a slow line was cut off midway, and the sender retried until it
+// gave up. Here the deadline follows the bytes instead. A sender that keeps
+// sending is never cut off; one that stops is, after the idle time.
+//
+// It has to be the connection and not the reader the session is handed: the
+// library's data reader only returns from a read once the caller's buffer is
+// full, so a reader wrapped around it reports progress in buffers, not bytes.
+type progressListener struct {
+	net.Listener
+	idle time.Duration
+}
+
+func (l *progressListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &progressConn{Conn: c, idle: l.idle}, nil
+}
+
+type progressConn struct {
+	net.Conn
+	idle time.Duration
+}
+
+func (c *progressConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if n > 0 {
+		// A deadline that cannot be set ends the read: the connection is in
+		// no state to go on.
+		if derr := c.Conn.SetReadDeadline(time.Now().Add(c.idle)); derr != nil {
+			return n, derr
+		}
+	}
+	return n, err
 }
 
 // ReloadTLS re-evaluates STARTTLS support after a config hot-reload.
@@ -157,7 +276,15 @@ func (s *SMTPServer) ReloadTLS(cfg *Config) {
 	}
 }
 
-// Close shuts down the SMTP server
+// Shutdown stops taking connections and gives the ones in flight until ctx
+// ends to finish what they are doing. A message half received when the time
+// is up is not lost for good: its sender does not get an acknowledgement,
+// and sends it again.
+func (s *SMTPServer) Shutdown(ctx context.Context) error {
+	return s.server.Shutdown(ctx)
+}
+
+// Close shuts down the SMTP server, connections included
 func (s *SMTPServer) Close() error {
 	log.Println("Shutting down SMTP server...")
 	return s.server.Close()

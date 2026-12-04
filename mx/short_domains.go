@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
@@ -119,8 +120,10 @@ func (db *DB) RefreshShortDomain(domain string) bool {
 
 // shortDomainReady is whether the database holds the domain as ready.
 func (db *DB) shortDomainReady(domain string) (bool, error) {
+	ctx, cancel := timed()
+	defer cancel()
 	var ready bool
-	err := db.conn.QueryRow(`
+	err := db.conn.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1 FROM short_domains WHERE domain = $1 AND enabled AND mx_ok
 		)
@@ -155,7 +158,12 @@ func (db *DB) WatchShortDomains() {
 // loadShortDomains rebuilds the set. It is stored only after every row was
 // read, so a half-read table can never shrink the live set.
 func (db *DB) loadShortDomains() (int, error) {
-	rows, err := db.conn.Query(`SELECT domain FROM short_domains WHERE enabled AND mx_ok`)
+	// The read has the time of several statements: half a million names
+	// take a while to hand over, and a poller cut off part-way would keep
+	// retrying for good.
+	ctx, cancel := context.WithTimeout(context.Background(), 4*statementTimeout)
+	defer cancel()
+	rows, err := db.conn.QueryContext(ctx, `SELECT domain FROM short_domains WHERE enabled AND mx_ok`)
 	if err != nil {
 		return 0, fmt.Errorf("query short_domains: %w", err)
 	}
@@ -196,8 +204,10 @@ func normalizeShortDomain(domain string) string {
 func (db *DB) ShortAddressExists(email string) (bool, error) {
 	normalizedEmail := strings.ToLower(email)
 
+	ctx, cancel := timed()
+	defer cancel()
 	var exists bool
-	err := db.conn.QueryRow(`
+	err := db.conn.QueryRowContext(ctx, `
 		SELECT EXISTS(
 			SELECT 1
 			FROM short_addresses a
@@ -221,7 +231,9 @@ func (db *DB) ShortAddressExists(email string) (bool, error) {
 // dashboard totals both kinds of mailbox - but not toward the global storage
 // cap: the module enforces a cap of its own.
 func (db *DB) StoreShortEmail(email *EmailData, attachments []AttachmentData) error {
-	tx, err := db.conn.Begin()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*statementTimeout)
+	defer cancel()
+	tx, err := db.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
 	}
@@ -230,12 +242,13 @@ func (db *DB) StoreShortEmail(email *EmailData, attachments []AttachmentData) er
 	// The mailbox must still exist: RCPT accepted it earlier in the session,
 	// but it may have expired or its domain been removed since.
 	var addressID string
-	err = tx.QueryRow(`
+	err = tx.QueryRowContext(ctx, `
 		SELECT id FROM short_addresses
 		WHERE email = $1 AND expires_at > NOW()
 	`, strings.ToLower(email.ToAddr)).Scan(&addressID)
 	if err == sql.ErrNoRows {
-		return fmt.Errorf("short address does not exist: %s", sanitizeForLog(email.ToAddr))
+		// Expired or deleted since RCPT: permanent for this mailbox.
+		return fmt.Errorf("%w: short address %s", ErrMailboxGone, sanitizeForLog(email.ToAddr))
 	}
 	if err != nil {
 		return fmt.Errorf("failed to get short address: %w", err)
@@ -243,7 +256,7 @@ func (db *DB) StoreShortEmail(email *EmailData, attachments []AttachmentData) er
 
 	// Insert email
 	var emailID string
-	err = tx.QueryRow(`
+	err = tx.QueryRowContext(ctx, `
 		INSERT INTO short_emails (
 			address_id, message_id, subject, from_address, to_address, raw_headers,
 			body_plain, body_html, raw_message, size_bytes,
@@ -267,7 +280,7 @@ func (db *DB) StoreShortEmail(email *EmailData, attachments []AttachmentData) er
 
 	// Store attachments
 	for _, att := range attachments {
-		_, err = tx.Exec(`
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO short_attachments (email_id, filename, content_type, size_bytes, data)
 			VALUES ($1, $2, $3, $4, $5)
 		`, emailID, sanitizeText(att.Filename, 255), sanitizeText(att.ContentType, 127),
@@ -304,7 +317,9 @@ func (db *DB) enforceShortEmailLimit(addressID string) error {
 		maxEmails = cfg.Tempmail.MaxEmailsPerAddress
 	}
 
-	result, err := db.conn.Exec(`
+	ctx, cancel := timed()
+	defer cancel()
+	result, err := db.conn.ExecContext(ctx, `
 		DELETE FROM short_emails
 		WHERE id IN (
 			SELECT id FROM short_emails

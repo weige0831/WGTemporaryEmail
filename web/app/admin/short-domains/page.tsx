@@ -437,6 +437,9 @@ export default function AdminShortDomains() {
     const ids = [...selected]
     if (ids.length === 0) return
     if (action === "delete" && !confirm(t("admin.shortBatchDeleteConfirm", { n: ids.length }))) return
+    // Stopping the selected domains is a change the queue acts on at once:
+    // nothing is handed out from them until they are switched on again.
+    if (action === "disable" && !confirm(t("admin.shortBatchDisableConfirm", { n: ids.length }))) return
     setBatchBusy(true)
     setError("")
     setNotice("")
@@ -458,6 +461,7 @@ export default function AdminShortDomains() {
   }
 
   const handleCleanup = async () => {
+    if (!confirm(t("admin.shortCleanupConfirm"))) return
     setError("")
     setNotice("")
     try {

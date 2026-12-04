@@ -13,6 +13,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { EmailHtmlFrame } from "@/components/email-html"
 import {
   adminApi,
   ApiError,
@@ -21,7 +22,6 @@ import {
   formatDateTime,
   formatBytesZh,
 } from "@/lib/admin-api"
-import { sanitizeHtml } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 
 const PER_PAGE = 20
@@ -252,12 +252,9 @@ export default function AdminEmails() {
                   {detail.body_plain}
                 </pre>
               ) : detail.body_html ? (
-                <iframe
-                  srcDoc={sanitizeHtml(detail.body_html)}
+                <EmailHtmlFrame
+                  html={detail.body_html}
                   className="w-full min-h-[300px] border bg-white dark:bg-gray-900 rounded-md"
-                  sandbox=""
-                  referrerPolicy="no-referrer"
-                  title="Email content"
                 />
               ) : (
                 <p className="text-muted-foreground italic">{t("admin.noContent")}</p>

@@ -84,9 +84,29 @@ class Config:
         Used both at startup and by reload_settings() for hot reload: the
         attributes are updated in place because other modules bind the
         instance via `from app.config import settings`.
+
+        All or nothing. The values are assigned first and the credential
+        policy reads them off the instance last, so when it raises the
+        previous values are put back. Without that, a hand-edited file that
+        brings back the example admin token left that public token in memory
+        for good, because the config watcher only logs the rejected reload.
         """
+        previous = dict(self.__dict__)
+        try:
+            self._assign(config)
+        except Exception:
+            self.__dict__.clear()
+            self.__dict__.update(previous)
+            raise
+
+    def _assign(self, config: dict) -> None:
         # Domains
-        self.DOMAINS: List[str] = config.get('domains', [])
+        domains = config.get('domains', [])
+        # A single name where the list should be, or anything but names, is a
+        # file that cannot be meant; it is refused like a placeholder token.
+        if not isinstance(domains, list) or not all(isinstance(d, str) for d in domains):
+            raise ValueError('domains must be a list of domain names')
+        self.DOMAINS: List[str] = domains
         # Subset of DOMAINS that may not receive new addresses. Disabling a
         # domain only stops creation: existing (unexpired) addresses keep
         # working and the MX keeps accepting their mail, which is what makes a
@@ -100,15 +120,15 @@ class Config:
         self.PRIVATE_DOMAINS: List[str] = [d for d in private if d in self.DOMAINS]
 
         # Admin
-        admin_config = config.get('admin', {})
+        admin_config = (config.get('admin') or {})
         self.ADMIN_TOKEN: str = admin_config.get('token', '')
 
         # First-run setup wizard flag
-        setup_config = config.get('setup', {})
+        setup_config = (config.get('setup') or {})
         self.SETUP_INITIALIZED: bool = setup_config.get('initialized', False)
 
         # Database
-        db_config = config.get('database', {})
+        db_config = (config.get('database') or {})
         self.DATABASE_URL: str = db_config.get('url', '')
         self.DB_POOL_SIZE: int = db_config.get('pool_size', 10)
         self.DB_MAX_OVERFLOW: int = db_config.get('max_overflow', 20)
@@ -132,7 +152,7 @@ class Config:
             self.STATS_CACHE_SECONDS = 30.0
 
         # Server
-        server_config = config.get('server', {})
+        server_config = (config.get('server') or {})
         self.API_HOST: str = server_config.get('api_host', '127.0.0.1')
         self.API_PORT: int = server_config.get('api_port', 8000)
         self.MX_PORT: int = server_config.get('mx_port', 25)
@@ -141,7 +161,7 @@ class Config:
         self.DOCS_ENABLED: bool = server_config.get('docs_enabled', False)
 
         # Tempmail settings
-        tempmail_config = config.get('tempmail', {})
+        tempmail_config = (config.get('tempmail') or {})
         self.ADDRESS_LIFETIME_HOURS: int = tempmail_config.get('address_lifetime_hours', 24)
         self.MAX_EMAILS_PER_ADDRESS: int = tempmail_config.get('max_emails_per_address', 100)
         self.CLEANUP_INTERVAL_HOURS: int = tempmail_config.get('cleanup_interval_hours', 1)
@@ -159,27 +179,27 @@ class Config:
         ])
 
         # Validation
-        validation_config = config.get('validation', {})
+        validation_config = (config.get('validation') or {})
         self.CHECK_DKIM: bool = validation_config.get('check_dkim', True)
         self.CHECK_SPF: bool = validation_config.get('check_spf', True)
         self.CHECK_DMARC: bool = validation_config.get('check_dmarc', True)
         self.STORE_VALIDATION_RESULTS: bool = validation_config.get('store_results', True)
 
         # TLS
-        tls_config = config.get('tls', {})
+        tls_config = (config.get('tls') or {})
         self.TLS_ENABLED: bool = tls_config.get('enabled', False)
         self.TLS_CERT_FILE: str = tls_config.get('cert_file', '/config/certs/cert.pem')
         self.TLS_KEY_FILE: str = tls_config.get('key_file', '/config/certs/key.pem')
 
         # Web panel access domain (used for the panel HTTPS certificate)
-        web_config = config.get('web', {})
+        web_config = (config.get('web') or {})
         self.WEB_HOSTNAME: str = web_config.get('hostname', '')
         self.WEB_ALLOW_IP_ACCESS: bool = web_config.get('allow_ip_access', True)
 
         # Global API key: accepted as a Bearer token or X-API-Key on every
         # admin endpoint (full panel access) and on the mailbox-creation
         # endpoints. Scoped project tokens never get admin access.
-        integration_config = config.get('integration', {})
+        integration_config = (config.get('integration') or {})
         self.INTEGRATION_API_KEY: str = integration_config.get('api_key', '')
         # Master switch for programmatic mailbox creation. The public web
         # endpoints (anonymous, no API key) remain available when this is off;
@@ -196,7 +216,7 @@ class Config:
         # Short-domain temp mail module. Independent of the temp/permanent
         # mailbox settings above: its domains live in the database and every
         # knob of the module is in this one section.
-        short_config = config.get('shortmail', {})
+        short_config = (config.get('shortmail') or {})
         # Mailbox lifetime in hours; an expired mailbox goes with its mail.
         self.SHORT_LIFETIME_HOURS: int = short_config.get('address_lifetime_hours', 12)
         # Minutes between two automatic MX checks of the same domain.
@@ -208,7 +228,10 @@ class Config:
         # How many mailboxes may be created on one domain per natural minute.
         self.SHORT_TAKES_PER_MINUTE: int = short_config.get('takes_per_domain_per_minute', 2)
         # Per-IP requests per minute on the module's own endpoints (0 = off).
-        self.SHORT_CREATE_PER_MINUTE: int = short_config.get('create_per_minute', 0)
+        # On by default: the queue hands the pool out in order, so a script
+        # that creates without a limit walks through every domain of the pool
+        # and uses up the take quota meant for everyone.
+        self.SHORT_CREATE_PER_MINUTE: int = short_config.get('create_per_minute', 20)
         self.SHORT_READ_PER_MINUTE: int = short_config.get('read_per_minute', 300)
         # Total size of the module's mail in MB (0 = unlimited); the oldest
         # mail is trimmed first. Deliberately not part of max_storage_mb, so
@@ -224,17 +247,17 @@ class Config:
         # Maintenance mode: pages and the API tell visitors the service is
         # down; the admin API, health checks and the MX stay in service
         # (app/maintenance.py).
-        self.MAINTENANCE_ENABLED: bool = (config.get('maintenance', {}) or {}).get('enabled', False) is True
+        self.MAINTENANCE_ENABLED: bool = (config.get('maintenance') or {}).get('enabled', False) is True
 
         # Logging
-        logging_config = config.get('logging', {})
+        logging_config = (config.get('logging') or {})
         self.LOG_LEVEL: str = logging_config.get('level', 'info')
         self.LOG_FORMAT: str = logging_config.get('format', 'json')
 
         # CORS - safe by default: no cross-origin access unless the operator
         # opts in. A wildcard combined with credentials is never produced
         # (browsers reject that pair, and it would expose the API to any site).
-        cors_config = config.get('cors', {})
+        cors_config = (config.get('cors') or {})
         self.CORS_ALLOW_ORIGINS: List[str] = cors_config.get('allow_origins', [])
         self.CORS_ALLOW_CREDENTIALS: bool = cors_config.get('allow_credentials', False)
         self.CORS_ALLOW_METHODS: List[str] = cors_config.get('allow_methods', ['*'])
@@ -252,11 +275,11 @@ class Config:
         # them without a restart. Creation limits are deliberately roomy: they
         # are per IP, and several people can share one (office NAT, mobile
         # carrier), while abuse is already bounded by the mailbox/address caps.
-        rl = config.get('rate_limits', {})
+        rl = (config.get('rate_limits') or {})
         self.RL_ADDRESS_CREATE: int = rl.get('address_create_per_minute', 50)
         self.RL_PERMANENT_CREATE: int = rl.get('permanent_create_per_minute', 20)
         # 0 = no API-side limit: the API key is the credential and the nginx
-        # `api_create` edge bucket (300 r/min per IP) remains the backstop.
+        # `api_create` edge bucket (1200 r/min per IP) remains the backstop.
         self.RL_API_CREATE: int = rl.get('api_create_per_minute', 0)
         self.RL_SETUP: int = rl.get('setup_per_minute', 5)
         self.RL_ADMIN: int = rl.get('admin_per_minute', 120)
@@ -265,7 +288,7 @@ class Config:
         # Global CPU-aware admission control. It is layered on top of the
         # per-IP limits above: below start_cpu_percent it adds nothing, then
         # enters light/medium/strict stages at start, start+5 and start+10.
-        adaptive_config = config.get('adaptive', {})
+        adaptive_config = (config.get('adaptive') or {})
         self.ADAPTIVE_ENABLED: bool = adaptive_config.get('enabled', True) is not False
         try:
             self.ADAPTIVE_START_CPU: int = int(adaptive_config.get('start_cpu_percent', 80))

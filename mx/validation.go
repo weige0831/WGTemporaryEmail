@@ -106,6 +106,16 @@ func lookupTXTBounded(domain string) ([]string, error) {
 	return lookupTXTCached(domain)
 }
 
+// forLog makes a value the sender controls safe for the log: a MAIL FROM
+// domain, a DKIM d= tag, a DNS record or an error quoting any of them can
+// carry line breaks and escape sequences.
+func forLog(value any) string {
+	if err, ok := value.(error); ok {
+		return sanitizeForLog(err.Error())
+	}
+	return sanitizeForLog(fmt.Sprint(value))
+}
+
 // Validator handles email validation (DKIM, SPF, DMARC)
 type Validator struct {
 	cfg *Config
@@ -165,7 +175,7 @@ func (v *Validator) validateDKIM(rawMessage []byte) bool {
 		if errors.Is(err, dkim.ErrTooManySignatures) {
 			log.Printf("DKIM: too many signatures (limit %d) - treating as unverified", maxDKIMVerifications)
 		} else {
-			log.Printf("DKIM: No signatures found - %v", err)
+			log.Printf("DKIM: No signatures found - %s", forLog(err))
 		}
 		return false
 	}
@@ -178,10 +188,10 @@ func (v *Validator) validateDKIM(rawMessage []byte) bool {
 	// Check if at least one signature is valid
 	for i, verification := range verifications {
 		if verification.Err == nil {
-			log.Printf("DKIM: Signature %d VALID (domain=%s)", i+1, verification.Domain)
+			log.Printf("DKIM: Signature %d VALID (domain=%s)", i+1, forLog(verification.Domain))
 			return true
 		} else {
-			log.Printf("DKIM: Signature %d INVALID - %v", i+1, verification.Err)
+			log.Printf("DKIM: Signature %d INVALID - %s", i+1, forLog(verification.Err))
 		}
 	}
 
@@ -199,14 +209,14 @@ func (v *Validator) validateSPF(clientIP, heloName, from string) string {
 	// Parse client IP
 	ip := net.ParseIP(clientIP)
 	if ip == nil {
-		log.Printf("SPF: Invalid client IP: %s", clientIP)
+		log.Printf("SPF: Invalid client IP: %s", forLog(clientIP))
 		return "none"
 	}
 
 	// Look up SPF record
 	spfRecord, err := lookupSPFRecord(domain)
 	if err != nil {
-		log.Printf("SPF: No record found for %s - %v", domain, err)
+		log.Printf("SPF: No record found for %s - %s", forLog(domain), forLog(err))
 		return "none"
 	}
 
@@ -214,7 +224,7 @@ func (v *Validator) validateSPF(clientIP, heloName, from string) string {
 	// For tempmail, we just check if the IP is authorized
 	// We don't do full SPF evaluation since it's complex
 	result := evaluateBasicSPF(ip, spfRecord, domain)
-	log.Printf("SPF: %s (domain=%s, ip=%s)", result, domain, clientIP)
+	log.Printf("SPF: %s (domain=%s, ip=%s)", result, forLog(domain), forLog(clientIP))
 
 	return result
 }
@@ -228,7 +238,7 @@ func (v *Validator) validateDMARC(domain string, spfResult string, dkimValid *bo
 	// Look up DMARC policy
 	dmarcRecord, err := lookupDMARCRecord(domain)
 	if err != nil {
-		log.Printf("DMARC: No policy found for %s", domain)
+		log.Printf("DMARC: No policy found for %s", forLog(domain))
 		return "none"
 	}
 
@@ -244,7 +254,7 @@ func (v *Validator) validateDMARC(domain string, spfResult string, dkimValid *bo
 		result = "fail"
 	}
 
-	log.Printf("DMARC: %s (policy=%s, spf=%s, dkim=%v)", result, dmarcRecord, spfResult, dkimPass)
+	log.Printf("DMARC: %s (policy=%s, spf=%s, dkim=%v)", result, forLog(dmarcRecord), spfResult, dkimPass)
 	return result
 }
 
@@ -324,7 +334,7 @@ func lookupDMARCRecord(domain string) (string, error) {
 		// Find DMARC record (starts with "v=DMARC1")
 		for _, record := range txtRecords {
 			if strings.HasPrefix(record, "v=DMARC1") {
-				log.Printf("DMARC: Found policy for %s", domain)
+				log.Printf("DMARC: Found policy for %s", forLog(domain))
 				return record, nil
 			}
 		}
@@ -334,14 +344,14 @@ func lookupDMARCRecord(domain string) (string, error) {
 	// Try organizational domain if this is a subdomain
 	orgDomain := getOrganizationalDomain(domain)
 	if orgDomain != "" && orgDomain != domain {
-		log.Printf("DMARC: No policy for %s, checking organizational domain %s", domain, orgDomain)
+		log.Printf("DMARC: No policy for %s, checking organizational domain %s", forLog(domain), forLog(orgDomain))
 
 		orgDmarcDomain := "_dmarc." + orgDomain
 		txtRecords, err := lookupTXTCached(orgDmarcDomain)
 		if err == nil {
 			for _, record := range txtRecords {
 				if strings.HasPrefix(record, "v=DMARC1") {
-					log.Printf("DMARC: Found organizational domain policy for %s", orgDomain)
+					log.Printf("DMARC: Found organizational domain policy for %s", forLog(orgDomain))
 					return record, nil
 				}
 			}

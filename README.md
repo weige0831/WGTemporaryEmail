@@ -108,6 +108,14 @@ Admin panel → Feature Toggles → **Allow accessing the user panel via IP / ot
 - ON (default): any host can reach the user panel
 - OFF: non-official domains and IPs are redirected to the official panel domain; `/admin`, `/api/*`, `/docs` and the ACME challenge stay reachable from any address so you can never lock yourself out
 
+### Behind a port forwarder (NAT, frp)
+
+When ports 25, 80 and 443 reach the server through a port forwarder, every connection comes from the forwarder's address: the logs name one sender for all mail, and limits per IP (`max_messages_per_hour_per_ip`, `max_connections_per_ip`, the nginx buckets) count everyone as one client. If the forwarder can send the **PROXY protocol** header (frp: `transport.proxyProtocolVersion = "v1"`), set `PROXY_PROTOCOL=1` in `.env` and the `mx` and `web` containers take each client's own address from it. Set it only together with the forwarder: a connection without the header is closed. `server.max_connections_per_ip` (default 0 = off) is meant for exactly this case.
+
+### Images in a mail
+
+A mail is shown with its images from other servers left out, because loading one tells the sender that the mail was opened. The reader can show them for a single mail ("Show images" above it). To load them for every mail instead, set `REMOTE_IMAGES=true` in `.env` for the `web` container.
+
 ### Log & disk cleanup
 
 - Mail data: expired addresses are removed automatically, and total storage is capped at `max_storage_mb` (1 GB by default) - oldest emails are cleaned first

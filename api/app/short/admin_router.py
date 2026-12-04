@@ -55,7 +55,7 @@ def short_stats(db: Session = Depends(get_db)):
 
 @router.get('/domains', response_model=ShortDomainListResponse)
 def list_short_domains(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None, description="Part of the domain name"),
     status: Optional[str] = Query(None, description="ready | pending | mx_failed | disabled"),
@@ -132,7 +132,7 @@ def run_short_cleanup(db: Session = Depends(get_db)):
 
 @router.get('/addresses', response_model=ShortMailboxListResponse)
 def list_short_mailboxes(
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=100000),
     per_page: int = Query(20, ge=1, le=100),
     search: Optional[str] = Query(None, description="Part of the address or domain"),
     db: Session = Depends(get_db),

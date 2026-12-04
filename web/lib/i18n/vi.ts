@@ -14,6 +14,7 @@ export const vi: Partial<Dict> = {
     auto: "Tự động",
     searchEmails: "Tìm kiếm email...",
     clearSearch: "Xóa tìm kiếm",
+    retry: "Thử lại",
     noEmailsYet: "Chưa có email nào",
     autoRefreshingEvery: "Tự động làm mới mỗi {sec} giây",
     noSubject: "(Không có chủ đề)",
@@ -157,5 +158,10 @@ export const vi: Partial<Dict> = {
     failedLogin: "Token không hợp lệ hoặc hộp thư không tồn tại",
     usernameTaken: "Tên người dùng này đã được dùng",
     needUsername: "Nhập tên người dùng",
+  },
+  mailView: {
+    remoteBlocked: "Không hiển thị hình ảnh từ máy chủ khác: tải chúng lên sẽ cho người gửi biết thư này đã được mở.",
+    showImages: "Hiện hình ảnh",
+    imageBlocked: "Ảnh chưa được tải",
   },
 }

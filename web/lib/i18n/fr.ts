@@ -14,6 +14,7 @@ export const fr: Partial<Dict> = {
     auto: "Auto",
     searchEmails: "Rechercher des e-mails...",
     clearSearch: "Effacer la recherche",
+    retry: "Réessayer",
     noEmailsYet: "Pas encore d'e-mails",
     autoRefreshingEvery: "Actualisation automatique toutes les {sec}s",
     noSubject: "(Sans objet)",
@@ -157,5 +158,10 @@ export const fr: Partial<Dict> = {
     failedLogin: "Jeton invalide ou boîte inexistante",
     usernameTaken: "Ce nom d'utilisateur est déjà pris",
     needUsername: "Saisissez un nom d'utilisateur",
+  },
+  mailView: {
+    remoteBlocked: "Les images hébergées sur d'autres serveurs ne s'affichent pas : les charger indiquerait à l'expéditeur que ce message a été ouvert.",
+    showImages: "Afficher les images",
+    imageBlocked: "Image non chargée",
   },
 }

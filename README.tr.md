@@ -109,6 +109,14 @@ Yönetim paneli → Özellik Anahtarları → **Kullanıcı paneline IP / diğer
 - AÇIK (varsayılan): kullanıcı paneline her adresten erişilebilir
 - KAPALI: resmî olmayan alan adları ve IP'lerden erişim resmî panel alan adına yönlendirilir; `/admin`, `/api/*`, `/docs` ve ACME doğrulama yolu her adresten erişilebilir kalır, böylece asla dışarıda kilitli kalmazsınız
 
+### Bir bağlantı noktası yönlendiricisinin (NAT, frp) arkasında
+
+25, 80 ve 443 bağlantı noktaları bir yönlendirici üzerinden sunucuya ulaştığında, tüm bağlantılar yönlendiricinin adresinden geliyormuş gibi görünür: günlüklerde tüm postalar için tek bir gönderen vardır ve IP başına sınırlar (`max_messages_per_hour_per_ip`, `max_connections_per_ip`, nginx kovaları) herkesi tek bir istemci olarak sayar. Yönlendirici **PROXY protocol** başlığını gönderebiliyorsa (frp: `transport.proxyProtocolVersion = "v1"`), `.env` içinde `PROXY_PROTOCOL=1` ayarlayın; `mx` ve `web` kapları her istemcinin gerçek adresini bu başlıktan alır. Bunu yalnızca yönlendiricide de etkinleştirirken açın: başlık olmadan gelen bağlantı kapatılır. `server.max_connections_per_ip` (varsayılan 0 = kapalı) tam olarak bu durum için vardır.
+
+### Postadaki görseller
+
+Bir posta gösterilirken diğer sunuculardaki görseller yüklenmez; çünkü bir görselin yüklenmesi gönderene postanın açıldığını bildirir. Okuyucu bunları tek bir posta için gösterebilir (postanın üstündeki "Görselleri göster"). Tüm postalarda baştan yüklenmeleri için `web` kabına `.env` içinde `REMOTE_IMAGES=true` ayarlayın.
+
 ### Günlük ve disk otomatik temizliği
 
 - Posta verileri: süresi dolan adresler otomatik silinir, toplam `max_storage_mb` (varsayılan 1GB) ile sınırlanır - en eskiden başlanır

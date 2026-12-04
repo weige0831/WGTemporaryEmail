@@ -8,9 +8,10 @@ import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { EmailHtmlFrame } from "@/components/email-html"
 import { DomainBanner } from "@/components/domain-banner"
 import { api, type EmailSummary, type EmailDetail, type AddressResponse } from "@/lib/api"
-import { formatRelativeTime, formatBytes, copyToClipboard, sanitizeHtml } from "@/lib/utils"
+import { formatRelativeTime, formatBytes, copyToClipboard } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 import Link from "next/link"
 import { SiteHeader } from "@/components/site-header"
@@ -52,6 +53,8 @@ export default function Home() {
   const [showNewEmailDialog, setShowNewEmailDialog] = useState(false)
   const [webHostname, setWebHostname] = useState("")
   const [notice, setNotice] = useState<string | null>(null)
+  // The last load of the list failed: said on the page, not only in the console.
+  const [loadFailed, setLoadFailed] = useState(false)
 
   const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
 
@@ -238,13 +241,16 @@ export default function Home() {
     }
   }
 
-  const fetchEmails = async (token: string, silent = false, since?: string) => {
+  // `search` is a parameter so "clear search" can refetch with an empty term
+  // in the same click, before the state update has re-rendered (as the other
+  // inbox pages do).
+  const fetchEmails = async (token: string, silent = false, since?: string, search = searchQuery) => {
     if (!silent) setLoading(true)
     try {
-      const incremental = !searchQuery && Boolean(since)
+      const incremental = !search && Boolean(since)
       const data = await api.listEmails(token, {
         per_page: 50,
-        search: searchQuery || undefined,
+        search: search || undefined,
         since: incremental ? since : undefined,
       })
       if (incremental) {
@@ -258,8 +264,11 @@ export default function Home() {
       )
       latestReceivedRef.current = newest
       setLastRefresh(new Date())
+      setLoadFailed(false)
     } catch (error: any) {
       console.error("Failed to fetch emails", error)
+      // Said on the page: an inbox that cannot be read must not look empty.
+      setLoadFailed(true)
       // 404 既可能是地址真的没了，也可能是代理/后端瞬间异常。先用 /info
       // 确认一次：只有服务器明确表示这个令牌不存在时才轮换，否则保留当前
       // 地址（避免因为一次误报丢掉已收到的邮件）。
@@ -446,7 +455,10 @@ export default function Home() {
                       <Button
                         variant="ghost"
                         size="sm"
-                        onClick={() => setSearchQuery("")}
+                        onClick={() => {
+                          setSearchQuery("")
+                          if (address) fetchEmails(address.token, false, undefined, "")
+                        }}
                         className="text-xs sm:text-sm"
                       >
                         {t("home.clearSearch")}
@@ -456,7 +468,25 @@ export default function Home() {
                 </CardHeader>
                 <CardContent className="p-0">
                   <div className="divide-y max-h-[400px] sm:max-h-[600px] overflow-y-auto">
+                    {loadFailed && (
+                      <div
+                        role="alert"
+                        className="flex flex-wrap items-center gap-2 px-4 py-3 text-xs sm:text-sm text-destructive"
+                      >
+                        <span className="flex-1">{t("home.failedToLoad")}</span>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => fetchEmails(address.token)}
+                        >
+                          {t("home.retry")}
+                        </Button>
+                      </div>
+                    )}
                     {emails.length === 0 ? (
+                      // With nothing loaded and the load failed, the notice
+                      // above says it; "no emails" would say the opposite.
+                      loadFailed ? null : (
                       <div className="p-6 sm:p-8 text-center text-muted-foreground">
                         <Mail className="h-10 w-10 sm:h-12 sm:w-12 mx-auto mb-3 sm:mb-4 opacity-20" />
                         <p className="text-sm sm:text-base">{t("home.noEmailsYet")}</p>
@@ -464,6 +494,7 @@ export default function Home() {
                           {autoRefresh && t("home.autoRefreshingEvery", { sec: AUTO_REFRESH_INTERVAL / 1000 })}
                         </p>
                       </div>
+                      )
                     ) : (
                       emails.map((email) => (
                         <div
@@ -622,12 +653,9 @@ export default function Home() {
                       {/* Email Body */}
                       <div className="border-t pt-3 sm:pt-4">
                         {viewMode === "html" && selectedEmail.body_html ? (
-                          <iframe
-                            srcDoc={sanitizeHtml(selectedEmail.body_html)}
+                          <EmailHtmlFrame
+                            html={selectedEmail.body_html}
                             className="w-full min-h-[400px] border-0 bg-white dark:bg-gray-900"
-                            sandbox=""
-                            referrerPolicy="no-referrer"
-                            title="Email content"
                           />
                         ) : selectedEmail.body_plain ? (
                           <pre className="whitespace-pre-wrap text-xs sm:text-sm font-mono bg-muted p-3 sm:p-4 rounded-md overflow-x-auto">

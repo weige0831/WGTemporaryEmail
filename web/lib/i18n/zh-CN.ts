@@ -14,6 +14,7 @@ export const zhCN: Partial<Dict> = {
     auto: "自动",
     searchEmails: "搜索邮件...",
     clearSearch: "清除搜索",
+    retry: "重试",
     noEmailsYet: "暂无邮件",
     autoRefreshingEvery: "每 {sec} 秒自动刷新",
     noSubject: "（无主题）",
@@ -157,5 +158,10 @@ export const zhCN: Partial<Dict> = {
     failedLogin: "令牌无效或邮箱不存在",
     usernameTaken: "该用户名已被占用",
     needUsername: "请输入用户名",
+  },
+  mailView: {
+    remoteBlocked: "未显示来自其他服务器的图片：加载图片会让发件人知道这封邮件已被打开。",
+    showImages: "显示图片",
+    imageBlocked: "图片未加载",
   },
 }

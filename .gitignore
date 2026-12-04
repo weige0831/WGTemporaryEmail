@@ -57,3 +57,25 @@ htmlcov/
 /release/*.sha256
 # Deployment identifiers used by release/build.py - local only, never tracked
 /release/sensitive.txt
+
+# Backups and dumps made next to the project: a database dump holds every
+# mailbox, and a copy of a config holds every credential.
+*.bak
+*.bak.*
+*.orig
+*.dump
+*.sql.gz
+*.sql.zst
+backups/
+
+# Private keys outside certs/ (a renewal output, a copy made for a moment).
+# The bundled placeholder under web/ has its own rule there.
+*.key
+*.p12
+*.pfx
+
+# Editors and assistants keep their local state out of the repository.
+.idea/
+.vscode/
+.zcode/
+.claude/

@@ -866,14 +866,40 @@ class TestNarrowedCreation:
         two = [self._create(client, suffix="home64.de") for _ in range(2)]
         assert [r.json()["domain"] for r in two] == ["c.home64.de"] * 2
         assert self._create(client, suffix="home64.de").status_code == 429
-        # Read like a suffix of the categories, and it need not be one of them.
+        # Read like a suffix of the categories, case and blanks aside.
         assert self._create(client, suffix=" IPV64.NET ").json()["domain"] == "a.ipv64.net"
-        outside = self._create(client, suffix="example")
-        assert outside.json()["domain"] == "plain.example" and outside.json()["category"] is None
-        # A whole name is the ending of itself: that one domain, within its quota.
+        # A value that is not a suffix of the list is taken for a whole domain
+        # name: that one domain, within its quota.
         one = [self._create(client, suffix="b.ipv64.net") for _ in range(3)]
         assert [r.status_code for r in one] == [200, 200, 429]
         assert {r.json().get("domain") for r in one[:2]} == {"b.ipv64.net"}
+        whole = self._create(client, suffix="plain.example")
+        assert whole.json()["domain"] == "plain.example" and whole.json()["category"] is None
+        # A mere ending outside the list names nothing: no domain is called
+        # "example", and the pool is not searched for one.
+        ending = self._create(client, suffix="example")
+        assert ending.status_code == 503 and ending.json()["detail"]["code"] == "pool_empty"
+        assert ending.json()["detail"]["listed"] is False
+        assert 'named "example"' in ending.json()["detail"]["message"]
+
+    def test_no_suffix_costs_a_scan_of_the_pool(self):
+        """A suffix of the list compares the stored suffix; anything else the
+        stored name. Neither is a match on the ending of every name, which
+        would read the whole pool for whoever asks."""
+        from sqlalchemy.dialects import postgresql
+
+        from app.short import categories
+
+        cats = categories.categories()
+        compile_ = lambda condition: str(condition.compile(dialect=postgresql.dialect()))  # noqa: E731
+        for listed in [suffix for item in cats for suffix in item["suffixes"]]:
+            sql = compile_(categories.creation_filter(None, listed, cats=cats)[0][0])
+            assert "LIKE" not in sql.upper() and "suffix = " in sql, sql
+        for other in ("example", "b.ipv64.net", "zz9", "nothing.test"):
+            conditions, key, scope = categories.creation_filter(None, other, cats=cats)
+            sql = compile_(conditions[0])
+            assert "LIKE" not in sql.upper() and "domain = " in sql, sql
+            assert scope == {"suffix": other, "listed": False} and key == "suffix:" + other
 
     def test_what_does_not_exist_or_cannot_be_asked_for_is_a_422(self, client, db_session):
         self._pool(db_session)
@@ -907,8 +933,12 @@ class TestNarrowedCreation:
         res = self._create(client, category="dnshe")
         assert res.status_code == 503 and res.json()["detail"]["code"] == "pool_empty"
         assert 'in the category "dnshe"' in res.json()["detail"]["message"]
+        res = self._create(client, suffix="de5.net")
+        assert res.status_code == 503 and 'ending with "de5.net"' in res.json()["detail"]["message"]
+        assert res.json()["detail"]["suffix"] == "de5.net" and "category" not in res.json()["detail"]
+        # A value outside the list is a whole domain name, and there is none so called.
         res = self._create(client, suffix="nothing.test")
-        assert res.status_code == 503 and 'ending with "nothing.test"' in res.json()["detail"]["message"]
+        assert res.status_code == 503 and 'named "nothing.test"' in res.json()["detail"]["message"]
         assert res.json()["detail"]["suffix"] == "nothing.test" and "category" not in res.json()["detail"]
         # That says nothing about the rest of the pool.
         assert self._create(client).status_code == 200
