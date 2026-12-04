@@ -250,10 +250,17 @@ func TestTheWalkNeverFindsLessThanTheParserOnRandomMail(t *testing.T) {
 }
 
 func TestTheWalkStopsAtTheLimits(t *testing.T) {
+	// A refusal comes back with what the walk counted up to it, one past the
+	// limit where it stopped, and with the limit: the log line of a refused
+	// message says how far past the cap it went.
 	t.Run("depth", func(t *testing.T) {
 		checked, err := checkMIME([]byte(nested(maxMIMEDepth+1, false)), 0)
 		if !errors.Is(err, errMIMEDepth) {
 			t.Fatalf("depth %d must be refused, got %v (%d parts, depth %d)", maxMIMEDepth+1, err, checked.parts, checked.depth)
+		}
+		if checked.depth != maxMIMEDepth+1 || checked.ceiling != maxMIMEPartsWhenUnlimited {
+			t.Errorf("with the refusal: depth %d, ceiling %d; want depth %d and the ceiling of an unlimited setting",
+				checked.depth, checked.ceiling, maxMIMEDepth+1)
 		}
 		if _, err := checkMIME([]byte(nested(maxMIMEDepth, false)), 0); err != nil {
 			t.Fatalf("depth %d must pass: %v", maxMIMEDepth, err)
@@ -263,6 +270,9 @@ func TestTheWalkStopsAtTheLimits(t *testing.T) {
 		checked, err := checkMIME([]byte(withParts(101)), 100)
 		if !errors.Is(err, errTooManyMIMEParts) {
 			t.Fatalf("101 parts with a limit of 100 must be refused, got %v (%d parts)", err, checked.parts)
+		}
+		if checked.parts != 101 || checked.ceiling != 100 {
+			t.Errorf("with the refusal: %d parts, ceiling %d; want 101 parts and the limit of 100", checked.parts, checked.ceiling)
 		}
 		if _, err := checkMIME([]byte(withParts(100)), 100); err != nil {
 			t.Fatalf("100 parts with a limit of 100 must pass: %v", err)

@@ -410,7 +410,10 @@ func (s *Session) Data(r io.Reader) error {
 	checked, err := checkMIME(rawMessage, limit)
 	switch {
 	case errors.Is(err, errTooManyMIMEParts), errors.Is(err, errMIMEDepth), errors.Is(err, errMIMEBoundary):
-		log.Printf("[%s] REJECTED: %v (%d parts, depth %d)", s.remoteAddr, err, checked.parts, checked.depth)
+		// What the walk counted up to the refusal goes in the line: it says
+		// where the message went past the cap.
+		log.Printf("[%s] REJECTED: %v (%d parts, depth %d; the limits are %d parts, depth %d)",
+			s.remoteAddr, err, checked.parts, checked.depth, checked.ceiling, maxMIMEDepth)
 		return smtpError(552, [3]int{5, 3, 4}, "message structure is too complex")
 	case errors.Is(err, errMIMEUncertain):
 		// Boundaries the walk cannot tell apart from the parser's reading of

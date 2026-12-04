@@ -86,7 +86,7 @@ func checkMIME(raw []byte, partLimit int) (mimeChecked, error) {
 		// is then what its own, unbounded, cleaning would have produced.
 		cleaned := mimeWalker{raw: raw, limit: partLimit, out: new(bytes.Buffer)}
 		if err := cleaned.walk(); err != nil {
-			return mimeChecked{}, err
+			return cleaned.foundSoFar(), err
 		}
 		// Unless the copy reads apart from the message: a boundary brought
 		// together by the replacement would have the parser find another
@@ -94,13 +94,21 @@ func checkMIME(raw []byte, partLimit int) (mimeChecked, error) {
 		copied := cleaned.out.Bytes()
 		again := mimeWalker{raw: copied, limit: partLimit}
 		if err := again.walk(); err != nil || again.structure != w.structure {
-			return mimeChecked{}, errMIMEUncertain
+			return again.foundSoFar(), errMIMEUncertain
 		}
 		return mimeChecked{parts: again.found.parts, depth: again.found.depth, ceiling: partLimit, raw: copied}, nil
 	default:
-		return mimeChecked{}, err
+		// What was counted comes back with the refusal: the log line of a
+		// refused message says where it went past the cap.
+		return w.foundSoFar(), err
 	}
 	return mimeChecked{parts: w.found.parts, depth: w.found.depth, ceiling: partLimit, raw: raw}, nil
+}
+
+// foundSoFar is what a walk counted before it stopped, with the limit it was
+// held to.
+func (w *mimeWalker) foundSoFar() mimeChecked {
+	return mimeChecked{parts: w.found.parts, depth: w.found.depth, ceiling: w.limit}
 }
 
 type mimeWalker struct {
