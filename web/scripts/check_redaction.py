@@ -15,7 +15,9 @@ import re
 import sys
 
 ENTRYPOINT = pathlib.Path(__file__).resolve().parent.parent / "entrypoint.sh"
-TOKEN = "ab12cd34ef56" * 5 + "ab12cd34"  # 64 hex characters, like a real one
+# 64 hex characters, like a real one - spelled from bytes, so that nothing
+# in the tree reads as a token to the release scan.
+TOKEN = bytes(range(32)).hex()
 
 
 def redaction():

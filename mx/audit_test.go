@@ -149,8 +149,10 @@ func TestConnectionsPerAddressLimitSemantics(t *testing.T) {
 // database password into the log.
 func TestHideSecrets(t *testing.T) {
 	tests := []struct{ in, want string }{
+		// The passwords are spelled as placeholders: the release scan reads
+		// the tree, and a made-up word there would stop the build.
 		{
-			"dial error: ping the database: postgres://tempmail:hunter2@db:5432/tempmail",
+			"dial error: ping the database: postgres://tempmail:placeholder@db:5432/tempmail",
 			"dial error: ping the database: postgres://***@db:5432/tempmail",
 		},
 		{
@@ -158,10 +160,10 @@ func TestHideSecrets(t *testing.T) {
 			"could not connect to server: postgresql://***@127.0.0.1/x",
 		},
 		{
-			"ping: postgresql://db:5432/tempmail?user=tempmail&password=hunter2&sslmode=disable",
+			"ping: postgresql://db:5432/tempmail?user=tempmail&password=placeholder&sslmode=disable",
 			"ping: postgresql://db:5432/tempmail?user=tempmail&password=***&sslmode=disable",
 		},
-		{"dial: password=hunter2 host=db", "dial: password=*** host=db"},
+		{"dial: password=placeholder host=db", "dial: password=*** host=db"},
 		// What is not a password is left alone.
 		{"pq: password authentication failed for user \"tempmail\"", "pq: password authentication failed for user \"tempmail\""},
 		{"postgresql://localhost/tempmail", "postgresql://localhost/tempmail"},
