@@ -4,6 +4,78 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.1] - 2026-12-05
+
+Fixes of what 1.7.0 got wrong in the layout. Two were seen on the live site;
+the rest came out of going through every page in headless Edge and Chrome at
+window widths from 360 to 3840 pixels, heights down to 330, and in all
+sixteen languages.
+
+### Fixed
+
+- **The language menu was covered.** It was laid out inside the header, and
+  the reading pane of the inbox stood over it: from lg on the pane is an item
+  of the grid, and `z-index` counts for a grid item even when it is not
+  positioned - so the 40 it carries on a phone put it above the header and
+  its menus. The menu is now carried to `<body>` and put on the screen by the
+  place of its button. It hangs from the edge of the button, turns over when
+  there is more room above, stays inside the screen, and takes no more height
+  than there is - it scrolls inside that - while on a phone it leaves the bar
+  at the bottom of the screen free. Tab goes on from the button, as it would
+  have without the menu.
+- **The list of mails could not be scrolled where it was.** The list was
+  never shorter than the mails in it. On a desktop the window, and with it
+  the page, grew with every mail instead of the list scrolling inside the
+  window; on a phone the list was cut at 62vh and the mails past that could
+  not be reached. Each side of the window is now kept out of the window's own
+  size from lg on, and the list takes the height of its box and scrolls
+  inside it. (The pane keeps no `z-index` there either, so it no longer
+  stands over the header when the page is short.)
+- **A row of the list wider than the list.** A row is a grid of one column,
+  for the way it folds when a mail is deleted; left to size itself, the
+  column was never narrower than what was in the row. A sender or a subject
+  that does not break made the row wider than the list, on every screen: the
+  time was pushed out of the row, the subject was cut off without an
+  ellipsis, and the list had a scrollbar along its bottom. The column's
+  least width is nothing now, and a long subject ends with an ellipsis.
+- **A narrow column on a wide screen.** The page was pinned at 72rem: on a
+  3440-pixel-wide screen it stood as a column a third of the width. The app -
+  the header, the inbox, the footer - now takes the width of the screen with
+  3rem off each side, up to 160rem. The list is wider the wider the screen is
+  (up to 22rem, 25rem, 27rem and 30rem from lg, 1536px, 1920px and 2560px on);
+  a mail is read in a column of at most 72rem in the middle of the reading
+  pane; the API reference keeps to a column of 96rem; text pages are as they
+  were.
+- **The reading pane in Arabic.** The shift that keeps the pane off the
+  screen under lg came after the open state and after the screen size, so in
+  a language that reads from the right the pane stayed off the screen when a
+  mail was opened on a phone, and was moved out of the window on a desktop.
+  The shift is now set by one rule of the stylesheet, with a variable for the
+  direction.
+- **The header from 768 to 1023 pixels.** There was not the room for the tabs
+  together with the rest, even in Chinese: the labels were broken into a word
+  a line, and in Arabic the theme switch was off the screen. The bar at the
+  bottom of the screen with the three mailboxes now stays up to lg, and the
+  header has the tabs from lg on. The three other pages are in its "more"
+  menu under xl and the name of the language shows from 2xl on: in Russian,
+  German and Japanese there was not the room for them under that. Nothing
+  spills from the header now in any of the sixteen languages from 360 to
+  1920 pixels.
+- **An address cut short on a phone.** A long address ended with an ellipsis
+  on the short and on the permanent mailbox page. It goes on to a second
+  line now - after its `@` or one of the dots of its domain, with the two
+  lines about as long.
+- **Admin panel: the list of mails.** The columns of the sender and of the
+  recipient may take 18rem instead of 200px, so that an address is not cut
+  short while the table has the room.
+
+### Unchanged
+
+- No request, no decision and no refusal changed, and none of the security
+  properties (mail sandbox, HTML sanitizing, blocked remote images, CSP, nginx
+  configuration, access-log redaction). The changes are in `web/`, apart from
+  the version.
+
 ## [1.7.0] - 2026-12-05
 
 The web panel is rebuilt. What a visitor does with it is what it was - every

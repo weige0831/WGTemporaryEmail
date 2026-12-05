@@ -52,9 +52,11 @@ export function SiteHeader() {
           <Brand />
         </Link>
 
-        {/* The mailboxes. On a phone there is no room here: they are the bar
-            at the bottom of the screen (MobileTabBar). */}
-        <SlidingTabs activeIndex={activeIndex} className="mx-auto hidden md:inline-flex">
+        {/* The mailboxes. Under lg there is no room here - not for them
+            together with the rest, whatever the language (at md they were
+            broken into a word a line): up to there they are the bar at the
+            bottom of the screen (MobileTabBar). */}
+        <SlidingTabs activeIndex={activeIndex} className="mx-auto hidden lg:inline-flex">
           {PRIMARY_LINKS.map(({ href, label, icon: Icon }) => (
             <Link
               key={href}
@@ -72,15 +74,20 @@ export function SiteHeader() {
           ))}
         </SlidingTabs>
 
-        <nav aria-label={t("common.siteLinks")} className="ms-auto flex items-center gap-0.5 md:gap-1">
-          <div className="hidden items-center md:flex">
+        {/* The three pages are in the "more" menu under xl: on a phone and a
+            tablet in the bar at the bottom of the screen, from lg in the
+            button at the end of this row. In a language whose words are long
+            (Russian, German, Japanese) there was not the room for them here
+            under 1280, nor for the name of the language (LanguageSwitcher). */}
+        <nav aria-label={t("common.siteLinks")} className="ms-auto flex items-center gap-0.5 lg:gap-1">
+          <div className="hidden items-center xl:flex">
             {SECONDARY_LINKS.map(({ href, label }) => (
               <Link
                 key={href}
                 href={href}
                 aria-current={href === current ? "page" : undefined}
                 className={cn(
-                  "rounded-md px-3 py-1.5 text-sm transition-colors duration-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                  "whitespace-nowrap rounded-md px-3 py-1.5 text-sm transition-colors duration-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   href === current ? "font-medium text-foreground" : "text-muted-foreground",
                 )}
               >
@@ -90,7 +97,7 @@ export function SiteHeader() {
           </div>
           <LanguageSwitcher />
           <ThemeToggle />
-          <MoreMenuButton onClick={() => setMoreOpen(true)} className="md:hidden" />
+          <MoreMenuButton onClick={() => setMoreOpen(true)} className="xl:hidden" />
         </nav>
       </div>
 

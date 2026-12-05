@@ -5,11 +5,12 @@ import { Toaster as Sonner, type ToasterProps } from "sonner"
 import { useMediaQuery } from "@/hooks/use-media-query"
 
 // Loaded on its own, with sonner, the first time a message is sent (see
-// lib/notify.ts and ToasterHost). Bottom right on a desktop, centred above
-// the tab bar on a phone, in the colours of the active theme.
+// lib/notify.ts and ToasterHost). Bottom right from lg on, centred above
+// the tab at the bottom of the screen under it, in the colours of the active
+// theme.
 export default function Toaster({ ...props }: ToasterProps) {
   const { resolvedTheme } = useTheme()
-  const phone = useMediaQuery("(max-width: 767px)")
+  const phone = useMediaQuery("(max-width: 1023px)")
   return (
     <Sonner
       theme={resolvedTheme === "dark" ? "dark" : "light"}

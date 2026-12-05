@@ -15,6 +15,21 @@ import { cn } from "@/lib/utils"
 // appears beside it. What belongs next to it (copy, a new mailbox, the token,
 // signing out) is given as children; what belongs under it, on its own row
 // (a domain picker, a notice about the token), as "footer".
+
+// The address in the pieces a line may end after: the name with its "@",
+// then each part of the domain with its dot. A phone that has not the width
+// for the address breaks it at one of these places, and in balance - not
+// with the last letters of the domain alone on the second line. A piece
+// longer than the line is broken inside it.
+function addressPieces(email: string): string[] {
+  const at = email.lastIndexOf("@")
+  if (at < 0) return [email]
+  const parts = email.slice(at + 1).split(".")
+  return [email.slice(0, at + 1), ...parts.map((part, index) => (index < parts.length - 1 ? `${part}.` : part))].filter(
+    Boolean,
+  )
+}
+
 export function AddressBar({
   email,
   label,
@@ -71,9 +86,16 @@ export function AddressBar({
               >
                 <span
                   title={t("ui.clickToCopy")}
-                  className="block truncate font-mono text-lg tracking-tight text-foreground transition-colors duration-fast hover:text-primary sm:text-xl"
+                  // Not cut short with an ellipsis: the address is what the
+                  // page is for, and a long one goes on to a second line
+                  // (addressPieces).
+                  className="block font-mono text-lg tracking-tight text-foreground text-balance transition-colors duration-fast hover:text-primary sm:text-xl"
                 >
-                  {email}
+                  {addressPieces(email).map((piece, index) => (
+                    <span key={index} className="inline-block max-w-full align-bottom [overflow-wrap:anywhere]">
+                      {piece}
+                    </span>
+                  ))}
                 </span>
               </button>
               {copied && (

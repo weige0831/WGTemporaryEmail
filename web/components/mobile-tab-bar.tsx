@@ -8,8 +8,10 @@ import { PRIMARY_LINKS, SECONDARY_LINKS, useActivePath } from "@/components/site
 import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
 
-// Where the three mailboxes are reached from on a phone: a bar that stays at
-// the bottom of the screen, with room for the home indicator below it.
+// Where the three mailboxes are reached from under lg - on a phone, and on a
+// tablet held upright: a bar that stays at the bottom of the screen, with
+// room for the home indicator below it. (Up to md the header had the three as
+// tabs; at that width there was not the room for them and the rest of it.)
 export function MobileTabBar() {
   const { t } = useI18n()
   const current = useActivePath()
@@ -17,8 +19,9 @@ export function MobileTabBar() {
 
   return (
     <nav
+      id="mobile-tab-bar"
       aria-label={t("common.mainNav")}
-      className="fixed inset-x-0 bottom-0 z-30 border-t border-border/70 bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/75 md:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-border/70 bg-background/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md supports-[backdrop-filter]:bg-background/75 lg:hidden"
     >
       <ul className="grid h-16 grid-cols-4">
         {PRIMARY_LINKS.map(({ href, label, icon: Icon }) => {

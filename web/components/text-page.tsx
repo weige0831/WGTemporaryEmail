@@ -14,9 +14,18 @@ const WIDTHS = {
   full: "app-container",
 }
 
+// What the page holds, inside that width: at the app's width it is a column
+// of 96rem in the middle of it.
+const COLUMNS: Record<keyof typeof WIDTHS, string> = {
+  prose: "w-full",
+  wide: "w-full",
+  full: "mx-auto w-full max-w-[96rem]",
+}
+
 // The page of a text that is read: the header, a title with a line under it,
 // what the page puts below, the footer and - on a phone - the bar at the
-// bottom.
+// bottom. On a wide screen text that spanned the whole app width would be too
+// long to read.
 export function TextPageShell({
   title,
   description,
@@ -36,12 +45,14 @@ export function TextPageShell({
       {/* A soft tint of the accent at the very top of the page. */}
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
       <SiteHeader />
-      <main className={`${WIDTHS[width]} flex-1 pb-10 pt-8 sm:pt-12 md:pb-16`}>
-        <header className="animate-fade-up">
-          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
-          {description && <p className="mt-3 max-w-2xl text-base leading-relaxed text-muted-foreground">{description}</p>}
-        </header>
-        <div className="mt-8 animate-fade-up [animation-delay:80ms] sm:mt-10">{children}</div>
+      <main className={`${WIDTHS[width]} flex flex-1 flex-col pb-10 pt-8 sm:pt-12 md:pb-16`}>
+        <div className={COLUMNS[width]}>
+          <header className="animate-fade-up">
+            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
+            {description && <p className="mt-3 max-w-2xl text-base leading-relaxed text-muted-foreground">{description}</p>}
+          </header>
+          <div className="mt-8 animate-fade-up [animation-delay:80ms] sm:mt-10">{children}</div>
+        </div>
       </main>
       <SiteFooter />
       <MobileTabBar />

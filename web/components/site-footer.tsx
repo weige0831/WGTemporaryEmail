@@ -3,8 +3,8 @@
 import Link from "next/link"
 import { useI18n } from "@/lib/i18n"
 
-// The six pages again at the bottom, quietly. On a phone it clears the bar
-// that is fixed there (pb-28 on small screens).
+// The six pages again at the bottom, quietly. Under lg it clears the bar
+// that is fixed there (pb-28).
 export function SiteFooter() {
   const { t } = useI18n()
   const links = [
@@ -18,7 +18,7 @@ export function SiteFooter() {
 
   return (
     <footer className="mt-10 border-t md:mt-16">
-      <div className="app-container flex flex-col items-center gap-3 pb-28 pt-8 text-center text-xs text-muted-foreground md:pb-8 md:text-sm">
+      <div className="app-container flex flex-col items-center gap-3 pb-28 pt-8 text-center text-xs text-muted-foreground lg:pb-8 md:text-sm">
         <p>{t("home.footerText")}</p>
         <nav aria-label={t("common.footerLinks")} className="flex flex-wrap justify-center gap-x-4 gap-y-1">
           {links.map(({ href, label }) => (

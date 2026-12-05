@@ -256,7 +256,11 @@ export function EmailList({
   const count = unreadCount > 0 ? unreadCount : emails.length
 
   return (
-    <div className="flex min-h-0 flex-col">
+    // flex-1: the list takes the height of the box it is put in, whatever that
+    // is, and the mails scroll inside it. Laid out by its own content it would
+    // be as long as the mails are, and those past the edge of the box could
+    // not be reached.
+    <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex shrink-0 flex-col gap-2.5 border-b border-border/60 p-3 sm:p-4">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold">

@@ -183,13 +183,45 @@
 }
 
 @layer components {
-  /* Page widths: the app (inbox) is wide, text pages are a reading column. */
+  /* Page widths: the app (inbox, the header and the footer) takes the width
+     of the screen, with 3rem off each side, up to 160rem. Pinned at the 72rem
+     it was, it stood as a column in the middle of a wide screen, a third of
+     its width. Text pages are a reading column. */
   .app-container {
-    @apply mx-auto w-full max-w-6xl px-4 sm:px-6;
+    @apply mx-auto w-full px-4 sm:px-6;
+    max-width: clamp(72rem, calc(100vw - 6rem), 160rem);
   }
 
   .prose-container {
     @apply mx-auto w-full max-w-3xl px-4 sm:px-6;
+  }
+
+  /* The reading pane of the inbox where it is not one side of the window (under
+     lg): a layer over the whole screen, kept off the screen on the far side -
+     the right in a language that reads from the left, the left in one that
+     reads from the right - until a mail is opened. How far it is moved is kept
+     in a variable, so that the rules need not outdo each other. (With the
+     translate utilities the direction came after the open state and the screen
+     size: in Arabic the pane stayed off the screen when a mail was opened on a
+     phone, and was moved out of the window on a desktop.) */
+  .reading-pane {
+    --pane-shift: 100%;
+    transform: translateX(var(--pane-shift));
+  }
+
+  /* :where, so that this has no weight against the two that follow. */
+  :where([dir="rtl"]) .reading-pane {
+    --pane-shift: -100%;
+  }
+
+  .reading-pane[data-open] {
+    --pane-shift: 0;
+  }
+
+  @media (min-width: 1024px) {
+    .reading-pane {
+      --pane-shift: 0;
+    }
   }
 
   /* A soft tint at the very top of the page, in the colour of the accent. */
@@ -278,9 +310,15 @@
 
   /* A list row that folds away and opens up, whatever its height: the grid
      track goes from "1fr" (as tall as the content) to "0fr" (nothing). A row
-     that has just arrived carries data-enter and starts folded. */
+     that has just arrived carries data-enter and starts folded.
+     The one column is minmax(0, 1fr): its least width is nothing. Left as
+     "auto", it was the least width of what is in the row - a sender or a
+     subject that does not break is all of it - so a row with a long one was
+     wider than the list: the time was pushed out of it, the subject cut off
+     without an ellipsis, and the list given a scrollbar along its bottom. */
   .row-fold {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 1fr;
     transition: grid-template-rows 240ms var(--ease-out), opacity 240ms var(--ease-out);
   }

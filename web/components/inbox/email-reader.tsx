@@ -26,6 +26,11 @@ import { senderOf } from "@/lib/format"
 import { useI18n } from "@/lib/i18n"
 import { formatBytes } from "@/lib/utils"
 
+// A mail is read in a column of at most this width, in the middle of the
+// reading pane. On a wide screen a line that spanned the whole pane would be
+// too long to read; the lines under the parts of the mail still span the pane.
+const COLUMN = "mx-auto w-full max-w-[72rem]"
+
 // The icon of an attachment, by what it is.
 const ATTACHMENT_ICONS: [RegExp, ComponentType<{ className?: string }>][] = [
   [/\.(png|jpe?g|gif|webp|svg|bmp|avif|ico)$/i, ImageIcon],
@@ -162,76 +167,80 @@ export function EmailReader({
       {email ? (
         // key: another mail is another element, which rises into place
         <div key={email.id} className="flex h-full min-h-0 flex-col animate-fade-up [animation-duration:240ms]">
-          <header className="flex shrink-0 flex-wrap items-start gap-3 border-b border-border/60 p-3 sm:p-5">
-            <IconButton label={t("common.back")} onClick={onBack} className="-ms-2 lg:hidden">
-              <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
-            </IconButton>
-            <SenderHead email={email} />
-            {/* A whole row on a phone (w-full makes it wrap), so that the
-                sender and the subject keep the width of the screen. */}
-            <div className="ms-auto flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto">
-              {email.body_html && email.body_plain && (
-                <ToggleGroup
-                  type="single"
-                  aria-label={t("ui.viewMode")}
-                  value={viewMode}
-                  onValueChange={(value) => {
-                    if (value) onViewMode(value as "plain" | "html")
-                  }}
+          <header className="shrink-0 border-b border-border/60 p-3 sm:p-5">
+            <div className={`${COLUMN} flex flex-wrap items-start gap-3`}>
+              <IconButton label={t("common.back")} onClick={onBack} className="-ms-2 lg:hidden">
+                <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
+              </IconButton>
+              <SenderHead email={email} />
+              {/* A whole row on a phone (w-full makes it wrap), so that the
+                  sender and the subject keep the width of the screen. */}
+              <div className="ms-auto flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto">
+                {email.body_html && email.body_plain && (
+                  <ToggleGroup
+                    type="single"
+                    aria-label={t("ui.viewMode")}
+                    value={viewMode}
+                    onValueChange={(value) => {
+                      if (value) onViewMode(value as "plain" | "html")
+                    }}
+                  >
+                    <ToggleGroupItem value="html">{t("home.html")}</ToggleGroupItem>
+                    <ToggleGroupItem value="plain">{t("home.plain")}</ToggleGroupItem>
+                  </ToggleGroup>
+                )}
+                <IconButton
+                  label={t("ui.downloadRaw")}
+                  tipSide="bottom"
+                  onClick={() =>
+                    token && window.open(mailApi.getRawEmailUrl(token, email.id), "_blank", "noopener,noreferrer")
+                  }
                 >
-                  <ToggleGroupItem value="html">{t("home.html")}</ToggleGroupItem>
-                  <ToggleGroupItem value="plain">{t("home.plain")}</ToggleGroupItem>
-                </ToggleGroup>
-              )}
-              <IconButton
-                label={t("ui.downloadRaw")}
-                tipSide="bottom"
-                onClick={() =>
-                  token && window.open(mailApi.getRawEmailUrl(token, email.id), "_blank", "noopener,noreferrer")
-                }
-              >
-                <Download className="h-4 w-4" />
-              </IconButton>
-              <IconButton
-                label={t("common.delete")}
-                tipSide="bottom"
-                onClick={() => onDelete(email)}
-                onPointerEnter={onDeleteIntent}
-                onFocus={onDeleteIntent}
-                className="hover:bg-destructive/10 hover:text-destructive"
-              >
-                <Trash2 className="h-4 w-4" />
-              </IconButton>
+                  <Download className="h-4 w-4" />
+                </IconButton>
+                <IconButton
+                  label={t("common.delete")}
+                  tipSide="bottom"
+                  onClick={() => onDelete(email)}
+                  onPointerEnter={onDeleteIntent}
+                  onFocus={onDeleteIntent}
+                  className="hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </IconButton>
+              </div>
             </div>
           </header>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-3 py-2 sm:px-5">
-            {email.dkim_valid !== null && (
-              <Badge variant={email.dkim_valid ? "success" : "destructive"} className="gap-1">
-                {email.dkim_valid ? (
-                  <CircleCheck className="h-3 w-3" aria-hidden />
-                ) : (
-                  <CircleX className="h-3 w-3" aria-hidden />
-                )}
-                {email.dkim_valid ? t("home.dkimValid") : t("home.dkimInvalid")}
-              </Badge>
-            )}
-            {email.spf_result && (
-              <Badge variant={email.spf_result === "pass" ? "success" : "outline"}>
-                {t("home.spf", { v: email.spf_result })}
-              </Badge>
-            )}
-            {email.dmarc_result && (
-              <Badge variant={email.dmarc_result === "pass" ? "success" : "outline"}>
-                {t("home.dmarc", { v: email.dmarc_result })}
-              </Badge>
-            )}
-            {email.has_attachments && (
-              <Badge variant="secondary" className="gap-1">
-                <Paperclip className="h-3 w-3" aria-hidden />
-                {t("home.attachmentsCount", { n: email.attachments.length })}
-              </Badge>
-            )}
+          <div className="shrink-0 border-b border-border/60 px-3 py-2 sm:px-5">
+            <div className={`${COLUMN} flex flex-wrap items-center gap-1.5`}>
+              {email.dkim_valid !== null && (
+                <Badge variant={email.dkim_valid ? "success" : "destructive"} className="gap-1">
+                  {email.dkim_valid ? (
+                    <CircleCheck className="h-3 w-3" aria-hidden />
+                  ) : (
+                    <CircleX className="h-3 w-3" aria-hidden />
+                  )}
+                  {email.dkim_valid ? t("home.dkimValid") : t("home.dkimInvalid")}
+                </Badge>
+              )}
+              {email.spf_result && (
+                <Badge variant={email.spf_result === "pass" ? "success" : "outline"}>
+                  {t("home.spf", { v: email.spf_result })}
+                </Badge>
+              )}
+              {email.dmarc_result && (
+                <Badge variant={email.dmarc_result === "pass" ? "success" : "outline"}>
+                  {t("home.dmarc", { v: email.dmarc_result })}
+                </Badge>
+              )}
+              {email.has_attachments && (
+                <Badge variant="secondary" className="gap-1">
+                  <Paperclip className="h-3 w-3" aria-hidden />
+                  {t("home.attachmentsCount", { n: email.attachments.length })}
+                </Badge>
+              )}
+            </div>
           </div>
 
           {email.attachments.length > 0 && (
@@ -239,7 +248,7 @@ export function EmailReader({
               aria-label={t("home.attachments")}
               className="max-h-[30%] shrink-0 overflow-y-auto border-b border-border/60 p-3 sm:p-5"
             >
-              <div className="grid gap-2 sm:grid-cols-2">
+              <div className={`${COLUMN} grid gap-2 sm:grid-cols-2`}>
                 {email.attachments.map((attachment) => (
                   <AttachmentCard
                     key={attachment.id}
@@ -251,7 +260,7 @@ export function EmailReader({
             </section>
           )}
 
-          <div className="flex min-h-0 flex-1 flex-col p-3 sm:p-5">
+          <div className={`${COLUMN} flex min-h-0 flex-1 flex-col p-3 sm:p-5`}>
             {viewMode === "html" && email.body_html ? (
               // A mail is a document written on white; in the dark theme
               // that white is taken down a little, so that it does not glare.

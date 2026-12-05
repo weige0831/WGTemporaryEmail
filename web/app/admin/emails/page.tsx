@@ -142,8 +142,8 @@ export default function AdminEmails() {
                       <span className="truncate">{e.subject || t("admin.noSubject")}</span>
                     </div>
                   </td>
-                  <td className="p-3 max-w-[200px] truncate">{e.from_address}</td>
-                  <td className="p-3 max-w-[200px] truncate text-muted-foreground">
+                  <td className="p-3 max-w-[18rem] truncate">{e.from_address}</td>
+                  <td className="p-3 max-w-[18rem] truncate text-muted-foreground">
                     {e.addresses.join(", ")}
                   </td>
                   <td className="p-3 whitespace-nowrap text-muted-foreground">
