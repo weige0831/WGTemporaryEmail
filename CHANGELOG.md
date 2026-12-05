@@ -4,6 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.6.31] - 2026-12-05
+
+### Fixed
+
+- **API: `opentelemetry-api` is pinned** (`1.45.2`, the version the running
+  installations have). It is a dependency FastAPI 0.165 installs on its own
+  and calls with positional arguments. 1.46.0, put online on 2026-12-04 at
+  17:20 UTC, made them keyword-only, and until its 1.46.1 four hours later a
+  fresh install answered every request with a `TypeError` - the CI run of
+  the previous release went red over it with nothing changed in the tree. An
+  installation built from the 1.6.30 package in those four hours does not
+  work and has to be built again; the ones built before and after are not
+  affected.
+
 ## [1.6.30] - 2026-12-05
 
 A full audit of the service - what it does and where it can be broken - over

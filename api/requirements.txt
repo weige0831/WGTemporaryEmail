@@ -7,6 +7,11 @@ fastapi==0.165.0
 # that contains the 2026 request-parsing/security fixes. FastAPI 0.165 supports
 # the Starlette 1.x line.
 starlette==1.10.0
+# A dependency of FastAPI, pinned for the same reason. FastAPI 0.165 calls its
+# get_logger() with positional arguments; 1.46.0 (2026-12-04) made them
+# keyword-only, and for four hours a fresh install answered every request with
+# a TypeError. Move this together with FastAPI, never on its own.
+opentelemetry-api==1.45.2
 uvicorn[standard]==0.54.0
 python-multipart==0.0.31
 requests==2.33.0
