@@ -18,8 +18,10 @@ import {
   Zap,
 } from "lucide-react"
 import { TextPageShell, TextSection } from "@/components/text-page"
+import { toneOf } from "@/components/tones"
 import { buttonVariants } from "@/components/ui/button"
 import { useI18n } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
 
 const REPO_URL = "https://github.com/weige0831/WGTemporaryEmail"
 const DEMO_URL = "https://mail.minecraft.fashion/"
@@ -33,19 +35,22 @@ const UPSTREAM = [
 export default function AboutPage() {
   const { t } = useI18n()
 
+  // What it does: an icon and two lines each, enough to be scanned. The
+  // colour of the tile is by what a thing is: the colour of its mailbox where
+  // it is one, green for what is checked, gold for what is instant.
   const features = [
-    { icon: Zap, title: t("about.feature1T"), desc: t("about.feature1D") },
-    { icon: Trash2, title: t("about.feature2T"), desc: t("about.feature2D") },
-    { icon: Shield, title: t("about.feature3T"), desc: t("about.feature3D") },
-    { icon: Mail, title: t("about.feature4T"), desc: t("about.feature4D") },
-    { icon: Code, title: t("about.feature5T"), desc: t("about.feature5D") },
-    { icon: HeartHandshake, title: t("about.feature6T"), desc: t("about.feature6D") },
-    { icon: Pin, title: t("about.feature7T"), desc: t("about.feature7D") },
-    { icon: Globe, title: t("about.feature8T"), desc: t("about.feature8D") },
-    { icon: KeyRound, title: t("about.feature9T"), desc: t("about.feature9D") },
-    { icon: LayoutDashboard, title: t("about.feature10T"), desc: t("about.feature10D") },
-    { icon: Wrench, title: t("about.feature11T"), desc: t("about.feature11D") },
-    { icon: Gauge, title: t("about.feature12T"), desc: t("about.feature12D") },
+    { icon: Zap, tone: 5, title: t("about.feature1T"), desc: t("about.feature1D") },
+    { icon: Trash2, tone: 1, title: t("about.feature2T"), desc: t("about.feature2D") },
+    { icon: Shield, tone: 6, title: t("about.feature3T"), desc: t("about.feature3D") },
+    { icon: Mail, tone: 0, title: t("about.feature4T"), desc: t("about.feature4D") },
+    { icon: Code, tone: 8, title: t("about.feature5T"), desc: t("about.feature5D") },
+    { icon: HeartHandshake, tone: 3, title: t("about.feature6T"), desc: t("about.feature6D") },
+    { icon: Pin, tone: 4, title: t("about.feature7T"), desc: t("about.feature7D") },
+    { icon: Globe, tone: 7, title: t("about.feature8T"), desc: t("about.feature8D") },
+    { icon: KeyRound, tone: 1, title: t("about.feature9T"), desc: t("about.feature9D") },
+    { icon: LayoutDashboard, tone: 2, title: t("about.feature10T"), desc: t("about.feature10D") },
+    { icon: Wrench, tone: 5, title: t("about.feature11T"), desc: t("about.feature11D") },
+    { icon: Gauge, tone: 8, title: t("about.feature12T"), desc: t("about.feature12D") },
   ]
 
   return (
@@ -55,8 +60,7 @@ export default function AboutPage() {
         <p>{t("about.aboutP2")}</p>
       </div>
 
-      {/* What it does: an icon and two lines each, enough to be scanned. */}
-      <ul className="mt-10 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
+      {/* What it does: an icon and two lines each, enough to be scanned. */}      <ul className="mt-10 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
         {features.map((feature, index) => {
           const Icon = feature.icon
           return (
@@ -65,7 +69,7 @@ export default function AboutPage() {
               className="flex animate-fade-up gap-3"
               style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
             >
-              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+              <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-lg", toneOf(feature.tone))}>
                 <Icon className="h-[18px] w-[18px]" aria-hidden />
               </span>
               <div className="min-w-0">
@@ -78,7 +82,7 @@ export default function AboutPage() {
       </ul>
 
       <div className="mt-12">
-        <TextSection icon={Github} title={t("about.relationTitle")}>
+        <TextSection icon={Github} tone={7} title={t("about.relationTitle")}>
           <p>{t("about.relationDesc")}</p>
           <ul>
             {UPSTREAM.map((project) => (
@@ -96,7 +100,7 @@ export default function AboutPage() {
           <p className="text-muted-foreground">{t("about.relationP3")}</p>
         </TextSection>
 
-        <TextSection icon={Code} title={t("about.sourceTitle")}>
+        <TextSection icon={Code} tone={8} title={t("about.sourceTitle")}>
           <p>{t("about.sourceDesc")}</p>
           <p>
             <a

@@ -17,13 +17,14 @@ function ThemeColor() {
     // On the next frame: the theme's class is put on <html> by the provider
     // around this, whose own work comes after a child's.
     const frame = requestAnimationFrame(() => {
-      const meta = document.querySelector('meta[name="theme-color"]')
+      // Both tags (the page has one for a light system and one for a
+      // dark): the first one alone was rewritten, and with a dark system and
+      // a light theme chosen by hand the address bar stayed dark.
+      const metas = document.querySelectorAll('meta[name="theme-color"]')
       const channels = getComputedStyle(document.body).backgroundColor.match(/\d+/g)
-      if (!meta || !channels || channels.length < 3) return
-      meta.setAttribute(
-        "content",
-        "#" + channels.slice(0, 3).map((channel) => Number(channel).toString(16).padStart(2, "0")).join(""),
-      )
+      if (!metas.length || !channels || channels.length < 3) return
+      const colour = "#" + channels.slice(0, 3).map((channel) => Number(channel).toString(16).padStart(2, "0")).join("")
+      for (const meta of Array.from(metas)) meta.setAttribute("content", colour)
     })
     return () => cancelAnimationFrame(frame)
   }, [resolvedTheme])

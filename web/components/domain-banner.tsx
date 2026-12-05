@@ -46,7 +46,10 @@ export function DomainBanner({ webHostname }: { webHostname: string }) {
   return (
     <div className="animate-fade-down border-b border-warning/25 bg-warning/10 text-warning">
       <div className="app-container flex items-center justify-between gap-3 py-2 text-xs sm:text-sm">
-        <p className="min-w-0 truncate">
+        {/* It wraps rather than being cut short with an ellipsis: on a
+            phone one line ended at "You are accessing via 192.16…" and the
+            address to go to was never seen. */}
+        <p className="min-w-0 leading-snug">
           {t("banner.text", { host: window.location.hostname })}{" "}
           <a href={targetUrl} className="font-semibold underline underline-offset-2 break-all">
             {targetUrl}

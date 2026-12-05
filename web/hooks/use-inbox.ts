@@ -6,16 +6,45 @@ import { useI18n } from "@/lib/i18n"
 import { toast } from "@/lib/notify"
 
 export const AUTO_REFRESH_INTERVAL = 15000 // 15 seconds
+export const AUTO_REFRESH_SECONDS = AUTO_REFRESH_INTERVAL / 1000
 
-// Merge a poll's new messages into the existing list by id. Keeping the old
-// array preserves local read/delete state while avoiding a full re-render of
-// everything on every 15s tick.
+// Newest first: the order of the list, wherever it is put together.
+export const newestFirst = (a: EmailSummary, b: EmailSummary) =>
+  new Date(b.received_at).getTime() - new Date(a.received_at).getTime()
+
+// The same mail, field for field, its being read left out (that is looked
+// at on its own).
+function sameMail(a: EmailSummary, b: EmailSummary): boolean {
+  return (
+    a.subject === b.subject &&
+    a.from_address === b.from_address &&
+    a.to_address === b.to_address &&
+    a.received_at === b.received_at &&
+    a.has_attachments === b.has_attachments &&
+    a.size_bytes === b.size_bytes
+  )
+}
+
+// Merge a poll's new messages into the existing list by id, keeping what is
+// there for the mails that did not change: the old array itself when nothing
+// did, so that the rows are not all rendered again on every 15s tick. (A
+// poll asks "at or after the newest", so the newest mail came back every
+// time as a new object, and with it a new array.)
 export function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[]): EmailSummary[] {
+  let changed = false
   const byId = new Map(prev.map((e) => [e.id, e]))
-  for (const e of incoming) byId.set(e.id, e)
-  return [...byId.values()]
-    .sort((a, b) => new Date(b.received_at).getTime() - new Date(a.received_at).getTime())
-    .slice(0, 50)
+  for (const e of incoming) {
+    const known = byId.get(e.id)
+    if (known && sameMail(known, e)) {
+      // Read here, not (yet) on the server: it stays read.
+      if (known.is_read && !e.is_read) continue
+      if (known.is_read === e.is_read) continue
+    }
+    byId.set(e.id, e)
+    changed = true
+  }
+  if (!changed) return prev
+  return [...byId.values()].sort(newestFirst).slice(0, 50)
 }
 
 export interface UseInboxOptions {
@@ -69,6 +98,14 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
   const [unseen, setUnseen] = useState(0)
   // The messages of the very first load, for their entrance (then cleared).
   const [staggerIds, setStaggerIds] = useState<ReadonlySet<string> | null>(null)
+  // The number of the latest request for the list, and of the latest opening:
+  // an answer that belongs to an earlier one is left alone (a slow search
+  // arriving under text that was changed since, a poll landing in the middle
+  // of a search, a second mail clicked before the first was shown).
+  const listSeq = useRef(0)
+  const openSeq = useRef(0)
+  // A request for the list is on its way: the quiet polls wait for it.
+  const inFlight = useRef(false)
 
   // The current values for functions that outlive a render (timers, toasts).
   const live = useRef({ t, onGone, onExpired, open: (_email: EmailSummary) => {} })
@@ -112,6 +149,10 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     async (silent = false, since?: string, search = searchQuery) => {
       const tok = tokenRef.current
       if (!tok) return
+      // The next tick does the asking.
+      if (silent && inFlight.current) return
+      const mine = ++listSeq.current
+      inFlight.current = true
       if (!silent) setLoading(true)
       setPolling(true)
       try {
@@ -121,7 +162,8 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
           search: search || undefined,
           since: incremental ? since : undefined,
         })
-        if (tokenRef.current !== tok) return
+        // Asked for by a request that has been superseded.
+        if (tokenRef.current !== tok || listSeq.current !== mine) return
         const first = knownRef.current.size === 0
         if (incremental) {
           const fresh = data.emails.filter((e) => !knownRef.current.has(e.id))
@@ -143,15 +185,20 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
         setLastRefresh(new Date())
         setLoadFailed(false)
       } catch (error: any) {
-        if (tokenRef.current !== tok) return
+        if (tokenRef.current !== tok || listSeq.current !== mine) return
         // Said on the page: an inbox that cannot be read must not look empty.
         setLoadFailed(true)
         // 404 既可能是地址真的没了，也可能是代理/后端瞬间异常。先用 /info
         // 确认一次：只有服务器明确表示这个令牌不存在时才轮换，否则保留当前
         // 地址（避免因为一次误报丢掉已收到的邮件）。
-        if (error.status === 404 && (await confirmGone(tok))) live.current.onGone()
+        if (error.status === 404 && (await confirmGone(tok))) {
+          // Still the same mailbox, and nothing else asked for since.
+          if (tokenRef.current === tok && listSeq.current === mine) live.current.onGone()
+        }
       } finally {
-        if (tokenRef.current === tok) {
+        // A superseded request leaves the flags to the one that superseded it.
+        if (tokenRef.current === tok && listSeq.current === mine) {
+          inFlight.current = false
           if (!silent) setLoading(false)
           setPolling(false)
         }
@@ -167,12 +214,15 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     latestReceivedRef.current = ""
     setEmails([])
     setSelectedEmail(null)
+    setOpening(false)
     setLoadFailed(false)
     setLastRefresh(null)
     setArrivedIds(new Set())
     setUnseen(0)
-    if (token) fetchEmails()
+    // The new list is not filtered by what was searched for in the old one.
+    setSearchQuery("")
     // The first load is always for the whole list; fetchEmails is left out on purpose.
+    if (token) fetchEmails(false, undefined, "")
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token])
 
@@ -200,11 +250,17 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
         tick()
       }
     }
+    // Seen as well when the window is looked at again without having been
+    // hidden: the page in view beside the form that was being filled in
+    // counted its mail as unseen, and the number in the tab title never went.
+    const onFocus = () => setUnseen(0)
     document.addEventListener("visibilitychange", onVisible)
+    window.addEventListener("focus", onFocus)
 
     return () => {
       clearInterval(interval)
       document.removeEventListener("visibilitychange", onVisible)
+      window.removeEventListener("focus", onFocus)
     }
   }, [token, autoRefresh, searchQuery, expiresAt, fetchEmails])
 
@@ -212,19 +268,30 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     async (email: EmailSummary) => {
       const tok = tokenRef.current
       if (!tok) return
+      const mine = ++openSeq.current
       setOpening(true)
       try {
         const detail = await mailApi.getEmail(tok, email.id)
-        if (tokenRef.current !== tok) return
+        // Another mail was clicked meanwhile: that one is the one shown.
+        if (tokenRef.current !== tok || openSeq.current !== mine) return
         setSelectedEmail(detail)
+        // Seen from here on, whatever arrived while the window was not looked at.
+        setUnseen(0)
         // Update the email in the list to mark as read
         setEmails((prev) => prev.map((e) => (e.id === email.id ? { ...e, is_read: true } : e)))
       } catch (error: any) {
-        if (tokenRef.current !== tok) return
-        if (error.status === 404 && (await confirmGone(tok))) live.current.onGone()
-        else if (error.status !== 404) toast.error(live.current.t("home.failedToLoad"))
+        if (tokenRef.current !== tok || openSeq.current !== mine) return
+        if (error.status === 404 && (await confirmGone(tok))) {
+          if (tokenRef.current === tok) live.current.onGone()
+        } else if (error.status === 404) {
+          // The mail is gone and the mailbox is not: said, and its row goes.
+          toast.error(live.current.t("home.failedToLoad"))
+          setEmails((prev) => prev.filter((e) => e.id !== email.id))
+        } else {
+          toast.error(live.current.t("home.failedToLoad"))
+        }
       } finally {
-        if (tokenRef.current === tok) setOpening(false)
+        if (tokenRef.current === tok && openSeq.current === mine) setOpening(false)
       }
     },
     [mailApi, confirmGone],

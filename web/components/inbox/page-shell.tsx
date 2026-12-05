@@ -18,11 +18,16 @@ export function MailboxPageShell({
   badge = 0,
   error,
   fill = false,
+  kind = "temp",
   children,
 }: {
   webHostname: string
   // The name of the page, for the browser tab.
   title: string
+  // Which mailbox the page is for. Its colour is then the one the page
+  // uses where it stands for the mailbox ("The three mailboxes" in
+  // globals.css).
+  kind?: "temp" | "short" | "permanent"
   // Mail that arrived and was not seen yet: in the tab title.
   badge?: number
   // A mailbox is open: on a desktop the page is one screen, with the window
@@ -36,7 +41,7 @@ export function MailboxPageShell({
   useDocumentTitle(title, badge)
 
   return (
-    <div className="relative flex min-h-screen flex-col">
+    <div className="relative flex min-h-screen flex-col" data-mailbox={kind}>
       {/* A soft tint of the accent at the very top of the page. */}
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
       <DomainBanner webHostname={webHostname} />

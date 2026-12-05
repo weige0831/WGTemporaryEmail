@@ -55,6 +55,7 @@ export const ja: Partial<Dict> = {
     expiredNow: "期限切れです。新しいアドレスを生成しています…",
     usernameLabel: "ユーザー名",
     domainLabel: "ドメイン",
+    unreadCount: "未読 {n} 件",
   },
   about: {
     aboutTitle: "WGTemporaryEmail について",
@@ -160,6 +161,7 @@ export const ja: Partial<Dict> = {
     failedLogin: "トークンが無効か、メールボックスが存在しません",
     usernameTaken: "このユーザー名は使用されています",
     needUsername: "ユーザー名を入力してください",
+    usernameInvalid: "このユーザー名は使えません。3～64 文字の半角英数字・ドット・ハイフン・アンダースコアのみ使用でき、サーバーが予約している名前は使えません。",
   },
   mailView: {
     remoteBlocked: "他のサーバーの画像は表示していません。読み込むと、送信者にこのメールが開かれたことが伝わります。",
@@ -183,6 +185,7 @@ export const ja: Partial<Dict> = {
     toLight: "ライトテーマに切り替え",
     toDark: "ダークテーマに切り替え",
     reload: "再読み込み",
+    copyFailed: "コピーできませんでした。文字を選択して手動でコピーしてください。",
   },
   ui: {
     clickToCopy: "クリックしてコピー",

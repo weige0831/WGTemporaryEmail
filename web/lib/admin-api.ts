@@ -8,6 +8,10 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 
 export class ApiError extends Error {
   status: number
+  // What the server said, as it said it (when it said it in a string) - also
+  // where the message shown is not that: a page that can tell one answer of
+  // the server from another reads it here.
+  said?: string
   constructor(status: number, message: string) {
     super(message)
     this.status = status
@@ -16,29 +20,54 @@ export class ApiError extends Error {
 
 const TOKEN_KEY = 'tempmail_admin_token'
 
+// Where storage is refused (a private mode that allows none) there is no
+// token to send; thrown as it was, it was a TypeError on the way to every
+// request, which no page showed.
 export function getAdminToken(): string | null {
   if (typeof window === 'undefined') return null
-  return localStorage.getItem(TOKEN_KEY)
+  try {
+    return localStorage.getItem(TOKEN_KEY)
+  } catch (e) {
+    console.error('Failed to read the admin token', e)
+    return null
+  }
 }
 
 export function setAdminToken(token: string) {
-  localStorage.setItem(TOKEN_KEY, token)
+  try {
+    localStorage.setItem(TOKEN_KEY, token)
+  } catch (e) {
+    console.error('Failed to keep the admin token', e)
+  }
 }
 
 export function clearAdminToken() {
-  localStorage.removeItem(TOKEN_KEY)
+  try {
+    localStorage.removeItem(TOKEN_KEY)
+  } catch (e) {
+    console.error('Failed to remove the admin token', e)
+  }
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getAdminToken()
-  const res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  })
+  let res: Response
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(options.headers || {}),
+      },
+    })
+  } catch (e) {
+    // Not arrived, or no answer: the network is down or the API is. An
+    // ApiError as for any other failure, which every page shows - thrown as
+    // it was (a TypeError), it was shown nowhere, and a button went on
+    // spinning or nothing happened at all.
+    throw new ApiError(0, translate('setup.networkError'))
+  }
 
   if (res.status === 401) {
     clearAdminToken()
@@ -60,8 +89,10 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     // 4xx 一般是后端返回的具体校验信息（如主机名格式），原样展示更有用；
     // 其余（限流、服务端错误）用本地化文案，避免出现固定中文。
     let detail = translate('admin.requestFailed', { status: res.status })
+    let said: string | undefined
     try {
       const data = await res.json()
+      if (typeof data.detail === 'string') said = data.detail
       if (typeof data.detail === 'string' && res.status >= 400 && res.status < 500 && res.status !== 429) {
         detail = data.detail
       } else if (res.status === 429) {
@@ -72,7 +103,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     } catch {
       // 忽略解析失败，使用默认错误信息
     }
-    throw new ApiError(res.status, detail)
+    const error = new ApiError(res.status, detail)
+    error.said = said
+    throw error
   }
 
   if (res.status === 204) {
@@ -477,7 +510,10 @@ export const adminApi = {
     return request(`/api/v1/admin/domains/${encodeURIComponent(domain)}`, { method: 'DELETE' })
   },
 
-  getConfig(): Promise<{ config: Record<string, unknown>; config_path: string }> {
+  // "defaults": the value in force for each editable boolean that config.yaml
+  // does not set, by section. The panel shows it, and writes nothing for the
+  // key until the visitor turns it.
+  getConfig(): Promise<{ config: Record<string, unknown>; config_path: string; defaults?: Record<string, Record<string, boolean>> }> {
     return request('/api/v1/admin/config')
   },
 
@@ -485,6 +521,7 @@ export const adminApi = {
     config: Record<string, unknown>
     config_path: string
     restart_required?: boolean
+    defaults?: Record<string, Record<string, boolean>>
   }> {
     return request('/api/v1/admin/config', {
       method: 'PUT',
@@ -739,7 +776,10 @@ export const SHORT_SETTINGS_DEFAULTS = {
   address_lifetime_hours: 12,
   mx_check_minutes: 480,
   takes_per_domain_per_minute: 2,
-  create_per_minute: 0,
+  // What the API has when config.yaml says nothing (config.py): 20. At 0 it
+  // read as "no limit", and saving any other setting of the module wrote
+  // that into the file.
+  create_per_minute: 20,
   read_per_minute: 300,
   max_storage_mb: 51200,
   allow_api_creation: true,

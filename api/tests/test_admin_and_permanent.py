@@ -160,6 +160,57 @@ class TestIntegrationApiKey:
         assert "expected-key" not in body  # setup.key must be masked too
 
 
+class TestConfigDefaults:
+    """What is in force for an editable boolean that config.yaml does not set.
+
+    The panel showed such a key as "off" (from the file alone) and, on a save
+    of anything else, wrote it as false - switching off what the default had
+    on. It now gets the value in force, and writes nothing for the key.
+    """
+
+    def test_unset_booleans_come_with_what_is_in_force(self, client, config_file):
+        res = client.get("/api/v1/admin/config", headers=_admin_headers())
+        assert res.status_code == 200
+        defaults = res.json()["defaults"]
+        # Not in the file the fixture writes: what the settings have for them.
+        assert defaults["integration"]["allow_creation"] is settings.ALLOW_API_CREATION
+        assert defaults["web"]["allow_ip_access"] is settings.WEB_ALLOW_IP_ACCESS
+        assert defaults["validation"]["check_dkim"] is settings.CHECK_DKIM
+        assert defaults["maintenance"]["enabled"] is settings.MAINTENANCE_ENABLED
+
+    def test_a_boolean_the_file_sets_is_not_a_default(self, client, config_file):
+        res = client.get("/api/v1/admin/config", headers=_admin_headers())
+        body = res.json()
+        # Set by the fixture (docs_enabled: True).
+        assert body["config"]["server"]["docs_enabled"] is True
+        assert "docs_enabled" not in body["defaults"].get("server", {})
+
+    def test_a_key_with_no_value_counts_as_not_set(self, client, config_file):
+        path = settings.CONFIG_PATH
+        with io.open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f)
+        data["integration"]["allow_creation"] = None
+        with io.open(path, "w", encoding="utf-8", newline="\n") as f:
+            yaml.safe_dump(data, f, sort_keys=False)
+        res = client.get("/api/v1/admin/config", headers=_admin_headers())
+        assert res.json()["defaults"]["integration"]["allow_creation"] is settings.ALLOW_API_CREATION
+
+    def test_saving_something_else_leaves_the_unset_keys_out_of_the_file(self, client, config_file):
+        res = client.put(
+            "/api/v1/admin/config",
+            json={"tempmail": {"address_lifetime_hours": 48}},
+            headers=_admin_headers(),
+        )
+        assert res.status_code == 200, res.text
+        # Said with the saved configuration, as the GET does.
+        assert res.json()["defaults"]["web"]["allow_ip_access"] is settings.WEB_ALLOW_IP_ACCESS
+        with io.open(settings.CONFIG_PATH, encoding="utf-8") as f:
+            saved = yaml.safe_load(f)
+        assert saved["tempmail"]["address_lifetime_hours"] == 48
+        assert "allow_ip_access" not in (saved.get("web") or {})
+        assert "allow_creation" not in (saved.get("integration") or {})
+
+
 class TestApiCreationSwitch:
     """integration.allow_creation=false keeps the bundled web panel working.
 

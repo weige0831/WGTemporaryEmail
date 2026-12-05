@@ -28,6 +28,7 @@ export const en = {
     toLight: "Switch to the light theme",
     toDark: "Switch to the dark theme",
     reload: "Reload",
+    copyFailed: "Could not copy. Select the text and copy it by hand.",
   },
   // The mailbox itself: its address, its list and the reading of a mail.
   ui: {
@@ -98,6 +99,7 @@ export const en = {
     deleteEmailConfirm: "Delete this email?",
     expiredNewAddress: "{old} has expired. New address: {new}",
     expiredNow: "Expired - generating a new address...",
+    unreadCount: "Unread: {n}",
   },
   about: {
     aboutTitle: "About WGTemporaryEmail",
@@ -557,6 +559,7 @@ export const en = {
     tokenDeletedNotice: "Token for {name} deleted.",
     tokenCreateFailed: "Could not create the token",
     tokenUpdateFailed: "Could not update the token",
+    tokenDeleteFailed: "Could not delete the token",
     noTokens: "No tokens yet",
     legacyTokenTitle: "Global API key (full access)",
     legacyTokenDesc: "The integration.api_key in config.yaml is the global key: it can call every admin API endpoint (settings, domains, cleanup, ...) and create both temporary and permanent mailboxes. Project tokens above are creation-only. Generate or rotate the global key under Configuration.",
@@ -743,6 +746,7 @@ export const en = {
     tlsExpires: "Expires: {date}",
     tlsIssuer: "Issuer: {issuer}",
     tlsEmailLabel: "Notification email",
+    tlsEmailRequired: "Enter the email address the certificate notices are sent to.",
     tlsEmailPlaceholder: "admin@example.com",
     tlsIssueBtn: "Issue / renew certificate",
     tlsIssuing: "Issuing... (usually under a minute)",
@@ -859,6 +863,7 @@ export const en = {
     failedLogin: "Invalid token or the mailbox does not exist",
     usernameTaken: "This username is already taken",
     needUsername: "Please enter a username",
+    usernameInvalid: "This name cannot be used: 3-64 letters, digits, dots, hyphens or underscores, and not a name the server keeps for itself.",
   },
   short: {
     title: "Short-domain mailbox",

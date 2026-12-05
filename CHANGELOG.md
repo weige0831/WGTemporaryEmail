@@ -4,6 +4,183 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.2] - 2026-12-06
+
+The mail takes the room it has, the three mailboxes have a colour each, and
+what was wrong on the way through every file of `web/` is put right. Two
+things were seen on the live site: a mail was read in a small box with the
+reading pane empty below it, and everything on the site was the same indigo.
+The rest came out of going through the code and of checking each page in a
+headless browser at window widths from 320 to 3840 pixels, in both themes,
+in Arabic from the right, and in all sixteen languages.
+
+### Fixed
+
+- **The body of a mail did not take the room of the reading pane.** The frame
+  that shows a mail's HTML was laid out by itself, and a frame on its own is
+  150 pixels high: the mail was read in that box, scrolling inside it, with
+  the pane empty below it - on every screen. The frame is now a column that
+  fills the pane, and takes what the subject, the sender and the badges leave
+  of its height. A mail in plain text is shown the same way.
+- **A mailbox the server no longer had was asked for for ever.** Whether a
+  404 meant "this mail is gone" or "the mailbox is gone" is told by one more
+  request, to `/info`; the error of that request did not say what the server
+  had answered, so every 404 read "the mailbox is still there". A mailbox
+  that was removed is now left with a message, and the saved token goes. A
+  mail that is gone (deleted elsewhere) is said too, and its row leaves the
+  list.
+- **A name the server refuses was reported as `[object Object]`.** On the
+  permanent mailbox page a name of two letters, a reserved name or one with a
+  character that is not allowed got the server's list of errors printed as
+  an object. There is a sentence now, in every language.
+- **What a form had to say was said at the top of the page.** On a phone the
+  create and login forms of the permanent and of the short mailbox are a
+  screen below the top: the message is shown in the form it is about.
+- **Searches and open answers that arrived late.** A slow search landing
+  under text that was changed since, a poll landing in the middle of a
+  search, a second mail clicked before the first was shown: the answer that
+  belongs to an earlier request is left alone now. A search is not left
+  standing over a new mailbox either - the box and the list start empty.
+- **The list was drawn again at every poll.** Each poll brought the newest
+  mail back as a new object, and with it a new array: every row was rendered
+  again every 15 seconds. Nothing changed means the same array now. And a
+  mail that was read here, before the server was told, no longer comes back
+  as unread.
+- **The number of unseen mails in the tab title never went.** It went when
+  the tab was hidden and shown again, and at no other time. It goes when the
+  window is looked at again and when a mail is opened.
+- **The Enter that ends an input in a Chinese, Japanese or Korean IME did
+  what a plain Enter does.** It searched, or logged in, with what had only
+  been typed so far. In the search box, in the token fields and in the admin
+  panel's search fields.
+- **The rotation of a mailbox whose time was up.** Two things asked for a new
+  mailbox at once (the tick that found the time up, and the list that got a
+  404). After a rotation that failed there was a request and an error message
+  at every tick for as long as the tab stayed open: there is one attempt at a
+  time, and after one that failed the next waits a minute, then twice as long
+  each time, up to fifteen. A name half typed in the dialog of a new address,
+  or a sub-domain that is not valid, is no longer taken along into the
+  rotation.
+- **A request with no answer kept the page waiting for good.** Reads are
+  given up after 20 seconds (where the browser can), and the page says so.
+  Nothing that changes anything is ever cut off.
+- **Remote images: the ways around the rule are closed.** A remote image
+  tells the sender that the mail was opened, and they are left out unless the
+  site allows them or the visitor asks for them in one mail. These were not
+  seen: a tab or a newline inside the scheme (`ht&#10;tps://…`), which the
+  browser drops; a `srcset` with an image from the mail first and one from
+  another server after it; an image with a relative address or a scheme the
+  browser does not know; and in a style sheet or a `style` attribute, `url()`
+  written with an escape in its name (`u\72 l(https://…)`), an `@import` or
+  an `image-set()` written so, and a font face that points at another server.
+  Each was asked for by the browser in a headless run; none is now. What is
+  found is cut out of the sheet as written - the rest of the sheet is left in
+  its own characters.
+- **An image inside the mail, in quotes, was taken out.** `url("data:…")`, as
+  mail templates write a background image, was dropped with its declaration:
+  the rule looked for `data:` right after the parenthesis and found the quote.
+  It stays now, as the one without quotes always did.
+- **In Arabic the pieces of the address were laid out from the right.** The
+  name, the `@` and the domain are three pieces side by side, and in a
+  language that reads from the right they came out as `com.example@name`.
+  They keep their order; the address stands at the right, where the text of
+  the page begins.
+- **In Arabic a sender or a subject that did not fit was cut at its
+  beginning.** Latin text in a line that overflows to the left loses its
+  start: a sender showed as `…eft out · images@tracker.example`. The name
+  and the address are two pieces now, the address giving way first, and the
+  subject is cut at its far end in whichever language it is written.
+- **The date of a mail was in the language the browser was made in**, not the
+  one chosen on the page; on a phone a long address cut it off. The date
+  follows the page's language, and goes on to the next line when there is no
+  room.
+- **A failed SPF or DMARC check was not red.** Only a pass had a colour of
+  its own; a fail looked like "none". A fail is red, "none" and the rest are
+  grey.
+- **On the pages that are not a tab (About, API, Privacy) the header showed
+  an empty chip**: the first tab was taken as the open one. There is no chip
+  there now.
+- **The bar at the bottom of the screen on the narrowest phones.** In French,
+  Russian and Japanese, at 320 and 360 pixels, the labels of the three
+  mailboxes ran out of the bar. They go on to a second line inside it.
+- **The notice about reaching the site by another name was cut short** on a
+  phone, with the address to go to under the ellipsis. It wraps.
+- **A copy that failed said nothing** (a token that is shown once was lost in
+  silence): there is a message. And when the library of messages did not load
+  once, every message of the page was dropped for good: it is tried again.
+- **Where the browser refuses its storage** (a private mode that allows none)
+  the reading of the saved address threw, and the page stood on its skeleton.
+- **The short mailbox page showed the page of one who has no mailbox** until
+  two answers had come, to one who has one. What was saved is read first.
+- **Two requests in the same instant** (Enter twice, before the busy button
+  was drawn): creating, logging in and rotating are refused the second time.
+- **The token fields are typed in a monospace font, the titles of dialogs
+  start at the side the page reads from and have room for a second line.**
+
+### Admin panel
+
+- **Settings that are switches showed "off" when `config.yaml` did not name
+  them.** Five of them are on unless the file says otherwise (allowing
+  custom usernames, the API documentation, the panel by IP, CORS with
+  credentials, and creating addresses over the API): the page showed them
+  off, and a save - of anything - wrote them as it showed them, turning each
+  one off. Without `web.hostname` such a save was refused altogether, since
+  the panel may not be reached by IP then. The server now tells with the
+  file what is in force for each switch the file leaves out (`defaults`, an
+  addition to the answer of `GET` and `PUT /api/v1/admin/config`), the page
+  shows that, and a save sends only the switches that were changed.
+- **The list of mails and the list of addresses.** The answer to an earlier
+  request no longer lands over a later one; the detail dialog opens at once
+  and says that the mail is on its way (there was nothing to see for the
+  click until it had come); when the last row of the last page is deleted the
+  page before is shown, not an empty one; "view in email management" on the
+  addresses page arrives with the address to look for; the refresh buttons
+  have a name; a network error is a message and not only a line in the
+  console.
+- **A page of the panel was blank until the server had answered**, on every
+  page opened. Whether there is a token is known without asking; the page
+  shows at once. The sidebar is as high as the screen with the banner above
+  it, not a whole screen on its own.
+- **`/admin` with a token that works goes on to the panel.** The page of the
+  form was what one came to who was logged in already.
+- **The dashboard** asks once per change and leaves late answers alone, stops
+  asking for the usage while the tab is hidden, and its chart answers the
+  arrow keys and the pointer in a language that reads from the right.
+- **Short domains**: the form is not saved before its settings have come; the
+  module being absent is told from a network error; a refusal is said on the
+  page.
+- **Domains**: a count that could not be made is said as such, not as 0; the
+  pages have their roles, their column headers and names for the controls
+  that have no text.
+
+### Changed
+
+- **A colour for each mailbox.** The temporary mailbox is indigo, the short
+  mailbox teal, the permanent mailbox amber: in the tab of the header, on the
+  tile of the address, on the selected row and the unread rows of the list,
+  on the ring of the time left, on the empty state, and on the bar at the
+  bottom of a phone.
+- **Colours where they say something.** Every sender has an avatar in one of
+  eight colours, the same for the same sender. The tiles of About, Privacy,
+  the setup wizard and the lists under the titles of the mailboxes, and the
+  statistics of the admin panel, are in the tint of what they say. An
+  attachment's tile is in the colour of its kind (a PDF red, a sheet green, a
+  picture violet, an archive orange). The primary button has a gradient, the
+  tint at the top of the page three colours. Every pair of text and
+  background was measured: 70 pairs, all at 4.5:1 or more, in both themes.
+- **The footer lists the pages from the header's own list**, so that the two
+  cannot differ.
+
+### Unchanged
+
+- The mail sandbox, the DOMPurify configuration, `target=_blank` with
+  `noopener noreferrer`, the CSP, the nginx configuration and the access-log
+  redaction are as they were. Remote images are left out more thoroughly,
+  not less.
+- No per-IP limit and no `create_per_minute` limit is enabled on any
+  installation by this release: what a `config.yaml` says stays what is in
+  force.
+
 ## [1.7.1] - 2026-12-05
 
 Fixes of what 1.7.0 got wrong in the layout. Two were seen on the live site;

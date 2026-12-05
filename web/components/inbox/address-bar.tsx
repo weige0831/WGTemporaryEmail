@@ -5,6 +5,7 @@ import { Check, Mail } from "lucide-react"
 import { ExpiryRing } from "@/components/inbox/expiry-ring"
 import { useCopy } from "@/hooks/use-copy"
 import { useI18n } from "@/lib/i18n"
+import { KIND_TILE } from "@/components/tones"
 import { cn } from "@/lib/utils"
 
 // The address of the mailbox, large, with what is done to it. This is the one
@@ -63,17 +64,20 @@ export function AddressBar({
   const { copied, copy } = useCopy(1600)
 
   return (
-    <section aria-label={label} className="animate-fade-up rounded-xl border bg-card p-4 shadow-card sm:p-5">
+    <section
+      aria-label={label}
+      className="animate-fade-up rounded-xl border bg-card bg-gradient-to-br from-card via-card to-[hsl(var(--kind)/0.1)] p-4 shadow-card sm:p-5"
+    >
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-3">
           <div
             aria-hidden
-            className="hidden h-12 w-12 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-[hsl(var(--brand-from))] to-[hsl(var(--brand-to))] text-white shadow-xs sm:grid"
+            className={cn("hidden h-12 w-12 shrink-0 place-items-center rounded-xl sm:grid", KIND_TILE)}
           >
             <Mail className="h-5 w-5" />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
+            <p className="text-xs font-medium uppercase tracking-wide text-kind-ink">{label}</p>
             <div className="flex items-center gap-2">
               {/* The button starts half a padding to the left, so that the
                   address lines up with the label above, and is as wide as
@@ -81,15 +85,21 @@ export function AddressBar({
               <button
                 type="button"
                 onClick={() => copy(email)}
-                aria-label={copied ? t("common.copied") : `${t("ui.clickToCopy")}: ${email}`}
+                // Its name stays the same when "copied" appears: a name
+                // that changes under the pointer is said again, whole.
+                aria-label={`${t("ui.clickToCopy")}: ${email}`}
                 className="-ms-2 h-auto min-w-0 max-w-[calc(100%+0.5rem)] justify-start rounded-md px-2 py-1 transition-colors duration-fast hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <span
                   title={t("ui.clickToCopy")}
                   // Not cut short with an ellipsis: the address is what the
                   // page is for, and a long one goes on to a second line
-                  // (addressPieces).
-                  className="block font-mono text-lg tracking-tight text-foreground text-balance transition-colors duration-fast hover:text-primary sm:text-xl"
+                  // (addressPieces). It reads from the left whatever the
+                  // language does: the pieces are boxes, and boxes in a page
+                  // that reads from the right were put from the right - "com
+                  // example. demo@" in Arabic. Aligned as the page is.
+                  dir="ltr"
+                  className="block font-mono text-lg tracking-tight text-foreground text-balance transition-colors duration-fast hover:text-primary rtl:text-right sm:text-xl"
                 >
                   {addressPieces(email).map((piece, index) => (
                     <span key={index} className="inline-block max-w-full align-bottom [overflow-wrap:anywhere]">
@@ -99,7 +109,10 @@ export function AddressBar({
                 </span>
               </button>
               {copied && (
-                <span className="inline-flex shrink-0 animate-pop items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success">
+                <span
+                  role="status"
+                  className="inline-flex shrink-0 animate-pop items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-xs font-medium text-success"
+                >
                   <Check className="h-3.5 w-3.5" aria-hidden />
                   {t("common.copied")}
                 </span>
@@ -121,7 +134,9 @@ export function AddressBar({
                     : "border-border bg-background text-muted-foreground",
               )}
             >
-              <ExpiryRing remainingMs={remainingMs} totalMs={totalMs} />
+              {/* No ring on a mailbox that does not expire: an empty one
+                  beside "never expires" reads as one that has. */}
+              {remainingMs !== null && <ExpiryRing remainingMs={remainingMs} totalMs={totalMs} />}
               {expiryText}
             </span>
           )}
@@ -130,12 +145,14 @@ export function AddressBar({
             type="button"
             role="switch"
             aria-checked={autoRefresh}
-            aria-label={t("ui.autoRefresh")}
+            // Its name has the words that are read on it ("Live", "Paused").
+            aria-label={`${t("ui.autoRefresh")}: ${autoRefresh ? t("ui.live") : t("ui.paused")}`}
             onClick={() => onAutoRefreshChange(!autoRefresh)}
             className={cn(
               "inline-flex h-9 items-center gap-2 rounded-full border px-3 text-xs font-medium transition-colors duration-fast focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm",
+              // Live is green, as it is wherever something is running.
               autoRefresh
-                ? "border-primary/30 bg-primary/10 text-primary"
+                ? "border-success/30 bg-success/10 text-success"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
             )}
           >

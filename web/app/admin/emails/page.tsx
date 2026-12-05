@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { Search, Trash2, Eye, RefreshCw } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { Search, Trash2, Eye, RefreshCw, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent } from "@/components/ui/card"
@@ -20,10 +20,10 @@ import {
   type AdminEmailList,
   type AdminEmailDetail,
   formatDateTime,
-  formatBytesZh,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
 import { toast } from "@/lib/notify"
+import { formatBytes } from "@/lib/utils"
 
 const PER_PAGE = 20
 
@@ -35,25 +35,50 @@ export default function AdminEmails() {
   const [searchInput, setSearchInput] = useState("")
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState("")
+  // The mail being looked at: its id while it is on its way (the dialog is
+  // open then), the mail itself once it has come.
+  const [viewing, setViewing] = useState<string | null>(null)
   const [detail, setDetail] = useState<AdminEmailDetail | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
+  // The number of the latest request for the list, and of the latest mail
+  // asked for: an answer to an earlier one is left alone (a slow search
+  // arriving under text changed since; "View" on a second mail before the
+  // first was shown).
+  const listSeq = useRef(0)
+  const detailSeq = useRef(0)
 
   const fetchEmails = async (p = page, q = search) => {
+    const mine = ++listSeq.current
     setLoading(true)
     setError("")
     try {
       const res = await adminApi.listEmails({ page: p, per_page: PER_PAGE, search: q || undefined })
+      if (listSeq.current !== mine) return
+      // The last mail of the last page deleted: that page is empty now. The
+      // one before is shown, not "no emails" on "page 3 of 2".
+      if (res.items.length === 0 && p > 1) {
+        setPage(p - 1)
+        await fetchEmails(p - 1, q)
+        return
+      }
+      if (res.page !== p) setPage(res.page)
       setData(res)
     } catch (e) {
+      if (listSeq.current !== mine) return
       if (e instanceof ApiError) setError(e.message)
       else setError(t("admin.loadFailed"))
     } finally {
-      setLoading(false)
+      if (listSeq.current === mine) setLoading(false)
     }
   }
 
   useEffect(() => {
-    fetchEmails(1, "")
+    // "View in email management" on the addresses page comes with the
+    // address to look for.
+    const wanted = new URLSearchParams(window.location.search).get("search")?.trim() || ""
+    setSearchInput(wanted)
+    setSearch(wanted)
+    fetchEmails(1, wanted)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -63,14 +88,28 @@ export default function AdminEmails() {
     fetchEmails(1, searchInput)
   }
 
+  const closeDetail = () => {
+    setViewing(null)
+    setDetail(null)
+  }
+
   const handleView = async (id: string) => {
+    const mine = ++detailSeq.current
     setDetailLoading(true)
+    // Open now, and say in it that the mail is on its way: until it had come
+    // there was nothing to be seen for the click.
+    setDetail(null)
+    setViewing(id)
     try {
-      setDetail(await adminApi.getEmail(id))
+      const got = await adminApi.getEmail(id)
+      if (detailSeq.current !== mine) return
+      setDetail(got)
     } catch (e) {
+      if (detailSeq.current !== mine) return
+      closeDetail()
       if (e instanceof ApiError) toast.error(e.message)
     } finally {
-      setDetailLoading(false)
+      if (detailSeq.current === mine) setDetailLoading(false)
     }
   }
 
@@ -78,7 +117,7 @@ export default function AdminEmails() {
     if (!confirm(t("admin.deleteEmailConfirm"))) return
     try {
       await adminApi.deleteEmail(id)
-      setDetail(null)
+      if (viewing === id) closeDetail()
       fetchEmails()
     } catch (e) {
       if (e instanceof ApiError) toast.error(e.message)
@@ -94,9 +133,14 @@ export default function AdminEmails() {
           <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
           <Input
             placeholder={t("admin.searchEmailsPlaceholder")}
+            aria-label={t("admin.searchEmailsPlaceholder")}
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleSearch()}
+            // Not the Enter that ends an IME composition (Safari sends it as
+            // a plain one).
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) handleSearch()
+            }}
             className="pl-8"
           />
         </div>
@@ -110,7 +154,11 @@ export default function AdminEmails() {
         </Button>
       </div>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
       <Card>
         <CardContent className="p-0">
@@ -118,19 +166,19 @@ export default function AdminEmails() {
           <table className="w-full text-sm min-w-[640px]">
             <thead>
               <tr className="border-b text-left text-muted-foreground">
-                <th className="p-3 font-medium">{t("admin.subject")}</th>
-                <th className="p-3 font-medium">{t("admin.fromCol")}</th>
-                <th className="p-3 font-medium">{t("admin.toCol")}</th>
-                <th className="p-3 font-medium">{t("admin.timeCol")}</th>
-                <th className="p-3 font-medium">{t("admin.sizeCol")}</th>
-                <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.subject")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.fromCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.toCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.timeCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.sizeCol")}</th>
+                <th scope="col" className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
               </tr>
             </thead>
             <tbody className="divide-y">
               {data?.items.length === 0 && (
                 <tr>
                   <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                    {t("admin.noEmails")}
+                    {search ? t("ui.noMatches") : t("admin.noEmails")}
                   </td>
                 </tr>
               )}
@@ -150,7 +198,7 @@ export default function AdminEmails() {
                     {formatDateTime(e.received_at)}
                   </td>
                   <td className="p-3 whitespace-nowrap text-muted-foreground">
-                    {formatBytesZh(e.size_bytes)}
+                    {formatBytes(e.size_bytes)}
                   </td>
                   <td className="p-3 text-right whitespace-nowrap">
                     <Button size="sm" variant="ghost" onClick={() => handleView(e.id)}>
@@ -211,82 +259,83 @@ export default function AdminEmails() {
       )}
 
       {/* 邮件详情 */}
-      <Dialog open={!!detail} onOpenChange={(open) => !open && setDetail(null)}>
+      <Dialog open={viewing !== null} onOpenChange={(open) => !open && closeDetail()}>
         <DialogContent className="sm:max-w-2xl max-h-[85vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{detail?.subject || t("admin.noSubject")}</DialogTitle>
-            <DialogDescription>
-              {detailLoading ? (
-                t("admin.loading")
-              ) : (
-                <>
-                  <span className="font-mono">{detail?.from_address}</span> →{" "}
-                  <span className="font-mono">{detail?.addresses.join(", ")}</span>
-                  <br />
-                  {detail && formatDateTime(detail.received_at)}
-                </>
-              )}
-            </DialogDescription>
-          </DialogHeader>
-          {detail && (
-            <div className="space-y-4 text-sm">
-              <div className="flex flex-wrap gap-2">
-                {detail.dkim_valid !== null && (
-                  <Badge variant={detail.dkim_valid ? "success" : "destructive"}>
-                    {detail.dkim_valid ? t("admin.dkimPass") : t("admin.dkimFail")}
-                  </Badge>
-                )}
-                {detail.spf_result && <Badge variant="outline">SPF: {detail.spf_result}</Badge>}
-                {detail.dmarc_result && <Badge variant="outline">DMARC: {detail.dmarc_result}</Badge>}
-                {detail.has_attachments && (
-                  <Badge variant="secondary">{t("admin.attachmentsN", { n: detail.attachments.length })}</Badge>
-                )}
-              </div>
-
-              {detail.attachments.length > 0 && (
-                <div>
-                  <h4 className="font-semibold mb-2">{t("admin.attachments")}</h4>
-                  <ul className="space-y-1">
-                    {detail.attachments.map((a) => (
-                      <li key={a.id} className="text-muted-foreground">
-                        {a.filename}（{formatBytesZh(a.size_bytes)}）
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              {detail.body_plain ? (
-                <pre className="whitespace-pre-wrap font-mono text-xs bg-muted p-3 rounded-md">
-                  {detail.body_plain}
-                </pre>
-              ) : detail.body_html ? (
-                <EmailHtmlFrame
-                  html={detail.body_html}
-                  className="w-full min-h-[300px] border bg-white dark:brightness-90 rounded-md"
-                />
-              ) : (
-                <p className="text-muted-foreground italic">{t("admin.noContent")}</p>
-              )}
-
-              <details>
-                <summary className="cursor-pointer text-muted-foreground">{t("admin.viewRawHeaders")}</summary>
-                <pre className="whitespace-pre-wrap font-mono text-xs bg-muted p-3 rounded-md mt-2">
-                  {detail.raw_headers}
-                </pre>
-              </details>
-
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => handleDelete(detail.id)}
-                className="w-full"
-              >
-                <Trash2 className="h-4 w-4 mr-2" />
-                {t("admin.deleteThisEmail")}
-              </Button>
+          {detailLoading ? (
+            <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground">
+              <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />
+              {t("admin.loading")}
             </div>
-          )}
+          ) : detail ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>{detail.subject || t("admin.noSubject")}</DialogTitle>
+                <DialogDescription>
+                  <span className="font-mono">{detail.from_address}</span> →{" "}
+                  <span className="font-mono">{detail.addresses.join(", ")}</span>
+                  <br />
+                  {formatDateTime(detail.received_at)}
+                </DialogDescription>
+              </DialogHeader>
+              <div className="space-y-4 text-sm">
+                <div className="flex flex-wrap gap-2">
+                  {detail.dkim_valid !== null && (
+                    <Badge variant={detail.dkim_valid ? "success" : "destructive"}>
+                      {detail.dkim_valid ? t("admin.dkimPass") : t("admin.dkimFail")}
+                    </Badge>
+                  )}
+                  {detail.spf_result && <Badge variant="outline">SPF: {detail.spf_result}</Badge>}
+                  {detail.dmarc_result && <Badge variant="outline">DMARC: {detail.dmarc_result}</Badge>}
+                  {detail.has_attachments && (
+                    <Badge variant="secondary">{t("admin.attachmentsN", { n: detail.attachments.length })}</Badge>
+                  )}
+                </div>
+
+                {detail.attachments.length > 0 && (
+                  <div>
+                    <h4 className="font-semibold mb-2">{t("admin.attachments")}</h4>
+                    <ul className="space-y-1">
+                      {detail.attachments.map((a) => (
+                        <li key={a.id} className="text-muted-foreground">
+                          {a.filename} ({formatBytes(a.size_bytes)})
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {detail.body_plain ? (
+                  <pre className="whitespace-pre-wrap font-mono text-xs bg-muted p-3 rounded-md">
+                    {detail.body_plain}
+                  </pre>
+                ) : detail.body_html ? (
+                  <EmailHtmlFrame
+                    html={detail.body_html}
+                    className="w-full min-h-[300px] border bg-white dark:brightness-90 rounded-md"
+                  />
+                ) : (
+                  <p className="text-muted-foreground italic">{t("admin.noContent")}</p>
+                )}
+
+                <details>
+                  <summary className="cursor-pointer text-muted-foreground">{t("admin.viewRawHeaders")}</summary>
+                  <pre className="whitespace-pre-wrap font-mono text-xs bg-muted p-3 rounded-md mt-2">
+                    {detail.raw_headers}
+                  </pre>
+                </details>
+
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => handleDelete(detail.id)}
+                  className="w-full"
+                >
+                  <Trash2 className="h-4 w-4 mr-2" />
+                  {t("admin.deleteThisEmail")}
+                </Button>
+              </div>
+            </>
+          ) : null}
         </DialogContent>
       </Dialog>
     </div>

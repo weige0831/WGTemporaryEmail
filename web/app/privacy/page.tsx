@@ -24,7 +24,7 @@ export default function PrivacyPage() {
           <p>{t("privacy.collectP2")}</p>
         </TextSection>
 
-        <TextSection icon={Clock} title={t("privacy.retentionTitle")}>
+        <TextSection icon={Clock} tone={5} title={t("privacy.retentionTitle")}>
           <ul>
             <li>{t("privacy.retentionL1")}</li>
             <li>{t("privacy.permanentMailboxNote")}</li>
@@ -35,7 +35,7 @@ export default function PrivacyPage() {
           </ul>
         </TextSection>
 
-        <TextSection icon={EyeOff} title={t("privacy.notCollectTitle")}>
+        <TextSection icon={EyeOff} tone={1} title={t("privacy.notCollectTitle")}>
           <ul>
             <li>{t("privacy.notCollectL1")}</li>
             <li>{t("privacy.notCollectL2")}</li>
@@ -43,7 +43,7 @@ export default function PrivacyPage() {
           </ul>
         </TextSection>
 
-        <TextSection icon={ShieldCheck} title={t("privacy.securityTitle")}>
+        <TextSection icon={ShieldCheck} tone={6} title={t("privacy.securityTitle")}>
           <ul>
             <li>{t("privacy.securityL1")}</li>
             <li>{t("privacy.securityL2")}</li>
@@ -58,7 +58,7 @@ export default function PrivacyPage() {
           <p>{t("privacy.disclaimerP2")}</p>
         </TextSection>
 
-        <TextSection icon={Github} title={t("privacy.contactTitle")}>
+        <TextSection icon={Github} tone={7} title={t("privacy.contactTitle")}>
           <p>
             {t("privacy.contactP1")}{" "}
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="break-all font-mono text-sm">

@@ -48,6 +48,10 @@ export function CopyButton({
     if (await copy(value)) {
       if (announce) toast.success(t("common.copied"))
       onCopied?.()
+    } else {
+      // Said too: a token that is shown once, and not copied, is lost - in
+      // silence, as it was.
+      toast.error(t("common.copyFailed"))
     }
   }
 

@@ -7,6 +7,7 @@ import { Globe, KeyRound, LoaderCircle, Plus, Rocket, Server, Settings2, ShieldC
 import { Brand } from "@/components/brand"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { ThemeToggle } from "@/components/theme-toggle"
+import { toneOf } from "@/components/tones"
 import { Alert } from "@/components/ui/alert"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -18,6 +19,7 @@ import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
 import { useDocumentTitle } from "@/hooks/use-document-title"
 import { useI18n } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ""
 
@@ -32,14 +34,18 @@ function looksLikeIP(value: string): boolean {
   return /^(\d{1,3}\.){3}\d{1,3}$/.test(value)
 }
 
-// One thing to fill in on the first-run page: what it is, and the fields.
+// One thing to fill in on the first-run page: what it is, and the fields. The
+// colour of the tile is the step's (tone: which of the TONES), so that the
+// five are told apart at a glance.
 function Section({
   icon: Icon,
+  tone,
   title,
   description,
   children,
 }: {
   icon: ComponentType<{ className?: string }>
+  tone: number
   title: string
   description: string
   children: ReactNode
@@ -47,7 +53,7 @@ function Section({
   return (
     <section className="space-y-3">
       <div className="flex items-start gap-3">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+        <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
           <Icon className="h-4 w-4" aria-hidden />
         </span>
         <div>
@@ -265,7 +271,7 @@ export default function SetupWizard() {
     <Card className="animate-fade-up">
       <CardHeader className="border-b border-border/60 sm:p-6">
         <div className="flex items-center gap-3">
-          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+          <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${toneOf(5)}`}>
             <Rocket className="h-5 w-5" aria-hidden />
           </span>
           <div>
@@ -282,7 +288,7 @@ export default function SetupWizard() {
         </div>
       )}
       <CardContent className="space-y-8 p-6">
-        <Section icon={KeyRound} title={t("setup.setupKeySection")} description={t("setup.setupKeyDesc")}>
+        <Section icon={KeyRound} tone={1} title={t("setup.setupKeySection")} description={t("setup.setupKeyDesc")}>
           <Input
             value={setupKey}
             aria-label={t("setup.setupKeySection")}
@@ -294,7 +300,7 @@ export default function SetupWizard() {
           />
         </Section>
 
-        <Section icon={Globe} title={t("setup.domainsSection")} description={t("setup.domainsDesc")}>
+        <Section icon={Globe} tone={7} title={t("setup.domainsSection")} description={t("setup.domainsDesc")}>
           <div className="space-y-2">
             {domains.map((d, i) => (
               <div key={i} className="flex gap-2">
@@ -326,7 +332,7 @@ export default function SetupWizard() {
           </div>
         </Section>
 
-        <Section icon={Server} title={t("setup.hostnameSection")} description={t("setup.hostnameDesc")}>
+        <Section icon={Server} tone={0} title={t("setup.hostnameSection")} description={t("setup.hostnameDesc")}>
           <Input
             value={hostname}
             aria-label={t("setup.hostnameSection")}
@@ -340,7 +346,7 @@ export default function SetupWizard() {
           />
         </Section>
 
-        <Section icon={ShieldCheck} title={t("setup.tokenSection")} description={t("setup.tokenDesc")}>
+        <Section icon={ShieldCheck} tone={6} title={t("setup.tokenSection")} description={t("setup.tokenDesc")}>
           <div className="flex gap-2">
             <Input
               value={adminToken}
@@ -357,7 +363,7 @@ export default function SetupWizard() {
           </div>
         </Section>
 
-        <Section icon={Settings2} title={t("setup.optionalSection")} description={t("setup.optionalDesc")}>
+        <Section icon={Settings2} tone={4} title={t("setup.optionalSection")} description={t("setup.optionalDesc")}>
           <div className="space-y-4">
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FormField label={t("setup.lifetimeLabel")} htmlFor="setup-lifetime">

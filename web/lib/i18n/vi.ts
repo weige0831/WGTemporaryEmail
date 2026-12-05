@@ -55,6 +55,7 @@ export const vi: Partial<Dict> = {
     expiredNow: "Đã hết hạn - đang tạo địa chỉ mới...",
     usernameLabel: "Tên người dùng",
     domainLabel: "Tên miền",
+    unreadCount: "Chưa đọc: {n}",
   },
   about: {
     aboutTitle: "Giới thiệu về WGTemporaryEmail",
@@ -160,6 +161,7 @@ export const vi: Partial<Dict> = {
     failedLogin: "Token không hợp lệ hoặc hộp thư không tồn tại",
     usernameTaken: "Tên người dùng này đã được dùng",
     needUsername: "Nhập tên người dùng",
+    usernameInvalid: "Không thể dùng tên này: 3–64 chữ cái, chữ số, dấu chấm, gạch nối hoặc gạch dưới, và không phải tên máy chủ dành riêng.",
   },
   mailView: {
     remoteBlocked: "Không hiển thị hình ảnh từ máy chủ khác: tải chúng lên sẽ cho người gửi biết thư này đã được mở.",
@@ -183,6 +185,7 @@ export const vi: Partial<Dict> = {
     toLight: "Chuyển sang giao diện sáng",
     toDark: "Chuyển sang giao diện tối",
     reload: "Tải lại",
+    copyFailed: "Không thể sao chép. Hãy chọn văn bản và sao chép thủ công.",
   },
   ui: {
     clickToCopy: "Nhấn để sao chép",

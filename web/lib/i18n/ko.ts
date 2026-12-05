@@ -55,6 +55,7 @@ export const ko: Partial<Dict> = {
     expiredNow: "만료됨 - 새 주소를 생성하는 중...",
     usernameLabel: "사용자 이름",
     domainLabel: "도메인",
+    unreadCount: "읽지 않음 {n}개",
   },
   about: {
     aboutTitle: "WGTemporaryEmail 소개",
@@ -160,6 +161,7 @@ export const ko: Partial<Dict> = {
     failedLogin: "토큰이 잘못되었거나 메일함이 없습니다",
     usernameTaken: "이 사용자 이름은 이미 사용 중입니다",
     needUsername: "사용자 이름을 입력하세요",
+    usernameInvalid: "이 사용자 이름은 사용할 수 없습니다. 3~64자의 영문, 숫자, 점, 하이픈, 밑줄만 가능하며 서버가 예약한 이름은 사용할 수 없습니다.",
   },
   mailView: {
     remoteBlocked: "다른 서버의 이미지는 표시되지 않습니다. 불러오면 발신자에게 이 메일이 열렸음이 전달됩니다.",
@@ -183,6 +185,7 @@ export const ko: Partial<Dict> = {
     toLight: "라이트 테마로 전환",
     toDark: "다크 테마로 전환",
     reload: "다시 불러오기",
+    copyFailed: "복사하지 못했습니다. 텍스트를 직접 선택하여 복사하세요.",
   },
   ui: {
     clickToCopy: "클릭하여 복사",

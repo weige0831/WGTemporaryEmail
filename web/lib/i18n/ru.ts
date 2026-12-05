@@ -55,6 +55,7 @@ export const ru: Partial<Dict> = {
     expiredNow: "Истёк - создаём новый адрес...",
     usernameLabel: "Имя пользователя",
     domainLabel: "Домен",
+    unreadCount: "Непрочитанных: {n}",
   },
   about: {
     aboutTitle: "О WGTemporaryEmail",
@@ -160,6 +161,7 @@ export const ru: Partial<Dict> = {
     failedLogin: "Неверный токен или ящик не существует",
     usernameTaken: "Это имя пользователя уже занято",
     needUsername: "Введите имя пользователя",
+    usernameInvalid: "Это имя нельзя использовать: 3–64 буквы, цифры, точки, дефисы или подчёркивания, и не имя, зарезервированное сервером.",
   },
   mailView: {
     remoteBlocked: "Изображения с других серверов не показаны: их загрузка сообщила бы отправителю, что это письмо открыто.",
@@ -183,6 +185,7 @@ export const ru: Partial<Dict> = {
     toLight: "Переключить на светлую тему",
     toDark: "Переключить на тёмную тему",
     reload: "Перезагрузить",
+    copyFailed: "Не удалось скопировать. Выделите текст и скопируйте его вручную.",
   },
   ui: {
     clickToCopy: "Нажмите, чтобы скопировать",

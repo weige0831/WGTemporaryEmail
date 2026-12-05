@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useState } from "react"
-import { CircleCheck, Copy, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
+import { CircleCheck, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { CopyButton } from "@/components/ui/copy-button"
 import { Input } from "@/components/ui/input"
 import {
   adminApi,
@@ -13,7 +14,6 @@ import {
   type ApiTokenSummary,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
-import { copyToClipboard } from "@/lib/utils"
 
 const SCOPE_TEMP = "temp.create"
 const SCOPE_PERMANENT = "permanent.create"
@@ -35,9 +35,16 @@ export default function AdminTokens() {
   const [creating, setCreating] = useState(false)
   const [busyId, setBusyId] = useState("")
   const [newToken, setNewToken] = useState("")
-  const [copied, setCopied] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  // Whether the list has been asked for at least once: until it has, the
+  // page said "No tokens" - it is in the HTML the page starts with - and so
+  // it did for good when the request failed.
+  const [loaded, setLoaded] = useState(false)
+  // The same request running twice in the same instant is refused here
+  // (Enter twice, before the page had drawn the busy button): a second token
+  // was made, and the first - the one on screen - lost.
+  const working = useRef(false)
 
   const fetchTokens = async () => {
     setError("")
@@ -48,6 +55,8 @@ export default function AdminTokens() {
     } catch (e) {
       if (e instanceof ApiError) setError(e.message)
       else setError(t("admin.loadFailed"))
+    } finally {
+      setLoaded(true)
     }
   }
 
@@ -66,13 +75,14 @@ export default function AdminTokens() {
   }
 
   const handleCreate = async () => {
+    if (working.current) return
     const trimmed = name.trim()
     if (!trimmed || scopes.size === 0) return
+    working.current = true
     setCreating(true)
     setError("")
     setNotice("")
     setNewToken("")
-    setCopied(false)
     try {
       const created = await adminApi.createToken(trimmed, [...scopes])
       setNewToken(created.token)
@@ -84,16 +94,7 @@ export default function AdminTokens() {
       else setError(t("admin.tokenCreateFailed"))
     } finally {
       setCreating(false)
-    }
-  }
-
-  const handleCopy = async () => {
-    try {
-      await copyToClipboard(newToken)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // 剪贴板不可用时用户仍可手动全选复制
+      working.current = false
     }
   }
 
@@ -122,8 +123,9 @@ export default function AdminTokens() {
       setNotice(t("admin.tokenDeletedNotice", { name: token.name }))
       await fetchTokens()
     } catch (e) {
+      // Said of the deletion, not of an update.
       if (e instanceof ApiError) setError(e.message)
-      else setError(t("admin.tokenUpdateFailed"))
+      else setError(t("admin.tokenDeleteFailed"))
     } finally {
       setBusyId("")
     }
@@ -158,7 +160,11 @@ export default function AdminTokens() {
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("admin.tokenNamePlaceholder")}
-              onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+              // Not the Enter that ends an IME composition (Safari sends it
+              // as a plain one).
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void handleCreate()
+              }}
               className="mt-1 max-w-md"
               maxLength={100}
             />
@@ -226,10 +232,7 @@ export default function AdminTokens() {
               </p>
               <div className="flex flex-wrap items-center gap-2">
                 <code className="rounded bg-muted px-2 py-1 text-xs sm:text-sm break-all">{newToken}</code>
-                <Button size="sm" variant="outline" onClick={handleCopy}>
-                  <Copy className="h-3.5 w-3.5 mr-1.5" />
-                  {copied ? t("admin.copied") : t("admin.copyToken")}
-                </Button>
+                <CopyButton value={newToken} label={t("admin.copyToken")} size="sm" />
               </div>
               <p className="text-xs text-warning">{t("admin.tokenCreatedWarning")}</p>
             </div>
@@ -238,8 +241,16 @@ export default function AdminTokens() {
         </CardContent>
       </Card>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && <p className="text-sm text-primary">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-primary">
+          {notice}
+        </p>
+      )}
 
       <Card>
         <CardHeader className="pb-3">
@@ -270,7 +281,14 @@ export default function AdminTokens() {
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {tokens.length === 0 && (
+                {!loaded && (
+                  <tr>
+                    <td colSpan={7} className="p-6 text-center text-muted-foreground">
+                      {t("admin.loading")}
+                    </td>
+                  </tr>
+                )}
+                {loaded && tokens.length === 0 && (
                   <tr>
                     <td colSpan={7} className="p-6 text-center text-muted-foreground">
                       {t("admin.noTokens")}
@@ -317,6 +335,7 @@ export default function AdminTokens() {
                         variant="ghost"
                         disabled={busyId === token.id}
                         onClick={() => handleDelete(token)}
+                        aria-label={t("admin.deleteToken")}
                         title={t("admin.deleteToken")}
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />

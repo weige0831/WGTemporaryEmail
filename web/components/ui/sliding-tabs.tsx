@@ -9,10 +9,15 @@ import { cn } from "@/lib/utils"
 export function SlidingTabs({
   className,
   activeIndex,
+  chips,
   children,
 }: {
   className?: string
+  // Which item is chosen; below 0, none.
   activeIndex: number
+  // The chip of each item in turn (a colour per item); white is the look
+  // when there are none.
+  chips?: readonly string[]
   children: ReactNode
 }) {
   const container = useRef<HTMLDivElement>(null)
@@ -22,7 +27,12 @@ export function SlidingTabs({
 
   useLayoutEffect(() => {
     const el = container.current
-    if (!el) return
+    // Nothing chosen (activeIndex below 0): no chip, also when there was one
+    // on the page before.
+    if (!el || activeIndex < 0) {
+      setIndicator(null)
+      return
+    }
     const item = el.querySelectorAll<HTMLElement>("[data-tab]")[activeIndex] as HTMLElement | undefined
     const update = () => {
       if (!item) return
@@ -51,7 +61,10 @@ export function SlidingTabs({
           // Physical, both of them (left + offsetLeft): in a right-to-left
           // language the first tab is at the right, and "start" would put the
           // chip there and then push it out of the page.
-          "absolute inset-y-1 left-0 rounded-full bg-card shadow-xs",
+          chips
+            ? // A colour, and a shadow of the colour of the page under it.
+              cn("absolute inset-y-1 left-0 rounded-full", chips[activeIndex], "shadow-[0_3px_10px_-3px_hsl(var(--kind)/0.6)]")
+            : "absolute inset-y-1 left-0 rounded-full bg-card shadow-xs",
           ready && "transition-[transform,width] duration-base ease-out",
         )}
         style={

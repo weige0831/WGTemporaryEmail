@@ -47,6 +47,17 @@
     --brand-to: 258 84% 62%;
     --radius: 0.75rem;
 
+    /* The three mailboxes, a colour each: the tile by the address, the tab
+       that is in use, the tint at the top of the page. Which one is in force
+       is set by data-mailbox on the page (MailboxPageShell); a page that is
+       not a mailbox has the first. "ink" is deep enough to be read on a card
+       (4.5:1 at least), "solid" carries white as well. */
+    --kind: 243 75% 59%;
+    --kind-from: 243 75% 59%;
+    --kind-to: 258 84% 62%;
+    --kind-ink: 244 58% 45%;
+    --kind-solid: 243 75% 54%;
+
     /* Elevation: soft stacked shadows on the light theme, a hairline of light
        on the top edge plus deep shadows on the dark one. */
     --shadow-xs: 0 1px 2px rgb(16 24 40 / 0.06);
@@ -54,9 +65,9 @@
     --shadow-card-hover: 0 2px 4px rgb(16 24 40 / 0.06), 0 12px 24px -6px rgb(16 24 40 / 0.14);
     --shadow-popover: 0 4px 12px -2px rgb(16 24 40 / 0.1), 0 24px 48px -12px rgb(16 24 40 / 0.24);
     --shadow-drawer: 0 -12px 40px -12px rgb(16 24 40 / 0.3);
-    /* Sender avatars: the hue is set per sender (--avatar-h), the shades here. */
-    --avatar-bg: hsl(var(--avatar-h, 240) 70% 93%);
-    --avatar-fg: hsl(var(--avatar-h, 240) 48% 36%);
+    /* Sender avatars: white initials on a colour; which colour is set by
+       the tone classes after the layers (they say why they are there). */
+    --avatar-fg: #fff;
     /* Motion. Durations and curves; see tailwind.config.ts for the classes. */
     --ease-out: cubic-bezier(0.2, 0, 0, 1);
     --ease-in: cubic-bezier(0.4, 0, 1, 1);
@@ -96,14 +107,42 @@
     --chart-3: 198 93% 60%;
     --brand-from: 235 89% 74%;
     --brand-to: 262 86% 76%;
+    --kind-ink: 235 89% 76%;
 
     --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-card: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 1px 2px rgb(0 0 0 / 0.4);
     --shadow-card-hover: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 12px 28px -8px rgb(0 0 0 / 0.6);
     --shadow-popover: 0 24px 48px -12px rgb(0 0 0 / 0.7);
     --shadow-drawer: 0 -12px 40px -12px rgb(0 0 0 / 0.7);
-    --avatar-bg: hsl(var(--avatar-h, 240) 22% 22%);
-    --avatar-fg: hsl(var(--avatar-h, 240) 75% 82%);
+  }
+
+  [data-mailbox="short"] {
+    --kind: 174 72% 36%;
+    --kind-from: 168 76% 42%;
+    --kind-to: 194 90% 50%;
+    --kind-ink: 175 85% 22%;
+    --kind-solid: 174 80% 28%;
+  }
+
+  [data-mailbox="permanent"] {
+    --kind: 28 92% 50%;
+    --kind-from: 38 96% 50%;
+    --kind-to: 20 94% 54%;
+    --kind-ink: 24 88% 34%;
+    --kind-solid: 26 90% 39%;
+  }
+
+  /* In the dark theme the ink is a light colour, to be read on a dark card. */
+  .dark [data-mailbox="temp"] {
+    --kind-ink: 235 89% 76%;
+  }
+
+  .dark [data-mailbox="short"] {
+    --kind-ink: 172 78% 62%;
+  }
+
+  .dark [data-mailbox="permanent"] {
+    --kind-ink: 38 96% 64%;
   }
 
   * {
@@ -224,21 +263,20 @@
     }
   }
 
-  /* A soft tint at the very top of the page, in the colour of the accent. */
+  /* The top of the page, tinted: the colour of the mailbox in the middle,
+     a breath of sky at one end and of fuchsia at the other. */
   .bg-glow {
-    background-image: radial-gradient(
-      56rem 22rem at 50% -6rem,
-      hsl(var(--primary) / 0.09),
-      transparent 70%
-    );
+    background-image:
+      radial-gradient(56rem 24rem at 50% -8rem, hsl(var(--kind) / 0.14), transparent 70%),
+      radial-gradient(36rem 18rem at 6% -5rem, hsl(200 90% 55% / 0.09), transparent 70%),
+      radial-gradient(36rem 18rem at 94% -5rem, hsl(318 82% 60% / 0.08), transparent 70%);
   }
 
   .dark .bg-glow {
-    background-image: radial-gradient(
-      56rem 22rem at 50% -6rem,
-      hsl(var(--primary) / 0.14),
-      transparent 70%
-    );
+    background-image:
+      radial-gradient(56rem 24rem at 50% -8rem, hsl(var(--kind) / 0.2), transparent 70%),
+      radial-gradient(36rem 18rem at 6% -5rem, hsl(200 90% 55% / 0.1), transparent 70%),
+      radial-gradient(36rem 18rem at 94% -5rem, hsl(318 82% 60% / 0.09), transparent 70%);
   }
 
   /* A control that is only an icon says what it is under the pointer
@@ -348,6 +386,46 @@
     background-size: 200% 100%;
     background-repeat: no-repeat;
   }
+}
+
+/* Sender avatars: eight colours, each deep enough for white initials where
+   the initial is (the middle of the tile: 4.5:1 at least, measured). Which
+   one a sender gets is
+   decided in senderOf (lib/format.ts), which puts the name of the class
+   together at run time. The whole name is then nowhere in the sources, and a
+   rule in a layer whose class the sources do not contain is left out by
+   Tailwind - which is what happened to them in a layer: no avatar had a
+   colour at all. Outside the layers a rule is kept whatever the sources say. */
+.avatar-tone-0 {
+  --avatar-bg: linear-gradient(135deg, #4f46e5, #7c3aed);
+}
+
+.avatar-tone-1 {
+  --avatar-bg: linear-gradient(135deg, #7c3aed, #c026d3);
+}
+
+.avatar-tone-2 {
+  --avatar-bg: linear-gradient(135deg, #e11d48, #db2777);
+}
+
+.avatar-tone-3 {
+  --avatar-bg: linear-gradient(135deg, #c2410c, #db530b);
+}
+
+.avatar-tone-4 {
+  --avatar-bg: linear-gradient(135deg, #15803d, #149142);
+}
+
+.avatar-tone-5 {
+  --avatar-bg: linear-gradient(135deg, #0f766e, #0d9488);
+}
+
+.avatar-tone-6 {
+  --avatar-bg: linear-gradient(135deg, #0e7490, #088dad);
+}
+
+.avatar-tone-7 {
+  --avatar-bg: linear-gradient(135deg, #2563eb, #0284c7);
 }
 
 /* The starting style of a row that opens: folded. Browsers without

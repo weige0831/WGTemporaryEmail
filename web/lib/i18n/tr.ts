@@ -55,6 +55,7 @@ export const tr: Partial<Dict> = {
     expiredNow: "Süresi doldu - yeni adres oluşturuluyor...",
     usernameLabel: "Kullanıcı adı",
     domainLabel: "Alan adı",
+    unreadCount: "Okunmamış: {n}",
   },
   about: {
     aboutTitle: "WGTemporaryEmail Hakkında",
@@ -160,6 +161,7 @@ export const tr: Partial<Dict> = {
     failedLogin: "Anahtar geçersiz veya posta kutusu yok",
     usernameTaken: "Bu kullanıcı adı zaten alınmış",
     needUsername: "Bir kullanıcı adı girin",
+    usernameInvalid: "Bu ad kullanılamaz: 3-64 harf, rakam, nokta, kısa çizgi veya alt çizgi; sunucunun ayırdığı bir ad olmamalı.",
   },
   mailView: {
     remoteBlocked: "Diğer sunuculardaki görseller gösterilmiyor: yüklenmeleri, gönderene bu e-postanın açıldığını bildirir.",
@@ -183,6 +185,7 @@ export const tr: Partial<Dict> = {
     toLight: "Açık temaya geç",
     toDark: "Koyu temaya geç",
     reload: "Yeniden yükle",
+    copyFailed: "Kopyalanamadı. Metni seçip elle kopyalayın.",
   },
   ui: {
     clickToCopy: "Kopyalamak için tıkla",

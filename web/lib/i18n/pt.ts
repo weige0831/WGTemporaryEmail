@@ -55,6 +55,7 @@ export const pt: Partial<Dict> = {
     expiredNow: "Expirado - gerando um novo endereço...",
     usernameLabel: "Nome de usuário",
     domainLabel: "Domínio",
+    unreadCount: "Não lidas: {n}",
   },
   about: {
     aboutTitle: "Sobre o WGTemporaryEmail",
@@ -160,6 +161,7 @@ export const pt: Partial<Dict> = {
     failedLogin: "Token inválido ou a caixa não existe",
     usernameTaken: "Este nome de usuário já está em uso",
     needUsername: "Digite um nome de usuário",
+    usernameInvalid: "Este nome não pode ser usado: 3 a 64 letras, dígitos, pontos, hífens ou sublinhados, e não um nome que o servidor reserva.",
   },
   mailView: {
     remoteBlocked: "As imagens de outros servidores não são exibidas: carregá-las avisaria ao remitente que esta mensagem foi aberta.",
@@ -183,6 +185,7 @@ export const pt: Partial<Dict> = {
     toLight: "Mudar para o tema claro",
     toDark: "Mudar para o tema escuro",
     reload: "Recarregar",
+    copyFailed: "Não foi possível copiar. Selecione o texto e copie manualmente.",
   },
   ui: {
     clickToCopy: "Clique para copiar",

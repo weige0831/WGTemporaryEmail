@@ -1,13 +1,14 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { KeyRound, ShieldCheck } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { adminApi, ApiError, setAdminToken } from "@/lib/admin-api"
+import { adminApi, ApiError, clearAdminToken, getAdminToken, setAdminToken } from "@/lib/admin-api"
+import { toneOf } from "@/components/tones"
 import { useDocumentTitle } from "@/hooks/use-document-title"
 import { useI18n } from "@/lib/i18n"
 
@@ -17,10 +18,36 @@ export default function AdminLogin() {
   const [token, setToken] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
+  // The same request running twice in the same instant is refused here
+  // (Enter twice, before the page had drawn the busy button).
+  const working = useRef(false)
 
   useDocumentTitle(t("admin.adminPanel"))
 
+  // A token that is already here, and works, needs no typing: on to the
+  // panel. (The page of the form was what one came to who was logged in
+  // already, from a bookmark or a link.) One that no longer works is taken
+  // out, and the form stays.
+  useEffect(() => {
+    if (!getAdminToken()) return
+    let current = true
+    adminApi
+      .ping()
+      .then(() => {
+        if (current) router.replace("/admin/dashboard")
+      })
+      .catch((e) => {
+        if (current && e instanceof ApiError && e.status === 401) clearAdminToken()
+      })
+    return () => {
+      current = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   const handleLogin = async () => {
+    if (working.current) return
+    working.current = true
     setError("")
     setLoading(true)
     // 先写入本地，用一次真实请求验证令牌
@@ -41,9 +68,11 @@ export default function AdminLogin() {
       } else {
         setError(t("admin.loginFailed"))
       }
-      setAdminToken("")
+      // Taken out, not written as an empty string.
+      clearAdminToken()
     } finally {
       setLoading(false)
+      working.current = false
     }
   }
 
@@ -53,7 +82,7 @@ export default function AdminLogin() {
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
       <Card className="w-full max-w-sm animate-fade-up">
         <CardHeader className="text-center">
-          <span className="mx-auto mb-3 grid h-12 w-12 animate-scale-in place-items-center rounded-xl bg-primary/10 text-primary">
+          <span className={`mx-auto mb-3 grid h-12 w-12 animate-scale-in place-items-center rounded-xl ${toneOf(6)}`}>
             <ShieldCheck className="h-6 w-6" aria-hidden />
           </span>
           <CardTitle className="text-xl">{t("admin.loginTitle")}</CardTitle>
@@ -69,7 +98,9 @@ export default function AdminLogin() {
               value={token}
               onChange={(e) => setToken(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") handleLogin()
+                // Not the Enter that ends an IME composition (Safari sends it
+                // as a plain one), and not while one is on its way.
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !loading) void handleLogin()
               }}
               autoComplete="off"
               spellCheck={false}

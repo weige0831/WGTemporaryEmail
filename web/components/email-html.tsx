@@ -6,15 +6,17 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { useI18n } from "@/lib/i18n"
 import { runtimeConfig } from "@/lib/runtime"
-import { EMAIL_SANDBOX, sanitizeEmailHtml } from "@/lib/utils"
-import { cn } from "@/lib/utils"
+import { EMAIL_SANDBOX, cn, sanitizeEmailHtml } from "@/lib/utils"
 
 // Shows a mail's HTML in a frame of its own. Images from other servers are
 // left out unless the site allows them, or the reader asks for them in this
 // one mail: a remote image tells the sender that the mail was opened.
 //
 // The frame is a column: the notice about left-out images (when there is
-// one) on top, the frame taking the rest of the height it is given.
+// one) on top, the frame taking the rest of the height it is given. The
+// column fills what it is put in and the frame the rest of the column: a
+// frame laid out by itself is its own 150 pixels high, and it scrolled
+// inside them however much room the reading pane had below it.
 export function EmailHtmlFrame({ html, className }: { html: string; className?: string }) {
   const { t } = useI18n()
   const { resolvedTheme } = useTheme()
@@ -45,7 +47,7 @@ export function EmailHtmlFrame({ html, className }: { html: string; className?: 
   )
 
   return (
-    <div className="flex min-h-0 flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {blockedImages > 0 && (
         <Alert variant="info" className="flex shrink-0 flex-wrap items-center gap-2 py-2 [&>svg]:hidden">
           <span className="min-w-0 flex-1">{t("mailView.remoteBlocked")}</span>
@@ -59,7 +61,7 @@ export function EmailHtmlFrame({ html, className }: { html: string; className?: 
         sandbox={EMAIL_SANDBOX}
         referrerPolicy="no-referrer"
         title={t("ui.emailContent")}
-        className={cn("w-full", className)}
+        className={cn("w-full min-h-0 flex-1", className)}
       />
     </div>
   )

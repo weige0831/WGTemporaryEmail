@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import { ArrowLeft, Gauge, RefreshCw, Save } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { adminApi, ApiError } from "@/lib/admin-api"
@@ -103,16 +103,24 @@ export default function RateLimitsPage() {
           </h1>
           <p className="text-sm text-muted-foreground mt-1">{t("admin.rateLimitDesc")}</p>
         </div>
-        <Link href="/admin/config">
-          <Button variant="ghost" size="sm">
-            <ArrowLeft className="h-4 w-4 mr-1" />
-            {t("admin.config")}
-          </Button>
+        {/* The link is the button: a button inside a link is neither (and
+            was read as both). */}
+        <Link href="/admin/config" className={buttonVariants({ variant: "ghost", size: "sm" })}>
+          <ArrowLeft className="h-4 w-4 mr-1" />
+          {t("admin.config")}
         </Link>
       </div>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && <p className="text-sm text-primary">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-primary">
+          {notice}
+        </p>
+      )}
 
       <Card className="border-primary/25">
         <CardHeader className="pb-3">
@@ -194,7 +202,13 @@ export default function RateLimitsPage() {
               <Save className="h-4 w-4 mr-2" />
               {loading ? t("admin.saving") : t("admin.saveReload")}
             </Button>
-            <Button variant="outline" onClick={fetchConfig} disabled={loading}>
+            <Button
+              variant="outline"
+              onClick={fetchConfig}
+              disabled={loading}
+              aria-label={t("admin.refresh")}
+              title={t("admin.refresh")}
+            >
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>

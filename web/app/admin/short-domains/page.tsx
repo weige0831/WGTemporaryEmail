@@ -132,11 +132,13 @@ export default function AdminShortDomains() {
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   // What is in the search box; it becomes a filter once submitted.
   const [searchInput, setSearchInput] = useState("")
-  const [loading, setLoading] = useState(false)
+  // True from the start: with false, "No domains yet" was in the HTML the
+  // page starts with, before anything had been asked for.
+  const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
-  // The module's tables come from a migration; a 503 here usually means it
-  // was not applied yet, which deserves the fix rather than "server error".
+  // The module's tables come from a migration; when the server says that
+  // they are missing, that deserves the fix rather than "server error".
   const [needsMigration, setNeedsMigration] = useState(false)
 
   const [newDomain, setNewDomain] = useState("")
@@ -153,6 +155,10 @@ export default function AdminShortDomains() {
   // spaces or commas. Saved as a list (shortmail.mx_nameservers).
   const [resolvers, setResolvers] = useState("")
   const [saving, setSaving] = useState(false)
+  // Whether the settings were had: without them the card is empty, and
+  // saving would send the defaults as if they were the operator's.
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
+  const [settingsError, setSettingsError] = useState("")
 
   const [categoryRows, setCategoryRows] = useState<CategoryRow[]>([])
   const [savingCategories, setSavingCategories] = useState(false)
@@ -167,7 +173,10 @@ export default function AdminShortDomains() {
 
   const describe = (e: unknown): string => {
     if (e instanceof ApiError) {
-      if (e.status === 503) {
+      // Only the module's own word that its tables are missing (the first
+      // words of what it says) is the migration. Any 503 was taken as it: a
+      // transient one - the proxy during a deploy - left the notice for good.
+      if (e.status === 503 && e.said?.startsWith("Short-domain module is not installed")) {
         setNeedsMigration(true)
         return t("admin.shortNeedsMigration")
       }
@@ -207,6 +216,14 @@ export default function AdminShortDomains() {
         REQUEST_TIMEOUT_MS, t("admin.requestTimeout", { s: REQUEST_TIMEOUT_MS / 1000 }),
       )
       if (mine !== newest.current) return
+      // The last row of the last page deleted: the page is empty now. The
+      // one before is shown.
+      if (res.items.length === 0 && res.page > 1) {
+        await fetchDomains({ ...next, page: res.page - 1 })
+        return
+      }
+      // The module answered: its tables are there, whatever was said before.
+      setNeedsMigration(false)
       setData(res)
       setSelected(new Set())
       setError("")
@@ -314,11 +331,16 @@ export default function AdminShortDomains() {
         })
         rowsSaved.current = JSON.stringify(rows)
         setCategoryRows(rows)
-      } catch {
-        // The settings card stays empty; the domain tools still work.
+        setSettingsLoaded(true)
+      } catch (e) {
+        // The settings card stays empty; the domain tools still work. It is
+        // said, and nothing can be saved from it (it was, with the defaults
+        // in place of the operator's values).
+        setSettingsError(describe(e))
       }
     }
     load()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const refreshAll = async () => {
@@ -721,7 +743,14 @@ export default function AdminShortDomains() {
             </span>
           </label>
           <div className="flex flex-wrap gap-2">
-            <Button onClick={handleSaveSettings} disabled={saving}>{saving ? t("admin.saving") : t("admin.shortSave")}</Button>
+            <Button onClick={handleSaveSettings} disabled={saving || !settingsLoaded}>
+              {saving ? t("admin.saving") : t("admin.shortSave")}
+            </Button>
+            {settingsError && (
+              <p role="alert" className="w-full text-sm text-destructive">
+                {settingsError}
+              </p>
+            )}
             <Button variant="outline" onClick={handleCleanup}>{t("admin.shortCleanupBtn")}</Button>
           </div>
           <p className="text-xs text-muted-foreground">{t("admin.shortCleanupHint")}</p>
@@ -817,9 +846,14 @@ export default function AdminShortDomains() {
           <div className="flex gap-2">
             <Input
               placeholder={t("admin.shortAddPlaceholder")}
+              aria-label={t("admin.shortAddTitle")}
               value={newDomain}
               onChange={(e) => setNewDomain(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+              // Not the Enter that ends an IME composition (Safari sends it
+              // as a plain one), and not while one is being added.
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !adding && newDomain.trim()) void handleAdd()
+              }}
               className="max-w-md font-mono"
             />
             <Button onClick={handleAdd} disabled={adding || !newDomain.trim()}>
@@ -876,8 +910,16 @@ export default function AdminShortDomains() {
         </CardContent>
       </Card>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && <p className="text-sm text-primary">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-primary">
+          {notice}
+        </p>
+      )}
 
       {/* Domain table */}
       <Card>
@@ -1134,9 +1176,14 @@ export default function AdminShortDomains() {
           <div className="flex gap-2">
             <Input
               placeholder={t("admin.shortLookupPlaceholder")}
+              aria-label={t("admin.shortLookupPlaceholder")}
               value={mailboxQuery}
               onChange={(e) => setMailboxQuery(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && searchMailboxes()}
+              onKeyDown={(e) => {
+                // Not the Enter that ends an IME composition (Safari sends
+                // it as a plain one).
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void searchMailboxes()
+              }}
               className="max-w-md font-mono"
             />
             <Button onClick={() => searchMailboxes()} disabled={mailboxSearching || !mailboxQuery.trim()}>

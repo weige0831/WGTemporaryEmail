@@ -55,6 +55,7 @@ export const id: Partial<Dict> = {
     expiredNow: "Kedaluwarsa - membuat alamat baru...",
     usernameLabel: "Nama pengguna",
     domainLabel: "Domain",
+    unreadCount: "Belum dibaca: {n}",
   },
   about: {
     aboutTitle: "Tentang WGTemporaryEmail",
@@ -160,6 +161,7 @@ export const id: Partial<Dict> = {
     failedLogin: "Token tidak valid atau kotak tidak ada",
     usernameTaken: "Nama pengguna ini sudah dipakai",
     needUsername: "Masukkan nama pengguna",
+    usernameInvalid: "Nama ini tidak dapat digunakan: 3–64 huruf, angka, titik, tanda hubung, atau garis bawah, dan bukan nama yang disimpan server.",
   },
   mailView: {
     remoteBlocked: "Gambar dari server lain tidak ditampilkan: memuatnya akan memberi tahu pengirim bahwa email ini telah dibuka.",
@@ -183,6 +185,7 @@ export const id: Partial<Dict> = {
     toLight: "Beralih ke tema terang",
     toDark: "Beralih ke tema gelap",
     reload: "Muat ulang",
+    copyFailed: "Gagal menyalin. Pilih teks dan salin secara manual.",
   },
   ui: {
     clickToCopy: "Klik untuk menyalin",

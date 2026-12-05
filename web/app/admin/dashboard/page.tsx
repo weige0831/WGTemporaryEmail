@@ -16,6 +16,7 @@ import {
 } from "lucide-react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { toneOf } from "@/components/tones"
 import {
   adminApi,
   ApiError,
@@ -26,7 +27,7 @@ import {
   formatBytesZh,
   formatUptime,
 } from "@/lib/admin-api"
-import { useI18n } from "@/lib/i18n"
+import { translate, useI18n } from "@/lib/i18n"
 
 const WINDOWS: StatsWindow[] = ["1d", "7d", "30d", "365d", "all"]
 
@@ -46,21 +47,32 @@ export default function AdminDashboard() {
   const [usageError, setUsageError] = useState("")
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  // The number of the latest request: a window chosen while an earlier one
+  // is on its way leaves that answer alone (the "1d" numbers under the "30d"
+  // tab, when the first answer was the slower).
+  const loadSeq = useRef(0)
 
+  // Neither this nor the usage poll below depends on the language (the
+  // message is translated when it is shown): a switch of language asked for
+  // everything again, and started the poll over.
   const load = useCallback(
     async (w: StatsWindow) => {
+      const mine = ++loadSeq.current
       setLoading(true)
       setError("")
       try {
-        setData(await adminApi.getStatsOverview(w))
+        const got = await adminApi.getStatsOverview(w)
+        if (loadSeq.current !== mine) return
+        setData(got)
       } catch (e) {
+        if (loadSeq.current !== mine) return
         if (e instanceof ApiError) setError(e.message)
-        else setError(t("admin.loadFailed"))
+        else setError(translate("admin.loadFailed"))
       } finally {
-        setLoading(false)
+        if (loadSeq.current === mine) setLoading(false)
       }
     },
-    [t],
+    [],
   )
 
   useEffect(() => {
@@ -78,17 +90,27 @@ export default function AdminDashboard() {
         }
       } catch (e) {
         if (!cancelled) {
-          setUsageError(e instanceof ApiError ? e.message : t("admin.loadFailed"))
+          setUsageError(e instanceof ApiError ? e.message : translate("admin.loadFailed"))
         }
       }
     }
     fetchUsage()
-    const timer = setInterval(fetchUsage, 15000)
+    // Not while the tab is in the background: nobody is looking, and the
+    // visit is asked for the moment it is shown again.
+    const poll = () => {
+      if (!document.hidden) fetchUsage()
+    }
+    const onVisible = () => {
+      if (document.visibilityState === "visible") fetchUsage()
+    }
+    const timer = setInterval(poll, 15000)
+    document.addEventListener("visibilitychange", onVisible)
     return () => {
       cancelled = true
       clearInterval(timer)
+      document.removeEventListener("visibilitychange", onVisible)
     }
-  }, [t])
+  }, [])
 
   const levelLabel = usage
     ? t(`admin.adaptive${usage.adaptive.level.charAt(0).toUpperCase()}${usage.adaptive.level.slice(1)}`)
@@ -201,7 +223,11 @@ export default function AdminDashboard() {
         </div>
       </header>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -230,7 +256,7 @@ export default function AdminDashboard() {
               <CardContent className="p-4 sm:p-5">
                 <div className="flex items-start justify-between gap-2">
                   <span className="text-sm font-medium text-muted-foreground">{k.label}</span>
-                  <span className="rounded-lg bg-primary/10 p-2 text-primary">
+                  <span className={`rounded-lg p-2 ${toneOf(index)}`}>
                     <k.icon className="h-4 w-4" />
                   </span>
                 </div>
@@ -258,6 +284,8 @@ export default function AdminDashboard() {
                 <button
                   key={w}
                   onClick={() => setSelected(w)}
+                  // Which one is in use was said by its colour only.
+                  aria-pressed={w === selected}
                   className={
                     "px-3 py-1 text-sm rounded transition-colors " +
                     (w === selected
@@ -362,7 +390,11 @@ export default function AdminDashboard() {
                   </div>
                 </div>
               </div>
-              {usageError && <p className="text-xs text-destructive">{usageError}</p>}
+              {usageError && (
+                <p role="alert" className="text-xs text-destructive">
+                  {usageError}
+                </p>
+              )}
             </CardContent>
           </Card>
 
@@ -536,7 +568,9 @@ function ActivityChartCard({
   t: (key: string, vars?: Record<string, string | number>) => string
 }) {
   const chartRef = useRef<HTMLDivElement | null>(null)
-  const [hover, setHover] = useState<number | null>(null)
+  // The column pointed at: its number, and where it is (in px from the start
+  // edge) - worked out when the pointer moves, not while drawing.
+  const [hover, setHover] = useState<{ index: number; start: number; width: number } | null>(null)
 
   // A value the API left out counts as none, rather than as a column of
   // "NaN px".
@@ -563,29 +597,59 @@ function ActivityChartCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [points])
 
-  const handleMove = useCallback(
-    (e: React.MouseEvent<HTMLDivElement>) => {
+  // 高亮层与该列对齐：列宽 = (总宽 - 间距) / 列数
+  // In a page that reads from the right the first column is at the right
+  // edge: the distance was taken from the left one, and the figure shown was
+  // that of the column at the other end.
+  const columnAt = useCallback(
+    (clientX: number) => {
       const el = chartRef.current
-      if (!el || points.length === 0) return
+      if (!el || points.length === 0) return null
       const rect = el.getBoundingClientRect()
       const gap = 2
       const count = points.length
       const column = (rect.width - gap * (count - 1)) / count
-      const index = Math.floor((e.clientX - rect.left) / (column + gap))
-      setHover(Math.min(count - 1, Math.max(0, index)))
+      const rtl = getComputedStyle(el).direction === "rtl"
+      const x = rtl ? rect.right - clientX : clientX - rect.left
+      const index = Math.min(count - 1, Math.max(0, Math.floor(x / (column + gap))))
+      return { index, start: index * (column + gap), width: column }
     },
     [points.length],
   )
 
-  // 高亮层与该列对齐：列宽 = (总宽 - 间距) / 列数
-  const hoverStyle = (count: number, index: number): React.CSSProperties => {
-    const el = chartRef.current
-    const width = el ? el.getBoundingClientRect().width : 0
-    if (!width || count === 0) return { display: "none" }
-    const gap = 2
-    const column = (width - gap * (count - 1)) / count
-    return { left: `${index * (column + gap)}px`, width: `${column}px` }
-  }
+  // The pointer (a finger too), and the arrow keys: the columns were reached
+  // with a mouse only.
+  const handleMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      setHover(columnAt(e.clientX))
+    },
+    [columnAt],
+  )
+
+  const handleKey = useCallback(
+    (e: React.KeyboardEvent<HTMLDivElement>) => {
+      const count = points.length
+      if (!count) return
+      const el = chartRef.current
+      if (!el) return
+      const rtl = getComputedStyle(el).direction === "rtl"
+      const step = rtl ? -1 : 1
+      const now = hover?.index ?? -1
+      const wanted =
+        e.key === "ArrowRight" ? now + step
+        : e.key === "ArrowLeft" ? now - step
+        : e.key === "Home" ? 0
+        : e.key === "End" ? count - 1
+        : null
+      if (wanted === null) return
+      e.preventDefault()
+      const gap = 2
+      const column = (el.getBoundingClientRect().width - gap * (count - 1)) / count
+      const index = Math.min(count - 1, Math.max(0, wanted))
+      setHover({ index, start: index * (column + gap), width: column })
+    },
+    [points.length, hover],
+  )
 
   const height = (v: number) => Math.round(((Number.isFinite(v) ? v : 0) / max) * 108)
 
@@ -616,14 +680,19 @@ function ActivityChartCard({
             /* 鼠标追踪：柱子可能只有几像素高、零值当天根本没有柱子，所以命中
                判定放在整块图表区域上，按 x 坐标换算到最近的一天。 */
             ref={chartRef}
-            className="relative"
-            onMouseMove={handleMove}
-            onMouseLeave={() => setHover(null)}
+            tabIndex={0}
+            aria-label={title}
+            className="relative rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            onPointerMove={handleMove}
+            onPointerDown={handleMove}
+            onPointerLeave={() => setHover(null)}
+            onKeyDown={handleKey}
           >
-            {hover !== null && points[hover] && (
+            {hover && points[hover.index] && (
               <div
                 className="pointer-events-none absolute inset-y-0 rounded-sm bg-accent/60"
-                style={hoverStyle(points.length, hover)}
+                // From the start edge, whichever end of the chart that is.
+                style={{ insetInlineStart: `${hover.start}px`, width: `${hover.width}px` }}
               />
             )}
             <div className="relative flex items-end gap-[2px] h-32 overflow-hidden">
@@ -643,10 +712,10 @@ function ActivityChartCard({
                 </div>
               ))}
             </div>
-            {hover !== null && points[hover] && (
+            {hover && points[hover.index] && (
               <ChartTooltip
-                point={points[hover]}
-                align={hover < points.length / 2 ? "left" : "right"}
+                point={points[hover.index]}
+                align={hover.index < points.length / 2 ? "left" : "right"}
                 t={t}
               />
             )}

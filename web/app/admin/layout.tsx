@@ -37,7 +37,22 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const openItem = NAV_ITEMS.find((item) => pathname.startsWith(item.href))
   useDocumentTitle(t(openItem?.key ?? "admin.adminPanel"))
 
+  // Shown at once: whether there is a token is known without asking. Every
+  // page of the panel - the login form too, after two requests in turn -
+  // was a blank screen until the server had answered, on every page opened.
   useEffect(() => {
+    if (isLoginPage || getAdminToken()) {
+      setReady(true)
+    } else {
+      router.replace("/admin")
+    }
+  }, [isLoginPage, router])
+
+  // Whether the instance has been set up at all is asked once, when the
+  // panel opens; an answer that says it has not sends the visitor to the
+  // wizard.
+  useEffect(() => {
+    let current = true
     ;(async () => {
       // 未完成首次初始化时，跳转到 /setup 向导
       try {
@@ -49,6 +64,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           throw new Error(`setup status ${res.status}`)
         }
         const data = await res.json()
+        if (!current) return
         if (data.initialized === false) {
           router.replace("/setup")
           return
@@ -57,18 +73,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       } catch {
         // 后端不可达时按已初始化处理，避免管理面板完全不可用
       }
-
-      if (isLoginPage) {
-        setReady(true)
-        return
-      }
-      if (!getAdminToken()) {
-        router.replace("/admin")
-      } else {
-        setReady(true)
-      }
     })()
-  }, [pathname, isLoginPage, router])
+    return () => {
+      current = false
+    }
+  }, [router])
 
   // While maintenance is on the public site answers with the maintenance page,
   // but the admin panel keeps working - so say on every page that the site is
@@ -108,7 +117,11 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   }
 
   return (
-    <div className="min-h-screen bg-background">
+    // A column from md on: the banner (when there is one) above, the sidebar
+    // and the page taking the rest of the screen. The sidebar was a whole
+    // screen high on its own, so with a banner above it every short page
+    // scrolled by the height of the banner.
+    <div className="min-h-screen bg-background md:flex md:flex-col">
       {maintenanceOn && (
         <div
           role="status"
@@ -164,9 +177,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </nav>
       </div>
 
-      <div className="flex">
+      <div className="flex flex-1">
         {/* 侧边导航（桌面端） */}
-        <aside className="hidden md:flex w-56 shrink-0 border-r flex-col min-h-screen">
+        <aside className="hidden md:flex w-56 shrink-0 border-r flex-col">
           <Link href="/admin/dashboard" className="p-4 border-b flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-primary" />
             <span className="font-bold">{t("admin.adminPanel")}</span>

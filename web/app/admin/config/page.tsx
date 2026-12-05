@@ -4,10 +4,12 @@ import { useEffect, useId, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Save, RefreshCw, KeyRound, ShieldCheck, Copy, Gauge } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { CopyButton } from "@/components/ui/copy-button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Checkbox } from "@/components/ui/checkbox"
 import { adminApi, ApiError, clearAdminToken, type TlsStatus } from "@/lib/admin-api"
 import { copyToClipboard } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
@@ -99,6 +101,9 @@ export default function AdminConfig() {
   const { t } = useI18n()
   const [config, setConfig] = useState<ConfigData | null>(null)
   const [form, setForm] = useState<Record<string, string | boolean>>({})
+  // What the form showed when it was filled: a boolean is written only where
+  // the visitor turned it since.
+  const loaded = useRef<Record<string, string | boolean>>({})
   const [corsOrigins, setCorsOrigins] = useState("")
   const [corsMethods, setCorsMethods] = useState("")
   const [corsHeaders, setCorsHeaders] = useState("")
@@ -113,8 +118,10 @@ export default function AdminConfig() {
   const [tlsBusy, setTlsBusy] = useState(false)
   const [tlsNotice, setTlsNotice] = useState("")
   const [tlsError, setTlsError] = useState("")
-  // 集成 API 密钥
-  const [apiKeyStatus, setApiKeyStatus] = useState<{ configured: boolean; masked: string } | null>(null)
+  // 集成 API 密钥。 null while on its way, "unavailable" when it could not
+  // be had (the error says so): both were shown as "not configured yet".
+  const [apiKeyStatus, setApiKeyStatus] = useState<{ configured: boolean; masked: string } | null | "unavailable">(null)
+  const apiKey = typeof apiKeyStatus === "object" ? apiKeyStatus : null
   const [apiKeyNew, setApiKeyNew] = useState("")
   const [apiKeyBusy, setApiKeyBusy] = useState(false)
 
@@ -130,11 +137,19 @@ export default function AdminConfig() {
         f[`${field.section}.${field.key}`] = v === "" ? "" : String(v)
       }
       for (const field of BOOL_FIELDS) {
-        f[`${field.section}.${field.key}`] = getValue(cfg, field.section, field.key) === true
+        const raw = getValue(cfg, field.section, field.key)
+        // What the file says; what is in force where the file says nothing
+        // (the API reports it). Shown as off instead, whatever the default
+        // was, and written as false on the next save of anything else:
+        // API creation, IP access to the panel and the mail checks were
+        // switched off by saving the lifetime of a mailbox.
+        f[`${field.section}.${field.key}`] =
+          typeof raw === "boolean" ? raw : res.defaults?.[field.section]?.[field.key] === true
       }
       f["server.hostname"] = typeof getValue(cfg, "server", "hostname") === "string" ? String(getValue(cfg, "server", "hostname")) : ""
       f["web.hostname"] = typeof getValue(cfg, "web", "hostname") === "string" ? String(getValue(cfg, "web", "hostname")) : ""
       setForm(f)
+      loaded.current = f
       setCorsOrigins((cfg.cors?.allow_origins || []).join("\n"))
       setCorsMethods((cfg.cors?.allow_methods || []).join("\n"))
       setCorsHeaders((cfg.cors?.allow_headers || []).join("\n"))
@@ -156,6 +171,7 @@ export default function AdminConfig() {
     try {
       setApiKeyStatus(await adminApi.getApiKeyStatus())
     } catch (e) {
+      setApiKeyStatus("unavailable")
       if (e instanceof ApiError) setError(e.message)
     }
   }
@@ -196,8 +212,9 @@ export default function AdminConfig() {
 
   const handleIssueCert = async () => {
     const email = tlsEmail.trim()
+    // Said as what is missing. The label of the field was shown as the error.
     if (!email) {
-      setTlsError(t("admin.tlsEmailLabel"))
+      setTlsError(t("admin.tlsEmailRequired"))
       return
     }
     setTlsBusy(true)
@@ -250,10 +267,12 @@ export default function AdminConfig() {
       }
 
       for (const field of BOOL_FIELDS) {
-        const current = getValue(config as ConfigData, field.section, field.key)
-        const next = form[`${field.section}.${field.key}`] === true
-        if (current !== next) {
-          ;(patch[field.section as string] ||= {})[field.key] = next
+        const name = `${field.section}.${field.key}`
+        // Only what the visitor turned. It was compared with the value in the
+        // file, and a key the file does not have (shown as off) came out as
+        // a change every time.
+        if (form[name] !== loaded.current[name]) {
+          ;(patch[field.section as string] ||= {})[field.key] = form[name] === true
         }
       }
 
@@ -363,8 +382,16 @@ export default function AdminConfig() {
         </div>
       </header>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && <p className="text-sm text-primary">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-primary">
+          {notice}
+        </p>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         <Card className="lg:col-span-2 border-warning/50">
@@ -595,47 +622,55 @@ export default function AdminConfig() {
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="text-sm space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-muted-foreground">{t("admin.tlsStatusLabel")}:</span>
-                {tlsStatus?.cert_exists ? (
-                  <Badge variant="success">{t("admin.tlsCertIssued")}</Badge>
-                ) : (
-                  <Badge variant="outline">{t("admin.tlsCertNotIssued")}</Badge>
-                )}
-                {tlsStatus?.enabled && <Badge variant="default">TLS ON</Badge>}
-                {tlsStatus?.job_pending && (
-                  <Badge variant="secondary">{t("admin.tlsJobRunning")}</Badge>
-                )}
-              </div>
-              {tlsStatus?.cert_exists && tlsStatus.not_after && (
-                <p className="text-xs text-muted-foreground">
-                  {t("admin.tlsExpires", { date: tlsStatus.not_after })}
-                </p>
-              )}
-              {tlsStatus?.cert_exists && tlsStatus.issuer && (
-                <p className="text-xs text-muted-foreground">
-                  {t("admin.tlsIssuer", { issuer: tlsStatus.issuer })}
-                </p>
-              )}
-              {tlsStatus?.web_hostname && (
-                <p className="text-xs text-primary">
-                  {t("admin.httpsUrl", { host: tlsStatus.web_hostname })}
-                </p>
-              )}
-              {!tlsStatus?.web_hostname && (
-                <p className="text-xs text-warning">
-                  {t("admin.webHostnameEmptyNote")}
-                </p>
-              )}
-              <p className="text-xs text-muted-foreground">
-                {t("admin.certCovers", {
-                  domains: [tlsStatus?.hostname, tlsStatus?.web_hostname].filter(Boolean).join(", ") || "-",
-                })}
-              </p>
-              {tlsStatus?.last_renew?.lastRenew && (
-                <p className="text-xs text-muted-foreground">
-                  {t("admin.tlsLastRenew", { date: tlsStatus.last_renew.lastRenew })}
-                </p>
+              {tlsStatus ? (
+                <>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-muted-foreground">{t("admin.tlsStatusLabel")}:</span>
+                    {tlsStatus.cert_exists ? (
+                      <Badge variant="success">{t("admin.tlsCertIssued")}</Badge>
+                    ) : (
+                      <Badge variant="outline">{t("admin.tlsCertNotIssued")}</Badge>
+                    )}
+                    {tlsStatus.enabled && <Badge variant="default">{t("admin.tlsEnabledLabel")}</Badge>}
+                    {tlsStatus.job_pending && (
+                      <Badge variant="secondary">{t("admin.tlsJobRunning")}</Badge>
+                    )}
+                  </div>
+                  {tlsStatus.cert_exists && tlsStatus.not_after && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("admin.tlsExpires", { date: tlsStatus.not_after })}
+                    </p>
+                  )}
+                  {tlsStatus.cert_exists && tlsStatus.issuer && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("admin.tlsIssuer", { issuer: tlsStatus.issuer })}
+                    </p>
+                  )}
+                  {tlsStatus.web_hostname && (
+                    <p className="text-xs text-primary">
+                      {t("admin.httpsUrl", { host: tlsStatus.web_hostname })}
+                    </p>
+                  )}
+                  {!tlsStatus.web_hostname && (
+                    <p className="text-xs text-warning">
+                      {t("admin.webHostnameEmptyNote")}
+                    </p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {t("admin.certCovers", {
+                      domains: [tlsStatus.hostname, tlsStatus.web_hostname].filter(Boolean).join(", ") || "-",
+                    })}
+                  </p>
+                  {tlsStatus.last_renew?.lastRenew && (
+                    <p className="text-xs text-muted-foreground">
+                      {t("admin.tlsLastRenew", { date: tlsStatus.last_renew.lastRenew })}
+                    </p>
+                  )}
+                </>
+              ) : (
+                // On its way (or not to be had: the error below says so).
+                // "No certificate issued yet" was shown while it was.
+                <p className="text-xs text-muted-foreground">{t("admin.loading")}</p>
               )}
             </div>
             <div className="space-y-1">
@@ -657,8 +692,16 @@ export default function AdminConfig() {
               <ShieldCheck className="h-4 w-4 mr-2" />
               {tlsBusy || tlsStatus?.job_pending ? t("admin.tlsIssuing") : t("admin.tlsIssueBtn")}
             </Button>
-            {tlsNotice && <p className="text-sm text-primary">{tlsNotice}</p>}
-            {tlsError && <p className="text-sm text-destructive">{tlsError}</p>}
+            {tlsNotice && (
+              <p role="status" className="text-sm text-primary">
+                {tlsNotice}
+              </p>
+            )}
+            {tlsError && (
+              <p role="alert" className="text-sm text-destructive">
+                {tlsError}
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">{t("admin.tlsAutoRenewNote")}</p>
             <p className="text-xs text-muted-foreground">
               {t("admin.tlsHostnameNote", { hostname: tlsStatus?.hostname || "-" })}
@@ -678,6 +721,7 @@ export default function AdminConfig() {
             <Input
               type="password"
               placeholder={t("admin.tokenPlaceholder")}
+              aria-label={t("admin.tokenSection")}
               value={adminTokenInput}
               onChange={(e) => setAdminTokenInput(e.target.value)}
               className="font-mono"
@@ -702,12 +746,14 @@ export default function AdminConfig() {
               onChange={(v) => setField("integration.allow_creation", v)}
             />
             <div className="border-t pt-3 text-sm">
-              {apiKeyStatus?.configured ? (
+              {apiKeyStatus === null ? (
+                <p className="text-muted-foreground">{t("admin.loading")}</p>
+              ) : apiKey?.configured ? (
                 <p className="text-muted-foreground">
                   {t("admin.apiKeyStatusConfigured")}:{" "}
-                  <code className="font-mono">{apiKeyStatus.masked}</code>
+                  <code className="font-mono">{apiKey.masked}</code>
                 </p>
-              ) : (
+              ) : apiKeyStatus === "unavailable" ? null : (
                 <p className="text-warning">{t("admin.apiKeyNotSet")}</p>
               )}
             </div>
@@ -726,16 +772,8 @@ export default function AdminConfig() {
             {apiKeyNew && (
               <div className="border rounded-md p-3 space-y-2 bg-primary/5">
                 <p className="text-xs text-destructive">{t("admin.apiKeyNew")}</p>
-                <Input value={apiKeyNew} readOnly className="font-mono text-xs" />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="w-full"
-                  onClick={() => copyToClipboard(apiKeyNew)}
-                >
-                  <Copy className="h-3.5 w-3.5 mr-1" />
-                  {t("admin.apiKeyCopy")}
-                </Button>
+                <Input value={apiKeyNew} readOnly aria-label={t("admin.apiKeyNew")} className="font-mono text-xs" />
+                <CopyButton value={apiKeyNew} label={t("admin.apiKeyCopy")} size="sm" className="w-full" />
               </div>
             )}
           </CardContent>
@@ -750,11 +788,10 @@ export default function AdminConfig() {
             <CardDescription>{t("admin.rateLimitsMoved")}</CardDescription>
           </CardHeader>
           <CardContent>
-            <Link href="/admin/rate-limits">
-              <Button variant="outline" className="w-full">
-                <Gauge className="h-4 w-4 mr-2" />
-                {t("admin.rateLimitsOpen")}
-              </Button>
+            {/* The link is the button: a button inside a link is neither. */}
+            <Link href="/admin/rate-limits" className={buttonVariants({ variant: "outline", className: "w-full" })}>
+              <Gauge className="h-4 w-4 mr-2" />
+              {t("admin.rateLimitsOpen")}
             </Link>
           </CardContent>
         </Card>
@@ -814,11 +851,10 @@ function ToggleSetting({
   return (
     <div className="space-y-1">
       <label className="flex items-center gap-2 text-sm cursor-pointer">
-        <input
-          type="checkbox"
+        <Checkbox
           checked={checked}
-          onChange={(e) => onChange(e.target.checked)}
-          className="h-4 w-4"
+          onCheckedChange={(value) => onChange(value === true)}
+          className="mt-0.5"
         />
         {label}
       </label>

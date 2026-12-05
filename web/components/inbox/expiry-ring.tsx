@@ -5,7 +5,8 @@ import { cn } from "@/lib/utils"
 type Level = "ok" | "warn" | "danger"
 
 const STROKE: Record<Level, string> = {
-  ok: "stroke-primary",
+  // In the colour of the mailbox the ring belongs to.
+  ok: "stroke-[hsl(var(--kind))]",
   warn: "stroke-warning",
   danger: "stroke-destructive",
 }

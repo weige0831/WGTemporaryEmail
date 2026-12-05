@@ -58,7 +58,10 @@ export function AddressField({
         disabled={disabled}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Enter" && onSubmit && !disabled) {
+          // The Enter that ends an IME composition (Safari sends it as a
+          // plain one) only ends the composition: the form went off half typed.
+          const composing = event.nativeEvent.isComposing || event.keyCode === 229
+          if (event.key === "Enter" && !composing && onSubmit && !disabled) {
             event.preventDefault()
             onSubmit()
           }
@@ -78,7 +81,9 @@ export function AddressField({
           options={domains.map((name) => ({ value: name, label: name }))}
           itemClassName="font-mono text-xs"
           disabled={disabled}
-          className="w-auto min-w-28 max-w-56 gap-1 rounded-none border-0 bg-transparent px-2 font-mono text-sm shadow-none focus:ring-0 data-[placeholder]:text-muted-foreground [&>span]:truncate"
+          // At most two fifths of the field, whatever its width: of 280 px
+          // it could take 224 (max-w-56), leaving the name some 48.
+          className="w-auto min-w-28 max-w-[40%] gap-1 rounded-none border-0 bg-transparent px-2 font-mono text-sm shadow-none focus:ring-0 data-[placeholder]:text-muted-foreground [&>span]:truncate"
         />
       )}
     </div>

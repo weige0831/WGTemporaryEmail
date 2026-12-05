@@ -20,6 +20,26 @@ async function checkedFetch(input: RequestInfo | URL, init?: RequestInit): Promi
   return res
 }
 
+// A read that has no answer after this long has failed. Without a limit a
+// stalled request kept the list "loading", the live switch breathing and the
+// reading pane waiting, for as long as the tab stayed open (useInbox.ts).
+const READ_TIMEOUT_MS = 20000
+function readSignal(): AbortSignal | undefined {
+  // Browsers without AbortSignal.timeout get no limit, as before.
+  return typeof AbortSignal !== 'undefined' && typeof (AbortSignal as any).timeout === 'function'
+    ? AbortSignal.timeout(READ_TIMEOUT_MS)
+    : undefined
+}
+
+// The error of a refused request, with the status on it: the pages tell "the
+// mailbox is gone" (404) from a refusal, and rate limiting (429) from the
+// rest, by it.
+function refused(res: Response, message: string): Error {
+  const error: any = new Error(message)
+  error.status = res.status
+  return error
+}
+
 export interface Domain {
   domains: string[]
 }
@@ -90,8 +110,8 @@ export const api = {
     setup_key_required?: boolean
     permanent_email_retention_days?: number
   }> {
-    const res = await checkedFetch(`${API_URL}/api/v1/setup/status`)
-    if (!res.ok) throw new Error('Failed to fetch setup status')
+    const res = await checkedFetch(`${API_URL}/api/v1/setup/status`, { signal: readSignal() })
+    if (!res.ok) throw refused(res, 'Failed to fetch setup status')
     return res.json()
   },
 
@@ -123,14 +143,17 @@ export const api = {
   },
 
   async getAddressInfo(token: string): Promise<{ id: string; email: string; address_type: string; created_at: string; expires_at: string | null }> {
-    const res = await checkedFetch(`${API_URL}/api/v1/${token}/info`)
-    if (!res.ok) throw new Error('Failed to fetch address info')
+    const res = await checkedFetch(`${API_URL}/api/v1/${encodeURIComponent(token)}/info`, { signal: readSignal() })
+    // With its status. useInbox asks for /info to tell a mailbox that is gone
+    // from a mail that is; without the status every 404 read "still there",
+    // and a mailbox the server no longer had was polled for ever.
+    if (!res.ok) throw refused(res, 'Failed to fetch address info')
     return res.json()
   },
 
   async getDomains(): Promise<Domain> {
-    const res = await checkedFetch(`${API_URL}/api/v1/domains`)
-    if (!res.ok) throw new Error('Failed to fetch domains')
+    const res = await checkedFetch(`${API_URL}/api/v1/domains`, { signal: readSignal() })
+    if (!res.ok) throw refused(res, 'Failed to fetch domains')
     return res.json()
   },
 
@@ -171,7 +194,7 @@ export const api = {
     if (params.search) query.set('search', params.search)
     if (params.since) query.set('since', params.since)
 
-    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails?${query}`)
+    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails?${query}`, { signal: readSignal() })
     if (!res.ok) {
       const error: any = new Error('Failed to fetch emails')
       error.status = res.status
@@ -189,7 +212,7 @@ export const api = {
 
   async getEmail(token: string, emailId: string, markRead = true): Promise<EmailDetail> {
     const query = markRead ? '' : '?mark_read=false'
-    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails/${emailId}${query}`)
+    const res = await checkedFetch(`${API_URL}/api/v1/${token}/emails/${emailId}${query}`, { signal: readSignal() })
     if (!res.ok) {
       const error: any = new Error('Failed to fetch email')
       error.status = res.status
@@ -310,7 +333,10 @@ export interface InboxApi {
 }
 
 async function shortFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const res = await checkedFetch(`${API_URL}/api/v1/short${path}`, init)
+  // A read waits for an answer as long as any other. A write is never cut
+  // off: the server may have done what it was asked for.
+  const read = !init.method || init.method === 'GET'
+  const res = await checkedFetch(`${API_URL}/api/v1/short${path}`, read ? { ...init, signal: init.signal ?? readSignal() } : init)
   if (!res.ok) {
     const error: any = new Error('Short-domain request failed')
     error.status = res.status

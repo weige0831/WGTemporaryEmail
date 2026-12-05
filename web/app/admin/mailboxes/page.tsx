@@ -1,8 +1,9 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { Inbox, KeyRound, RefreshCw, Search, Trash2, UserPlus, Eraser, Clock } from "lucide-react"
+import { Inbox, RefreshCw, Search, Trash2, UserPlus, Eraser, Clock } from "lucide-react"
+import { CopyButton } from "@/components/ui/copy-button"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -20,8 +21,9 @@ import {
   type AdminPermanentAddressList,
   type AdminPermanentStats,
   type AdminPermanentCreated,
+  formatDateTime,
 } from "@/lib/admin-api"
-import { copyToClipboard, formatBytes } from "@/lib/utils"
+import { formatBytes } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 
 const PER_PAGE = 20
@@ -43,7 +45,13 @@ export default function AdminMailboxes() {
   const [domain, setDomain] = useState("")
   const [domains, setDomains] = useState<string[]>([])
   const [created, setCreated] = useState<AdminPermanentCreated | null>(null)
-  const [copied, setCopied] = useState(false)
+  // The same request running twice in the same instant is refused here:
+  // Enter twice in the name, before the page had drawn the busy button, made
+  // two mailboxes.
+  const working = useRef(false)
+  // The number of the latest request for the list: an answer to an earlier
+  // one is left alone (a slow search landing under text changed since).
+  const listSeq = useRef(0)
 
   const fetchStats = async () => {
     try {
@@ -54,14 +62,26 @@ export default function AdminMailboxes() {
   }
 
   const fetchList = async (p = page, q = search) => {
+    const mine = ++listSeq.current
     setLoading(true)
     setError("")
     try {
-      setData(await adminApi.listPermanentAddresses({ page: p, per_page: PER_PAGE, search: q || undefined }))
+      const res = await adminApi.listPermanentAddresses({ page: p, per_page: PER_PAGE, search: q || undefined })
+      if (listSeq.current !== mine) return
+      // The last mailbox of the last page deleted: the page is empty now.
+      // The one before is shown.
+      if (res.items.length === 0 && p > 1) {
+        setPage(p - 1)
+        await fetchList(p - 1, q)
+        return
+      }
+      if (res.page !== p) setPage(res.page)
+      setData(res)
     } catch (e) {
+      if (listSeq.current !== mine) return
       if (e instanceof ApiError) setError(e.message)
     } finally {
-      setLoading(false)
+      if (listSeq.current === mine) setLoading(false)
     }
   }
 
@@ -91,10 +111,13 @@ export default function AdminMailboxes() {
   }
 
   const handleCreate = async () => {
+    if (working.current) return
+    working.current = true
     setError("")
     setNotice("")
     if (!username.trim()) {
       setError(t("admin.mbNeedUsername"))
+      working.current = false
       return
     }
     setBusy(true)
@@ -110,6 +133,7 @@ export default function AdminMailboxes() {
       if (e instanceof ApiError) setError(e.message)
     } finally {
       setBusy(false)
+      working.current = false
     }
   }
 
@@ -155,16 +179,6 @@ export default function AdminMailboxes() {
     }
   }
 
-  const copyToken = async (token: string) => {
-    try {
-      await copyToClipboard(token)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // 忽略复制失败
-    }
-  }
-
   return (
     <div className="space-y-4">
       <div>
@@ -175,8 +189,16 @@ export default function AdminMailboxes() {
         <p className="text-sm text-muted-foreground mt-1">{t("admin.mbDesc")}</p>
       </div>
 
-      {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md p-3">{error}</p>}
-      {notice && <p className="text-sm text-primary bg-primary/10 rounded-md p-3">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md p-3">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-primary bg-primary/10 rounded-md p-3">
+          {notice}
+        </p>
+      )}
 
       {/* 概览 */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -247,8 +269,13 @@ export default function AdminMailboxes() {
             <Input
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleCreate()}
+              // Not the Enter that ends an IME composition (Safari sends it
+              // as a plain one).
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) void handleCreate()
+              }}
               placeholder={t("admin.mbUsernamePlaceholder")}
+              aria-label={t("admin.mbUsernamePlaceholder")}
               className="font-mono"
             />
             <div className="flex items-center gap-2">
@@ -256,6 +283,7 @@ export default function AdminMailboxes() {
               {domains.length > 0 ? (
                 <select
                   value={domain}
+                  aria-label={t("admin.mbDomainPlaceholder")}
                   onChange={(e) => setDomain(e.target.value)}
                   className="h-10 rounded-md border border-input bg-background px-3 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -270,6 +298,7 @@ export default function AdminMailboxes() {
                   value={domain}
                   onChange={(e) => setDomain(e.target.value)}
                   placeholder={t("admin.mbDomainPlaceholder")}
+                  aria-label={t("admin.mbDomainPlaceholder")}
                   className="font-mono"
                 />
               )}
@@ -283,11 +312,8 @@ export default function AdminMailboxes() {
               <p className="text-sm font-semibold">{t("admin.mbCreated", { email: created.email })}</p>
               <p className="text-xs text-destructive">{t("admin.mbCreatedNote")}</p>
               <div className="flex gap-2">
-                <Input value={created.token} readOnly className="font-mono text-xs" />
-                <Button size="sm" variant="outline" onClick={() => copyToken(created.token)} className="shrink-0">
-                  <KeyRound className="h-3.5 w-3.5 mr-1" />
-                  {copied ? t("admin.mbCopied") : t("admin.mbCopyToken")}
-                </Button>
+                <Input value={created.token} readOnly aria-label={t("admin.mbCopyToken")} className="font-mono text-xs" />
+                <CopyButton value={created.token} label={t("admin.mbCopyToken")} size="sm" className="shrink-0" />
               </div>
             </div>
           )}
@@ -314,8 +340,11 @@ export default function AdminMailboxes() {
               <Input
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && doSearch()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.nativeEvent.isComposing) doSearch()
+                }}
                 placeholder={t("admin.mbSearchPlaceholder")}
+                aria-label={t("admin.mbSearchPlaceholder")}
                 className="pl-8"
               />
             </div>
@@ -363,15 +392,16 @@ export default function AdminMailboxes() {
                     <td className="p-3 whitespace-nowrap text-muted-foreground">
                       {formatBytes(m.size_bytes)}
                     </td>
-                    <td className="p-3 whitespace-nowrap text-muted-foreground">{formatDate(m.created_at)}</td>
+                    <td className="p-3 whitespace-nowrap text-muted-foreground">{formatDateTime(m.created_at)}</td>
                     <td className="p-3 whitespace-nowrap text-muted-foreground">
-                      {m.last_email_at ? formatDate(m.last_email_at) : t("admin.mbNever")}
+                      {m.last_email_at ? formatDateTime(m.last_email_at) : t("admin.mbNever")}
                     </td>
                     <td className="p-3 text-right whitespace-nowrap">
                       <Button
                         size="sm"
                         variant="ghost"
                         onClick={() => handlePurge(m.id, m.email)}
+                        aria-label={t("admin.mbPurgeEmails")}
                         title={t("admin.mbPurgeEmails")}
                       >
                         <Eraser className="h-4 w-4" />
@@ -380,6 +410,7 @@ export default function AdminMailboxes() {
                         size="sm"
                         variant="ghost"
                         onClick={() => handleDelete(m.id, m.email)}
+                        aria-label={t("admin.mbDelete")}
                         title={t("admin.mbDelete")}
                       >
                         <Trash2 className="h-4 w-4 text-destructive" />
@@ -438,10 +469,8 @@ export default function AdminMailboxes() {
             <div className="space-y-3 text-sm">
               <p className="font-mono break-all">{created.email}</p>
               <div className="flex gap-2">
-                <Input value={created.token} readOnly className="font-mono text-xs" />
-                <Button size="sm" variant="outline" onClick={() => copyToken(created.token)} className="shrink-0">
-                  {copied ? t("admin.mbCopied") : t("admin.mbCopyToken")}
-                </Button>
+                <Input value={created.token} readOnly aria-label={t("admin.mbCopyToken")} className="font-mono text-xs" />
+                <CopyButton value={created.token} label={t("admin.mbCopyToken")} size="sm" className="shrink-0" />
               </div>
             </div>
           )}
@@ -449,10 +478,4 @@ export default function AdminMailboxes() {
       </Dialog>
     </div>
   )
-}
-
-function formatDate(value: string | null): string {
-  if (!value) return "-"
-  const d = new Date(value)
-  return isNaN(d.getTime()) ? "-" : d.toLocaleString()
 }

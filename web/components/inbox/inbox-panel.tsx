@@ -7,6 +7,7 @@ import { InboxWindow } from "@/components/inbox/inbox-window"
 import { useDeleteRequest } from "@/hooks/use-delete-request"
 import type { useInbox } from "@/hooks/use-inbox"
 import type { InboxApi } from "@/lib/api"
+import { currentLang } from "@/lib/i18n"
 
 export type Inbox = ReturnType<typeof useInbox>
 
@@ -55,7 +56,7 @@ export function InboxPanel({
             autoRefresh={inbox.autoRefresh}
             searchQuery={inbox.searchQuery}
             unreadCount={inbox.unreadCount}
-            lastRefreshed={inbox.lastRefresh ? inbox.lastRefresh.toLocaleTimeString() : null}
+            lastRefreshed={inbox.lastRefresh ? inbox.lastRefresh.toLocaleTimeString(currentLang()) : null}
             title={label}
             deleting={deletion.deleting}
             onDelete={(email) => inbox.deleteEmail(email.id)}

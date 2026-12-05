@@ -55,6 +55,7 @@ export const hi: Partial<Dict> = {
     expiredNow: "समाप्त - नया पता बनाया जा रहा है...",
     usernameLabel: "उपयोगकर्ता नाम",
     domainLabel: "डोमेन",
+    unreadCount: "अपठित: {n}",
   },
   about: {
     aboutTitle: "WGTemporaryEmail के बारे में",
@@ -160,6 +161,7 @@ export const hi: Partial<Dict> = {
     failedLogin: "टोकन अमान्य या मेलबॉक्स मौजूद नहीं",
     usernameTaken: "यह उपयोगकर्ता नाम पहले से लिया गया है",
     needUsername: "उपयोगकर्ता नाम दर्ज करें",
+    usernameInvalid: "यह नाम इस्तेमाल नहीं हो सकता: 3–64 अक्षर, अंक, बिंदु, हाइफ़न या अंडरस्कोर, और वह नाम नहीं जो सर्वर ने रखा है।",
   },
   mailView: {
     remoteBlocked: "दूसरे सर्वर की छवियाँ नहीं दिखाई जातीं: उन्हें लोड करने से भेजने वाले को पता चल जाएगा कि यह मेल खोला गया है।",
@@ -183,6 +185,7 @@ export const hi: Partial<Dict> = {
     toLight: "हल्की थीम पर जाएँ",
     toDark: "गहरी थीम पर जाएँ",
     reload: "फिर से लोड करें",
+    copyFailed: "कॉपी नहीं हो सका। टेक्स्ट चुनकर इसे हाथ से कॉपी करें।",
   },
   ui: {
     clickToCopy: "कॉपी करने के लिए क्लिक करें",

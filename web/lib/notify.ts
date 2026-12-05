@@ -29,13 +29,20 @@ const waiters = new Set<() => void>()
 
 function load(): Promise<Sonner> {
   if (!loading) {
-    loading = import("sonner").then((module) => {
-      api = module.toast
-      const queued = pending
-      pending = []
-      for (const send of queued) send()
-      return module.toast
-    })
+    loading = import("sonner")
+      .then((module) => {
+        api = module.toast
+        const queued = pending
+        pending = []
+        for (const send of queued) send()
+        return module.toast
+      })
+      .catch((error) => {
+        // Forgotten, so that the next message tries again: left as it was,
+        // one failure dropped every message of the page for good.
+        loading = null
+        throw error
+      })
   }
   return loading
 }

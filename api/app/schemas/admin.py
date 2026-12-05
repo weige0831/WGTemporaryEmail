@@ -275,6 +275,10 @@ class AdminConfigResponse(BaseModel):
     # True when the saved change only takes effect after restarting the
     # containers (CORS, DB pool size, max message size).
     restart_required: bool = False
+    # The value in force for each editable boolean that config.yaml does not
+    # set, by section (runtime_config.config_defaults): what the panel shows
+    # for it, and what it keeps meaning while nothing is written for it.
+    defaults: dict = {}
 
 # ---------------------------------------------------------------------------
 # Permanent mailbox management (admin panel)

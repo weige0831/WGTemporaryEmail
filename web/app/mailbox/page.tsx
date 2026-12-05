@@ -1,12 +1,13 @@
 "use client"
 
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import { Inbox as InboxIcon, KeyRound, LogOut, ShieldCheck } from "lucide-react"
 import { AddressBar } from "@/components/inbox/address-bar"
 import { AddressField } from "@/components/inbox/address-field"
 import { InboxPanel } from "@/components/inbox/inbox-panel"
 import { MailboxPageShell } from "@/components/inbox/page-shell"
+import { KIND_TILE, toneOf } from "@/components/tones"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -16,14 +17,16 @@ import { Input } from "@/components/ui/input"
 import { api } from "@/lib/api"
 import { useInbox } from "@/hooks/use-inbox"
 import { useI18n } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
 
 const STORAGE_KEY = "wgtempemail_permanent"
 
-// One of the two things to know about a permanent mailbox.
-function Point({ icon: Icon, children }: { icon: typeof InboxIcon; children: ReactNode }) {
+// One of the two things to know about a permanent mailbox. The tile is in
+// the tint of what it says (tones.ts).
+function Point({ icon: Icon, tone, children }: { icon: typeof InboxIcon; tone: number; children: ReactNode }) {
   return (
     <li className="flex gap-3 text-sm">
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-muted-foreground">
+      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
         <Icon className="h-4 w-4" aria-hidden />
       </span>
       <span className="pt-1 leading-relaxed text-muted-foreground">{children}</span>
@@ -45,7 +48,13 @@ export default function MailboxPage() {
   const [created, setCreated] = useState<{ email: string; token: string } | null>(null)
   const [showToken, setShowToken] = useState(false)
   const [busy, setBusy] = useState(false)
+  // The same, for two calls in the same instant (Enter twice, before the
+  // page had drawn the busy button).
+  const working = useRef(false)
   const [error, setError] = useState("")
+  // What one of the two forms has to say, shown in that form: on a phone
+  // they are a screen below the top of the page, where it used to appear.
+  const [formError, setFormError] = useState<{ form: "create" | "login"; text: string } | null>(null)
   // Operator-configured retention and official hostname (never hardcode 30).
   const [retentionDays, setRetentionDays] = useState(30)
   const [webHostname, setWebHostname] = useState("")
@@ -61,6 +70,7 @@ export default function MailboxPage() {
     setEmail("")
     setToken("")
     setCreated(null)
+    setFormError(null)
   }
 
   // The server no longer knows the mailbox (404 on its /info as well): the
@@ -115,9 +125,13 @@ export default function MailboxPage() {
   const inbox = useInbox({ mailApi: api, token: token || null, onGone: handleGone })
 
   const handleCreate = async () => {
+    if (working.current) return
+    working.current = true
     setError("")
+    setFormError(null)
     if (!username.trim()) {
-      setError(t("mailbox.needUsername"))
+      setFormError({ form: "create", text: t("mailbox.needUsername") })
+      working.current = false
       return
     }
     setBusy(true)
@@ -129,19 +143,39 @@ export default function MailboxPage() {
       setCreated({ email: data.email, token: data.token })
       saveSession(data.email, data.token)
     } catch (e: any) {
-      if (e.status === 409) setError(t("mailbox.usernameTaken"))
-      else if (e.status === 429) setError(t("home.rateLimited"))
-      else if (e.detail) setError(String(e.detail))
-      else setError(t("mailbox.failedCreate"))
+      const text =
+        e.status === 409
+          ? t("mailbox.usernameTaken")
+          : e.status === 429
+            ? t("home.rateLimited")
+            // The server refused the name itself: not 3-64 of letters, digits,
+            // dots, hyphens and underscores (422 - its detail is a list of
+            // errors, which was printed as "[object Object]"), or a name it
+            // keeps for itself, or a length it is set to allow (400).
+            : e.status === 422 || e.status === 400
+              ? t("mailbox.usernameInvalid")
+              // What else it says is a sentence for the operator (a limit that
+              // was reached, custom names turned off).
+              : typeof e.detail === "string"
+                ? e.detail
+                : t("mailbox.failedCreate")
+      setFormError({ form: "create", text })
     } finally {
       setBusy(false)
+      working.current = false
     }
   }
 
   const handleLogin = async () => {
+    if (working.current) return
+    working.current = true
     setError("")
+    setFormError(null)
     const tok = loginToken.trim()
-    if (!tok) return
+    if (!tok) {
+      working.current = false
+      return
+    }
     setBusy(true)
     try {
       // 用一次真实请求验证令牌并取得邮箱地址
@@ -149,9 +183,10 @@ export default function MailboxPage() {
       setLoginToken("")
       saveSession(info.email, tok)
     } catch {
-      setError(t("mailbox.failedLogin"))
+      setFormError({ form: "login", text: t("mailbox.failedLogin") })
     } finally {
       setBusy(false)
+      working.current = false
     }
   }
 
@@ -162,6 +197,7 @@ export default function MailboxPage() {
       badge={inbox.unseen}
       error={error || undefined}
       fill={Boolean(token)}
+      kind="permanent"
     >
       {token ? (
         /* 已登录：邮箱信息 + 收件箱 + 阅读区 */
@@ -217,14 +253,14 @@ export default function MailboxPage() {
         /* 未登录：创建 / 登录 */
         <div className="mx-auto grid w-full max-w-4xl gap-6 pt-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] lg:gap-10 lg:pt-6">
           <header className="animate-fade-up">
-            <div className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary">
+            <div className={cn("grid h-12 w-12 place-items-center rounded-xl", KIND_TILE)}>
               <InboxIcon className="h-6 w-6" aria-hidden />
             </div>
             <h1 className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl">{t("mailbox.title")}</h1>
             <p className="mt-2 max-w-xl leading-relaxed text-muted-foreground">{t("mailbox.desc")}</p>
             <ul className="mt-6 space-y-3">
-              <Point icon={ShieldCheck}>{t("mailbox.retentionNote", { days: retentionDays })}</Point>
-              <Point icon={KeyRound}>{t("mailbox.createdNote")}</Point>
+              <Point icon={ShieldCheck} tone={6}>{t("mailbox.retentionNote", { days: retentionDays })}</Point>
+              <Point icon={KeyRound} tone={1}>{t("mailbox.createdNote")}</Point>
             </ul>
           </header>
 
@@ -235,6 +271,11 @@ export default function MailboxPage() {
                 <CardDescription>{t("mailbox.retentionNote", { days: retentionDays })}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                {formError?.form === "create" && (
+                  <Alert variant="destructive" className="animate-fade-down">
+                    {formError.text}
+                  </Alert>
+                )}
                 <FormField label={t("mailbox.usernamePlaceholder")} htmlFor="permanent-username">
                   <AddressField
                     id="permanent-username"
@@ -260,13 +301,24 @@ export default function MailboxPage() {
                 <CardTitle>{t("mailbox.loginTitle")}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
+                {formError?.form === "login" && (
+                  <Alert variant="destructive" className="animate-fade-down">
+                    {formError.text}
+                  </Alert>
+                )}
                 <Input
                   placeholder={t("mailbox.tokenPlaceholder")}
                   aria-label={t("mailbox.tokenPlaceholder")}
                   value={loginToken}
                   onChange={(e) => setLoginToken(e.target.value)}
                   className="font-mono"
-                  onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                  onKeyDown={(e) => {
+                    // Not the Enter that ends an IME composition (Safari sends
+                    // it as a plain one).
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+                    e.preventDefault()
+                    void handleLogin()
+                  }}
                 />
                 <Button
                   onClick={handleLogin}

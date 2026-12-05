@@ -6,6 +6,8 @@ import { Globe, KeyRound, Plus, Timer, Trash2, TriangleAlert } from "lucide-reac
 import { AddressBar } from "@/components/inbox/address-bar"
 import { InboxPanel } from "@/components/inbox/inbox-panel"
 import { MailboxPageShell } from "@/components/inbox/page-shell"
+import { KIND_TILE, toneOf } from "@/components/tones"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { ConfirmDialog } from "@/components/ui/confirm-dialog"
@@ -26,6 +28,7 @@ import { useCountdown } from "@/hooks/use-countdown"
 import { useInbox } from "@/hooks/use-inbox"
 import { useReturnFocus } from "@/hooks/use-return-focus"
 import { useI18n } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
 
 // This page's own session slot: it never reads or writes the ones the
 // temp/permanent mailbox pages use.
@@ -80,11 +83,12 @@ function PickSelect({
   )
 }
 
-// One of the three things that are different about these mailboxes.
-function Point({ icon: Icon, children }: { icon: typeof Globe; children: ReactNode }) {
+// One of the three things that are different about these mailboxes. The tile
+// is in the tint of what it says (tones.ts).
+function Point({ icon: Icon, tone, children }: { icon: typeof Globe; tone: number; children: ReactNode }) {
   return (
     <li className="flex gap-3 text-sm">
-      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-muted-foreground">
+      <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
         <Icon className="h-4 w-4" aria-hidden />
       </span>
       <span className="pt-1 leading-relaxed text-muted-foreground">{children}</span>
@@ -105,13 +109,23 @@ export default function ShortMailboxPage() {
   const [pick, setPick] = useState("")
   const [webHostname, setWebHostname] = useState("")
   const [busy, setBusy] = useState(false)
+  // The same, for two calls in the same instant (Enter twice, before the
+  // page had drawn the busy button).
+  const working = useRef(false)
   const [error, setError] = useState("")
+  // What one of the two forms has to say, shown in that form: on a phone
+  // they are a screen below the top of the page.
+  const [formError, setFormError] = useState<{ form: "create" | "login"; text: string } | null>(null)
   const [loginToken, setLoginToken] = useState("")
   // "Delete this mailbox and all its mail?" is being asked.
   const [confirmDelete, setConfirmDelete] = useState(false)
 
   const forget = () => {
-    localStorage.removeItem(STORAGE_KEY)
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+    } catch (e) {
+      console.error("Failed to remove the saved mailbox", e)
+    }
     setSession(null)
   }
 
@@ -126,8 +140,33 @@ export default function ShortMailboxPage() {
     }
   }
 
+  // What was saved is read first, before anything is asked for: a visitor
+  // whose network is slow saw the page of one who has no mailbox until two
+  // answers had come.
+  const restore = () => {
+    let saved: string | null = null
+    try {
+      saved = localStorage.getItem(STORAGE_KEY)
+    } catch (e) {
+      console.error("Failed to read the saved mailbox", e)
+      return
+    }
+    if (!saved) return
+    try {
+      const parsed = JSON.parse(saved) as Session
+      if (parsed?.token && new Date(parsed.expires_at).getTime() > Date.now()) {
+        setSession(parsed)
+      } else {
+        forget()
+      }
+    } catch {
+      forget()
+    }
+  }
+
   useEffect(() => {
     ;(async () => {
+      restore()
       try {
         const status = await api.getSetupStatus()
         if (!status.initialized) {
@@ -139,34 +178,21 @@ export default function ShortMailboxPage() {
         // 后端不可达时照常渲染
       }
       await loadStatus()
-      const saved = localStorage.getItem(STORAGE_KEY)
-      if (!saved) return
-      try {
-        const parsed = JSON.parse(saved) as Session
-        if (parsed?.token && new Date(parsed.expires_at).getTime() > Date.now()) {
-          setSession(parsed)
-        } else {
-          localStorage.removeItem(STORAGE_KEY)
-        }
-      } catch {
-        localStorage.removeItem(STORAGE_KEY)
-      }
     })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [router])
 
   // A mailbox that expired while the page was open is dropped right away.
   useEffect(() => {
     if (!session) return
-    const timer = setInterval(() => {
-      setSession((current) => {
-        if (current && new Date(current.expires_at).getTime() <= Date.now()) {
-          localStorage.removeItem(STORAGE_KEY)
-          return null
-        }
-        return current
-      })
-    }, 30000)
+    const dropIfExpired = () => {
+      if (new Date(session.expires_at).getTime() <= Date.now()) forget()
+    }
+    dropIfExpired()
+    const timer = setInterval(dropIfExpired, 30000)
     return () => clearInterval(timer)
+    // forget only clears the slot and the state; it is not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session])
 
   // The select's value is the request's choice: a category, a suffix, the
@@ -189,7 +215,12 @@ export default function ShortMailboxPage() {
   const hasChoices = choices.length > 0 || outside
 
   const handleCreate = async () => {
+    if (working.current) return
+    working.current = true
     setError("")
+    setFormError(null)
+    // Said in the form it is about.
+    const fail = (text: string) => setFormError({ form: "create", text })
     setBusy(true)
     try {
       const data: ShortAddressResponse = await shortApi.createAddress(choiceOf(currentPick))
@@ -199,7 +230,12 @@ export default function ShortMailboxPage() {
         domain: data.domain,
         expires_at: data.expires_at,
       }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch (e) {
+        // Kept for this visit only.
+        console.error("Failed to save the mailbox", e)
+      }
       setSession(next)
     } catch (e: any) {
       // The queue explains itself: how long to wait, or that no domain is
@@ -209,7 +245,7 @@ export default function ShortMailboxPage() {
         ? t("short.pickCategoryTarget", { name: refusal.category })
         : refusal?.suffix
       if (refusal?.code === "quota_exhausted") {
-        setError(
+        fail(
           refusal.uncategorized
             ? t("short.pickUncategorizedQuotaExhausted", { sec: refusal.retry_after })
             : target
@@ -217,7 +253,7 @@ export default function ShortMailboxPage() {
               : t("short.quotaExhausted", { sec: refusal.retry_after }),
         )
       } else if (refusal?.code === "pool_empty") {
-        setError(
+        fail(
           refusal.uncategorized
             ? t("short.pickUncategorizedPoolEmpty")
             : target
@@ -227,21 +263,28 @@ export default function ShortMailboxPage() {
         // What was chosen may be gone: offer what there is now.
         if (target || refusal.uncategorized) void loadStatus()
       } else if (e.status === 403) {
-        setError(t("short.creationDisabled"))
+        fail(t("short.creationDisabled"))
       } else if (e.status === 429) {
-        setError(t("home.rateLimited"))
+        fail(t("home.rateLimited"))
       } else {
-        setError(t("short.createFailed"))
+        fail(t("short.createFailed"))
       }
     } finally {
       setBusy(false)
+      working.current = false
     }
   }
 
   const handleLogin = async () => {
+    if (working.current) return
+    working.current = true
     setError("")
+    setFormError(null)
     const token = loginToken.trim()
-    if (!token) return
+    if (!token) {
+      working.current = false
+      return
+    }
     setBusy(true)
     try {
       const info = await getShortAddressInfo(token)
@@ -252,12 +295,18 @@ export default function ShortMailboxPage() {
         domain: info.domain,
         expires_at: info.expires_at,
       }
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+      } catch (e) {
+        // Kept for this visit only.
+        console.error("Failed to save the mailbox", e)
+      }
       setSession(next)
     } catch {
-      setError(t("short.loginFailed"))
+      setFormError({ form: "login", text: t("short.loginFailed") })
     } finally {
       setBusy(false)
+      working.current = false
     }
   }
 
@@ -299,6 +348,7 @@ export default function ShortMailboxPage() {
       badge={inbox.unseen}
       error={error || undefined}
       fill={Boolean(session)}
+      kind="short"
     >
       {session ? (
         <>
@@ -354,15 +404,15 @@ export default function ShortMailboxPage() {
           {/* What is different about these mailboxes: each is an address on
               a domain of its own. */}
           <header className="animate-fade-up">
-            <div className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary">
+            <div className={cn("grid h-12 w-12 place-items-center rounded-xl", KIND_TILE)}>
               <Globe className="h-6 w-6" aria-hidden />
             </div>
             <h1 className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl">{t("short.title")}</h1>
             <p className="mt-2 max-w-xl leading-relaxed text-muted-foreground">{t("short.desc")}</p>
             <ul className="mt-6 space-y-3">
-              <Point icon={Timer}>{t("short.lifetimeNote", { hours: lifetimeHours })}</Point>
-              <Point icon={Globe}>{t("short.introQueue")}</Point>
-              <Point icon={KeyRound}>{t("short.tokenNote")}</Point>
+              <Point icon={Timer} tone={5}>{t("short.lifetimeNote", { hours: lifetimeHours })}</Point>
+              <Point icon={Globe} tone={7}>{t("short.introQueue")}</Point>
+              <Point icon={KeyRound} tone={1}>{t("short.tokenNote")}</Point>
             </ul>
           </header>
 
@@ -373,6 +423,11 @@ export default function ShortMailboxPage() {
                 <CardDescription>{t("short.lifetimeNote", { hours: lifetimeHours })}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                {formError?.form === "create" && (
+                  <Alert variant="destructive" className="animate-fade-down">
+                    {formError.text}
+                  </Alert>
+                )}
                 {hasChoices && (
                   <FormField label={t("short.pickLabel")} htmlFor="short-pick" description={t("short.pickHint")}>
                     <PickSelect
@@ -401,13 +456,24 @@ export default function ShortMailboxPage() {
                 <CardTitle>{t("short.loginTitle")}</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
+                {formError?.form === "login" && (
+                  <Alert variant="destructive" className="animate-fade-down">
+                    {formError.text}
+                  </Alert>
+                )}
                 <Input
                   placeholder={t("short.tokenPlaceholder")}
                   aria-label={t("short.tokenPlaceholder")}
                   value={loginToken}
                   onChange={(e) => setLoginToken(e.target.value)}
                   className="font-mono"
-                  onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                  onKeyDown={(e) => {
+                    // Not the Enter that ends an IME composition (Safari sends
+                    // it as a plain one).
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return
+                    e.preventDefault()
+                    void handleLogin()
+                  }}
                 />
                 <Button
                   onClick={handleLogin}

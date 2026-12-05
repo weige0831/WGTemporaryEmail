@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 import { Trash2, CircleCheck, CircleAlert, Mail, FileText, HardDrive, Package, ScrollText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { adminApi, ApiError, type AdminStats, formatBytesZh } from "@/lib/admin-api"
+import { adminApi, ApiError, type AdminStats, formatDateTime, formatBytesZh } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
 
 export default function AdminCleanup() {
@@ -47,7 +47,8 @@ export default function AdminCleanup() {
         retention: res.retention_deleted_emails,
         before: res.storage_bytes_before,
         after: res.storage_bytes_after,
-        at: new Date().toLocaleString(),
+        // In the language of the panel, not wherever the browser was made.
+        at: formatDateTime(new Date().toISOString()),
       })
       await fetchStats()
     } catch (e) {
@@ -72,9 +73,10 @@ export default function AdminCleanup() {
       icon: Mail,
       // 0 is a setting, not a missing number: nothing is deleted by age.
       text:
+        // "-" until the figures are in: 30 was shown, whatever the server had.
         stats?.permanent_email_retention_days === 0
           ? t("admin.autoCleanupRetentionOff")
-          : t("admin.autoCleanupRetention", { d: stats?.permanent_email_retention_days ?? 30 }),
+          : t("admin.autoCleanupRetention", { d: stats?.permanent_email_retention_days ?? "-" }),
     },
     { icon: HardDrive, text: t("admin.autoCleanupBuild") },
     { icon: Package, text: t("admin.autoCleanupApt") },
@@ -132,13 +134,13 @@ export default function AdminCleanup() {
           </Button>
 
           {error && (
-            <p className="text-sm text-destructive flex items-center gap-2">
+            <p role="alert" className="text-sm text-destructive flex items-center gap-2">
               <CircleAlert className="h-4 w-4" />
               {error}
             </p>
           )}
           {result && (
-            <div className="text-sm text-primary space-y-1">
+            <div role="status" className="text-sm text-primary space-y-1">
               <p className="flex items-center gap-2">
                 <CircleCheck className="h-4 w-4" />
                 {t("admin.cleanupDone", { time: result.at })}

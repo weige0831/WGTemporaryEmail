@@ -4,6 +4,8 @@ import type { ReactNode } from "react"
 import { MobileTabBar } from "@/components/mobile-tab-bar"
 import { SiteFooter } from "@/components/site-footer"
 import { SiteHeader } from "@/components/site-header"
+import { toneOf } from "@/components/tones"
+import { cn } from "@/lib/utils"
 import { useDocumentTitle } from "@/hooks/use-document-title"
 
 const WIDTHS = {
@@ -64,10 +66,13 @@ export function TextPageShell({
 // and its lists, and its links, already made readable.
 export function TextSection({
   icon: Icon,
+  tone = 0,
   title,
   children,
 }: {
   icon?: React.ComponentType<{ className?: string }>
+  // The tint of the tile the icon is in (tones.ts).
+  tone?: number
   title: ReactNode
   children: ReactNode
 }) {
@@ -75,7 +80,7 @@ export function TextSection({
     <section className="border-t border-border/70 py-8 first:border-t-0 first:pt-0 sm:py-10">
       <h2 className="flex items-center gap-2.5 text-lg font-semibold tracking-tight">
         {Icon && (
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+          <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
             <Icon className="h-4 w-4" aria-hidden />
           </span>
         )}

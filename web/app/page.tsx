@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Plus } from "lucide-react"
 import { AddressBar } from "@/components/inbox/address-bar"
@@ -18,7 +18,19 @@ import { useInbox } from "@/hooks/use-inbox"
 import { useI18n } from "@/lib/i18n"
 import { toast } from "@/lib/notify"
 
+const STORAGE_KEY = "mailbucket_address"
+
 const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/
+
+// Where storage is refused (a private mode that allows none) there is
+// nothing to take out.
+function forget(key: string) {
+  try {
+    localStorage.removeItem(key)
+  } catch (e) {
+    console.error("Failed to remove the saved address", e)
+  }
+}
 
 function randomSubdomain() {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -90,13 +102,20 @@ export default function Home() {
   }, [])
 
   const initInbox = () => {
-    const saved = localStorage.getItem("mailbucket_address")
+    // Read before anything else is asked for: where it throws the page stood
+    // on its skeleton for good.
+    let saved: string | null = null
+    try {
+      saved = localStorage.getItem(STORAGE_KEY)
+    } catch (e) {
+      console.error("Failed to read the saved address", e)
+    }
     if (saved) {
       try {
         const parsed = JSON.parse(saved)
         // 本地先判过期：已过期就直接清理并换新地址，避免出现负倒计时
         if (new Date(parsed.expires_at).getTime() <= Date.now()) {
-          localStorage.removeItem("mailbucket_address")
+          forget(STORAGE_KEY)
           createNewAddress(parsed.email)
           fetchDomains()
           return
@@ -127,7 +146,9 @@ export default function Home() {
     }
   }
 
-  const createNewAddress = async (oldEmail?: string) => {
+  // Makes the next address. True when there is one: with oldEmail it is the
+  // rotation of a mailbox whose time is up (which the message then says).
+  const createNewAddress = async (oldEmail?: string): Promise<boolean> => {
     setCreating(true)
     setCreateFailed(false)
     try {
@@ -135,22 +156,30 @@ export default function Home() {
 
       // Always include domain if one is selected (wildcards are resolved to
       // the concrete sub-domain the user typed / the generated one).
-      if (selectedIsWildcard && !subdomainValid) {
+      const subdomainUsable = !selectedIsWildcard || subdomainValid
+      if (!subdomainUsable && !oldEmail) {
         toast.error(t("home.subdomainInvalid"))
-        return
+        return false
       }
-      if (effectiveDomain) {
+      if (subdomainUsable && effectiveDomain) {
         payload.domain = effectiveDomain
       }
 
-      // Include username if provided
-      if (customUsername) {
+      // Include username if provided. A rotation is a random address: what
+      // stands in the dialog for the next one (a name half typed) is not
+      // taken along, and a taken name kept the rotation failing.
+      if (customUsername && !oldEmail) {
         payload.username = customUsername
       }
 
       const data = await api.createAddress(payload)
       setAddress(data)
-      localStorage.setItem("mailbucket_address", JSON.stringify(data))
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data))
+      } catch (e) {
+        // Kept for this visit only.
+        console.error("Failed to save the address", e)
+      }
       setCustomUsername("")
       setShowNewEmailDialog(false)
 
@@ -158,6 +187,7 @@ export default function Home() {
       if (oldEmail) {
         toast(t("home.expiredNewAddress", { old: oldEmail, new: data.email }), { duration: 12000 })
       }
+      return true
     } catch (error: any) {
       console.error("Failed to create address", error)
       setCreateFailed(true)
@@ -169,6 +199,7 @@ export default function Home() {
       } else {
         toast.error(t("home.failedToCreate"))
       }
+      return false
     } finally {
       setCreating(false)
     }
@@ -176,10 +207,25 @@ export default function Home() {
 
   // A mailbox whose time is up (or that the server no longer knows) gives way
   // to a new one.
+  //
+  // One rotation at a time: the tick that finds the time up and the list
+  // that gets a 404 both ask for one. And after one that failed there is no
+  // other by itself for a while, twice as long each time (a minute, then two,
+  // up to fifteen): there was a request and an error message at every tick,
+  // for as long as the tab stayed open.
+  const rotating = useRef(false)
+  const failures = useRef(0)
+  const retryAt = useRef(0)
+
   const handleExpiredAddress = async () => {
     const oldEmail = address?.email
-    if (oldEmail) {
-      await createNewAddress(oldEmail)
+    if (!oldEmail || rotating.current || Date.now() < retryAt.current) return
+    rotating.current = true
+    try {
+      if (await createNewAddress(oldEmail)) failures.current = 0
+      else retryAt.current = Date.now() + Math.min(60000 * 2 ** failures.current++, 15 * 60000)
+    } finally {
+      rotating.current = false
     }
   }
 

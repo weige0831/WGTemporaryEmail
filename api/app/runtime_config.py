@@ -195,6 +195,48 @@ _LIST_KEYS = {
     ('cors', 'allow_headers'),
 }
 
+# Where the value of a whitelisted boolean lives in the running settings
+# (app/config.py) when config.yaml does not set it.
+_BOOL_SETTING_ATTRS = {
+    ('server', 'docs_enabled'): 'DOCS_ENABLED',
+    ('tempmail', 'allow_custom_usernames'): 'ALLOW_CUSTOM_USERNAMES',
+    ('validation', 'check_dkim'): 'CHECK_DKIM',
+    ('validation', 'check_spf'): 'CHECK_SPF',
+    ('validation', 'check_dmarc'): 'CHECK_DMARC',
+    ('validation', 'store_results'): 'STORE_VALIDATION_RESULTS',
+    ('cors', 'allow_credentials'): 'CORS_ALLOW_CREDENTIALS',
+    ('integration', 'allow_creation'): 'ALLOW_API_CREATION',
+    ('tls', 'enabled'): 'TLS_ENABLED',
+    ('web', 'allow_ip_access'): 'WEB_ALLOW_IP_ACCESS',
+    ('adaptive', 'enabled'): 'ADAPTIVE_ENABLED',
+    ('shortmail', 'allow_api_creation'): 'SHORT_ALLOW_API_CREATION',
+    ('maintenance', 'enabled'): 'MAINTENANCE_ENABLED',
+}
+
+
+def config_defaults(config: dict) -> dict:
+    """The value in force for each whitelisted boolean that config.yaml does
+    not set, by section: ``{'integration': {'allow_creation': True}}``.
+
+    The panel is to show these for the keys the file leaves out, and to
+    write nothing for them until the visitor turns one. Shown as "off"
+    instead - as the panel did from the file alone - a save of anything else
+    wrote every one of them as false: API creation, IP access to the panel
+    and the DKIM/SPF/DMARC checks switched off by saving the lifetime of a
+    mailbox; and without web.hostname the whole save was refused, since
+    allow_ip_access may not be off then. A key whose value in the file is not
+    a boolean ("allow_creation:" with nothing after it) counts as not set.
+    """
+    out: dict = {}
+    for (section, key), attr in _BOOL_SETTING_ATTRS.items():
+        target = config.get(section)
+        if isinstance(target, dict) and isinstance(target.get(key), bool):
+            continue
+        value = getattr(settings, attr, None)
+        if isinstance(value, bool):
+            out.setdefault(section, {})[key] = value
+    return out
+
 # Minimum values for integer settings (must be >= 1). Keys where 0 means
 # "unlimited" or "keep forever" are deliberately absent and validated below.
 _POSITIVE_INT_KEYS = {

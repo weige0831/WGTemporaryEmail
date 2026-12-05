@@ -48,7 +48,7 @@ function Alert({ className, variant = "default", title, children, ...props }: Al
       {...props}
     >
       <Icon aria-hidden />
-      {title && <h5 className="mb-1 font-medium leading-none">{title}</h5>}
+      {title && <h5 className="mb-1 font-medium leading-snug">{title}</h5>}
       {children}
     </div>
   )

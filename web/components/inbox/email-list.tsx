@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, type KeyboardEvent } from "react"
+import { memo, useEffect, useState, type KeyboardEvent } from "react"
 import { Mail, Paperclip, RefreshCw, Search, X } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { IconButton } from "@/components/ui/icon-button"
@@ -8,10 +8,11 @@ import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { EmailSummary } from "@/lib/api"
 import { senderOf } from "@/lib/format"
+import { KIND_TILE } from "@/components/tones"
+import { AUTO_REFRESH_SECONDS, newestFirst } from "@/hooks/use-inbox"
 import { useI18n } from "@/lib/i18n"
 import { cn, formatRelativeTime } from "@/lib/utils"
 
-export const AUTO_REFRESH_SECONDS = 15
 // How long a deleted row takes to fold up (the CSS transition of .row-fold).
 const FOLD_MS = 240
 
@@ -32,17 +33,19 @@ function rowKeys(event: KeyboardEvent<HTMLElement>, onOpen: (email: EmailSummary
   }
 }
 
-const newestFirst = (a: EmailSummary, b: EmailSummary) =>
-  new Date(b.received_at).getTime() - new Date(a.received_at).getTime()
-
 // One line of the list: who sent it, what it is about, when it came. A
 // message that is not read yet is heavier, with a dot; the one that is open
-// has a bar at its edge.
+// has a bar at its edge. Both are in the colour of the mailbox the list is
+// of (the temp one indigo, a short one teal, a permanent one amber).
 //
 // The row itself is a .row-fold (globals.css): one with data-enter has just
 // arrived and opens from nothing, one with data-closing is being deleted and
 // folds away - both whatever their height, with CSS alone.
-function EmailRow({
+//
+// memo: a poll that brought nothing new leaves the array as it was
+// (mergeEmailLists), and with it every row - which was all rendered again
+// every 15 seconds, and at every letter typed in the search.
+const EmailRow = memo(function EmailRow({
   email,
   index,
   selected,
@@ -75,47 +78,75 @@ function EmailRow({
       onKeyDown={(event) => rowKeys(event, onOpen, email)}
       className={cn(
         "row-fold cursor-pointer border-b border-border/60 outline-none last:border-b-0 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        selected ? "bg-accent" : !email.is_read ? "bg-accent/40" : undefined,
+        // In the colour of the mailbox (the first is the one that is open,
+        // the second one not read yet).
+        selected
+          ? "bg-[hsl(var(--kind)/0.10)] dark:bg-[hsl(var(--kind)/0.16)]"
+          : !email.is_read
+            ? "bg-[hsl(var(--kind)/0.04)] dark:bg-[hsl(var(--kind)/0.07)]"
+            : undefined,
       )}
     >
       <div
         className={cn(
           "relative flex w-full gap-3 px-3 py-3 text-start transition-colors duration-fast sm:px-4",
           stagger && "animate-fade-up",
-          !selected && email.is_read && "group-hover:bg-secondary/60 hover:bg-secondary/60",
+          !selected && email.is_read && "hover:bg-secondary/60",
         )}
         style={stagger ? { animationDelay: `${Math.min(index, 5) * 40}ms` } : undefined}
       >
-        {/* A mail that has just arrived is washed with the accent for a moment. */}
+        {/* A mail that has just arrived is washed with the colour of the
+            mailbox for a moment (the "arrive" keyframes). */}
         {arrived && <span aria-hidden className="animate-arrive pointer-events-none absolute inset-0" />}
-        {selected && <span aria-hidden className="absolute inset-y-0 start-0 w-0.5 bg-primary" />}
-        <Avatar style={sender.style} className="mt-0.5">
+        {selected && <span aria-hidden className="absolute inset-y-0 start-0 w-0.5 bg-[hsl(var(--kind))]" />}
+        <Avatar className={cn("mt-0.5", sender.tone)}>
           <AvatarFallback>{sender.initials}</AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline justify-between gap-2">
-            <span className={cn("truncate text-sm", email.is_read ? "font-medium" : "font-semibold")}>
-              {sender.name}
-              {sender.domain && <span className="font-normal text-muted-foreground">{sender.domain}</span>}
+            {/* One line, cut at its end. In a language that reads from the
+                right that cut the beginning of the name - Latin text, in a
+                line that overflows to the left - so there the name and the
+                address are two pieces, the address giving way first. */}
+            <span
+              className={cn(
+                "truncate text-sm rtl:flex rtl:min-w-0 rtl:items-baseline",
+                email.is_read ? "font-medium" : "font-semibold",
+              )}
+            >
+              <span className="min-w-0 rtl:truncate" dir="ltr">
+                {sender.name}
+              </span>
+              {sender.domain && (
+                <span className="min-w-0 font-normal text-muted-foreground rtl:shrink-[9999] rtl:truncate" dir="ltr">
+                  {sender.domain}
+                </span>
+              )}
             </span>
             <span className="inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
               {email.has_attachments && <Paperclip className="h-3 w-3" aria-hidden />}
               {formatRelativeTime(email.received_at)}
             </span>
           </div>
-          <p className={cn("mt-0.5 truncate text-sm", email.is_read ? "text-muted-foreground" : "text-foreground")}>
+          {/* The subject is cut at the far end in whichever language it is
+              written (the direction follows its first letter), and starts
+              where the page reads from. */}
+          <p
+            dir="auto"
+            className={cn("mt-0.5 truncate text-sm text-left rtl:text-right", email.is_read ? "text-muted-foreground" : "text-foreground")}
+          >
             {email.subject || t("home.noSubject")}
           </p>
         </div>
         {!email.is_read && (
-          <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-primary">
+          <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--kind))]">
             <span className="sr-only">{t("home.newBadge")}</span>
           </span>
         )}
       </div>
     </li>
   )
-}
+})
 
 // The waiting state: nothing has arrived, the list is listening. While
 // automatic refresh is on, rings spread out from the envelope; they stop when
@@ -127,11 +158,11 @@ export function EmptyInbox({ autoRefresh, searching }: { autoRefresh: boolean; s
       <div className="relative mx-auto mb-5 h-24 w-24" aria-hidden>
         {autoRefresh && (
           <>
-            <span className="animate-pulse-ring absolute inset-0 rounded-full border border-primary/40" />
-            <span className="animate-pulse-ring absolute inset-0 rounded-full border border-primary/40 [animation-delay:1.2s]" />
+            <span className="animate-pulse-ring absolute inset-0 rounded-full border border-[hsl(var(--kind)/0.45)]" />
+            <span className="animate-pulse-ring absolute inset-0 rounded-full border border-[hsl(var(--kind)/0.45)] [animation-delay:1.2s]" />
           </>
         )}
-        <div className="animate-scale-in absolute inset-3 grid place-items-center rounded-2xl bg-primary/10 text-primary">
+        <div className={cn("animate-scale-in absolute inset-3 grid place-items-center rounded-2xl", KIND_TILE)}>
           <Mail className="h-8 w-8" />
         </div>
       </div>
@@ -208,6 +239,11 @@ export function EmailList({
   const { t } = useI18n()
   // What is typed; it becomes the search on Enter.
   const [text, setText] = useState(searchQuery)
+  // The search is set from outside as well (a new mailbox starts unsearched):
+  // the field shows what is in force.
+  useEffect(() => {
+    setText(searchQuery)
+  }, [searchQuery])
   const [spinning, setSpinning] = useState(false)
   // Rows that are folding away, by id: they are no longer in "emails" once
   // the server has deleted them, but are still shown until the fold is over.
@@ -267,9 +303,14 @@ export function EmailList({
             {title}
             {count > 0 && (
               <span
+                // Says what the number is: it is the unread ones when there
+                // are any, and all the mail otherwise - which only its colour said.
+                aria-label={unreadCount > 0 ? t("home.unreadCount", { n: count }) : undefined}
                 className={cn(
                   "rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
-                  unreadCount > 0 ? "bg-primary/10 text-primary" : "bg-secondary text-muted-foreground",
+                  unreadCount > 0
+                    ? "bg-[hsl(var(--kind)/0.14)] text-kind-ink"
+                    : "bg-secondary text-muted-foreground",
                 )}
               >
                 {count}
@@ -290,7 +331,11 @@ export function EmailList({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "Enter") onSearch(text.trim())
+              // The Enter that ends an IME composition (Safari sends it as a
+              // plain one) only ends the composition: a search for Chinese or
+              // Japanese went off half typed.
+              const composing = event.nativeEvent.isComposing || event.keyCode === 229
+              if (event.key === "Enter" && !composing) onSearch(text.trim())
             }}
             placeholder={t("home.searchEmails")}
             aria-label={t("home.searchEmails")}

@@ -1,20 +1,16 @@
 "use client"
 
 import Link from "next/link"
+import { PRIMARY_LINKS, SECONDARY_LINKS } from "@/components/site-header"
 import { useI18n } from "@/lib/i18n"
 
 // The six pages again at the bottom, quietly. Under lg it clears the bar
 // that is fixed there (pb-28).
 export function SiteFooter() {
   const { t } = useI18n()
-  const links = [
-    { href: "/", label: "nav.tempMailbox" },
-    { href: "/short", label: "nav.shortMailbox" },
-    { href: "/mailbox", label: "nav.permanentMailbox" },
-    { href: "/api", label: "nav.api" },
-    { href: "/about", label: "nav.about" },
-    { href: "/privacy", label: "nav.privacy" },
-  ]
+  // The same six as the header, in its order: listed again by hand, a page
+  // added to the header was missing here.
+  const links = [...PRIMARY_LINKS, ...SECONDARY_LINKS]
 
   return (
     <footer className="mt-10 border-t md:mt-16">

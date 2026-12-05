@@ -1,4 +1,3 @@
-import type { CSSProperties } from "react"
 import { currentLang } from "@/lib/i18n"
 
 export interface Sender {
@@ -10,7 +9,8 @@ export interface Sender {
   // The whole address, for where it is written out.
   address: string
   initials: string
-  style: CSSProperties
+  // The class that gives the avatar its colour (avatar-tone-0 to -7).
+  tone: string
 }
 
 // "Name <address>" or a bare address, in the pieces the list shows.
@@ -27,19 +27,22 @@ export function senderOf(from: string): Sender {
     domain: !displayName && at > 0 ? address.slice(at) : "",
     address,
     initials: first.toUpperCase(),
-    // The hue decides the colour of the avatar (see --avatar-h in globals.css).
-    style: { "--avatar-h": hueOf(address || from) } as CSSProperties,
+    // The same sender always gets the same colour of avatar (the eight are in
+    // globals.css); which one comes from the address.
+    tone: `avatar-tone-${hashOf(address || from) % AVATAR_TONES}`,
   }
 }
 
-// The same text always gives the same hue.
-export function hueOf(text: string): number {
+const AVATAR_TONES = 8
+
+// FNV-1a.
+function hashOf(text: string): number {
   let hash = 0x811c9dc5
   for (let i = 0; i < text.length; i++) {
     hash ^= text.charCodeAt(i)
     hash = Math.imul(hash, 0x01000193) >>> 0
   }
-  return hash % 360
+  return hash
 }
 
 type DurationFormatLike = new (

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Globe, Plus, Trash2, RefreshCw, ShieldCheck, TriangleAlert, ListPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -14,6 +14,7 @@ import {
   type DomainStats,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
+import { toast } from "@/lib/notify"
 
 export default function AdminDomains() {
   const { t } = useI18n()
@@ -25,7 +26,13 @@ export default function AdminDomains() {
   // MX 记录检查结果：域名加了但 DNS 没指过来时，邮件会静默丢失，
   // 所以这里把检查结果直接摆在操作者面前。
   const [checks, setChecks] = useState<Record<string, DomainCheck>>({})
-  const [checking, setChecking] = useState<string>("")
+  // One check at a time per domain, each on its own (there was one slot
+  // for all: a second check made the first look finished).
+  const [checking, setChecking] = useState<ReadonlySet<string>>(() => new Set())
+  const checkingRef = useRef(new Set<string>())
+  // Whether the list has been asked for: until it has, the page said "No
+  // domains configured" - it is in the HTML the page starts with.
+  const [loaded, setLoaded] = useState(false)
   // 批量导入（每行一个域名）
   const [bulkText, setBulkText] = useState("")
   const [bulkCheck, setBulkCheck] = useState(true)
@@ -33,7 +40,9 @@ export default function AdminDomains() {
   const [bulkResult, setBulkResult] = useState<DomainBatchResult | null>(null)
   // Counts are loaded separately: a wildcard entry can take seconds to count
   // on a large mailbox, and it must not block rendering the domain list.
-  const [counts, setCounts] = useState<Record<string, { address_count: number; email_count: number }>>({})
+  // null while on their way, "failed" when they could not be had (a dash
+  // then: the "…" stayed for good).
+  const [counts, setCounts] = useState<Record<string, { address_count: number; email_count: number }> | null | "failed">(null)
 
   const fetchCounts = async () => {
     try {
@@ -41,6 +50,7 @@ export default function AdminDomains() {
       setCounts(res.counts)
     } catch {
       // Counts are informational; the rest of the page stays usable.
+      setCounts("failed")
     }
   }
 
@@ -54,6 +64,8 @@ export default function AdminDomains() {
     } catch (e) {
       if (e instanceof ApiError) setError(e.message)
       else setError(t("admin.loadFailed"))
+    } finally {
+      setLoaded(true)
     }
   }
 
@@ -87,14 +99,19 @@ export default function AdminDomains() {
   }
 
   const runCheck = async (domain: string) => {
-    setChecking(domain)
+    if (checkingRef.current.has(domain)) return
+    checkingRef.current.add(domain)
+    setChecking(new Set(checkingRef.current))
     try {
       const result = await adminApi.checkDomain(domain)
       setChecks((prev) => ({ ...prev, [domain]: result }))
-    } catch {
-      // 检查失败不阻塞页面，保留上一次结果
+    } catch (e) {
+      // The last result stays; the failure is said (it was not, and the
+      // button looked as if nothing had been asked for).
+      if (e instanceof ApiError) toast.error(e.message)
     } finally {
-      setChecking("")
+      checkingRef.current.delete(domain)
+      setChecking(new Set(checkingRef.current))
     }
   }
 
@@ -190,9 +207,14 @@ export default function AdminDomains() {
           <div className="flex gap-2">
             <Input
               placeholder={t("admin.addDomainPlaceholder")}
+              aria-label={t("admin.addDomain")}
               value={newDomain}
               onChange={(e) => setNewDomain(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && handleAdd()}
+              // Not the Enter that ends an IME composition (Safari sends it
+              // as a plain one), and not while one is being added.
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing && !loading && newDomain.trim()) void handleAdd()
+              }}
               className="max-w-md font-mono"
             />
             <Button onClick={handleAdd} disabled={loading || !newDomain.trim()}>
@@ -217,6 +239,7 @@ export default function AdminDomains() {
           <textarea
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}
+            aria-label={t("admin.bulkImportTitle")}
             placeholder={t("admin.bulkImportPlaceholder")}
             spellCheck={false}
             rows={6}
@@ -232,6 +255,7 @@ export default function AdminDomains() {
                 type="checkbox"
                 checked={bulkCheck}
                 onChange={(e) => setBulkCheck(e.target.checked)}
+                aria-label={t("admin.bulkImportCheckMx")}
                 className="h-4 w-4 rounded border-input"
               />
               {t("admin.bulkImportCheckMx")}
@@ -282,8 +306,16 @@ export default function AdminDomains() {
         </CardContent>
       </Card>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {notice && <p className="text-sm text-primary">{notice}</p>}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      {notice && (
+        <p role="status" className="text-sm text-primary">
+          {notice}
+        </p>
+      )}
 
       <Card>
         <CardHeader className="pb-3">
@@ -304,17 +336,24 @@ export default function AdminDomains() {
           <table className="w-full text-sm min-w-[480px]">
             <thead>
               <tr className="border-b text-left text-muted-foreground">
-                <th className="p-3 font-medium">{t("admin.domainCol")}</th>
-                <th className="p-3 font-medium">{t("admin.enabledCol")}</th>
-                <th className="p-3 font-medium">{t("admin.privateCol")}</th>
-                <th className="p-3 font-medium">{t("admin.addressCountCol")}</th>
-                <th className="p-3 font-medium">{t("admin.emailCountCol")}</th>
-                <th className="p-3 font-medium">{t("admin.dnsCol")}</th>
-                <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.domainCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.enabledCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.privateCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.addressCountCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.emailCountCol")}</th>
+                <th scope="col" className="p-3 font-medium">{t("admin.dnsCol")}</th>
+                <th scope="col" className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
               </tr>
             </thead>
             <tbody className="divide-y">
-              {domains.length === 0 && (
+              {!loaded && domains.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="p-6 text-center text-muted-foreground">
+                    {t("admin.loading")}
+                  </td>
+                </tr>
+              )}
+              {loaded && domains.length === 0 && (
                 <tr>
                   <td colSpan={7} className="p-6 text-center text-muted-foreground">
                     {t("admin.noDomainsConfigured")}
@@ -338,12 +377,12 @@ export default function AdminDomains() {
                       t={t}
                     />
                   </td>
-                  <td className="p-3">{counts[d.domain]?.address_count ?? "…"}</td>
-                  <td className="p-3">{counts[d.domain]?.email_count ?? "…"}</td>
+                  <td className="p-3">{counts === "failed" ? "-" : counts?.[d.domain]?.address_count ?? "…"}</td>
+                  <td className="p-3">{counts === "failed" ? "-" : counts?.[d.domain]?.email_count ?? "…"}</td>
                   <td className="p-3">
                     <DnsStatus
                       check={checks[d.domain]}
-                      checking={checking === d.domain}
+                      checking={checking.has(d.domain)}
                       onCheck={() => runCheck(d.domain)}
                       t={t}
                     />
@@ -354,6 +393,7 @@ export default function AdminDomains() {
                       variant="ghost"
                       disabled={domains.length <= 1}
                       onClick={() => handleRemove(d.domain)}
+                      aria-label={domains.length <= 1 ? t("admin.cannotRemoveLast") : t("admin.removeDomain")}
                       title={domains.length <= 1 ? t("admin.cannotRemoveLast") : t("admin.removeDomain")}
                     >
                       <Trash2 className="h-4 w-4 text-destructive" />

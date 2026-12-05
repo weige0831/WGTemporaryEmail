@@ -63,6 +63,14 @@ const config: Config = {
           2: "hsl(var(--chart-2))",
           3: "hsl(var(--chart-3))",
         },
+        // The colour of the mailbox the page is for (globals.css, --kind):
+        // the default takes opacity modifiers; "ink" is for text, "solid"
+        // carries white.
+        kind: {
+          DEFAULT: "hsl(var(--kind))",
+          ink: "hsl(var(--kind-ink))",
+          solid: "hsl(var(--kind-solid))",
+        },
         // A whole colour, not a channel triplet: no opacity modifiers on it.
         avatar: {
           DEFAULT: "var(--avatar-bg)",
@@ -149,9 +157,10 @@ const config: Config = {
           "0%": { transform: "scale(0.7)", opacity: "0.55" },
           "100%": { transform: "scale(2.1)", opacity: "0" },
         },
-        // A mail that has just arrived: a wash of the accent that goes away.
+        // A mail that has just arrived: a wash of the colour of the mailbox
+        // that goes away.
         arrive: {
-          "0%": { backgroundColor: "hsl(var(--primary) / 0.2)" },
+          "0%": { backgroundColor: "hsl(var(--kind) / 0.18)" },
           "100%": { backgroundColor: "transparent" },
         },
         "draw-check": {

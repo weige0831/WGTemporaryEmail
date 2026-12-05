@@ -48,6 +48,7 @@ from app.short.tallies import live as short_tallies
 from app.runtime_config import (
     RESTART_REQUIRED_KEYS,
     apply_patch,
+    config_defaults,
     config_lock,
     mask_config,
     read_config,
@@ -1065,9 +1066,12 @@ def remove_domain(domain: str, db: Session = Depends(get_db)):
 
 @router.get('/config', response_model=AdminConfigResponse)
 def get_config():
-    """Return the current configuration (secrets masked)."""
+    """Return the current configuration (secrets masked), and the value in
+    force for every editable boolean the file does not set (defaults)."""
+    config = read_config()
     return {
-        'config': mask_config(read_config()),
+        'config': mask_config(config),
+        'defaults': config_defaults(config),
         'config_path': settings.CONFIG_PATH,
     }
 
@@ -1091,8 +1095,10 @@ def update_config(patch: dict):
         write_web_config()
     except Exception:
         pass
+    saved = read_config()
     return {
-        'config': mask_config(read_config()),
+        'config': mask_config(saved),
+        'defaults': config_defaults(saved),
         'config_path': settings.CONFIG_PATH,
         'restart_required': bool(changed & RESTART_REQUIRED_KEYS),
     }

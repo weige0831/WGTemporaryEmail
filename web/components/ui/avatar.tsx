@@ -4,15 +4,16 @@ import * as React from "react"
 import * as AvatarPrimitive from "@radix-ui/react-avatar"
 import { cn } from "@/lib/utils"
 
-// The colour comes from --avatar-h, which the caller sets per sender (see
-// senderStyle in lib/format); the shades are tokens in globals.css.
+// The colour is a gradient (--avatar-bg), set by the tone class the caller
+// gives with the sender (see senderOf in lib/format); the eight are in
+// globals.css.
 const Avatar = React.forwardRef<
   React.ElementRef<typeof AvatarPrimitive.Root>,
   React.ComponentPropsWithoutRef<typeof AvatarPrimitive.Root>
 >(({ className, ...props }, ref) => (
   <AvatarPrimitive.Root
     ref={ref}
-    className={cn("relative flex h-9 w-9 shrink-0 select-none overflow-hidden rounded-lg bg-avatar", className)}
+    className={cn("relative flex h-9 w-9 shrink-0 select-none overflow-hidden rounded-lg [background-image:var(--avatar-bg)]", className)}
     {...props}
   />
 ))
