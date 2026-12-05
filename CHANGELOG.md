@@ -4,10 +4,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.6.32] - 2026-12-05
 
 ### Fixed
 
+- **nginx: a dotfile or a source map is refused under `/admin`, and by the
+  address too.** The two refusal rules of 1.6.30 are regex locations, and
+  nginx never looks at those when the location that matched is marked `^~` -
+  as the admin panel's was: a file placed under `/admin` was served. The
+  catch-all server, which answers a request by address when access by address
+  is off, had no refusal rules at all. Nothing was exposed - the build puts no
+  such file there - but the rule did not hold what it said. The admin panel's
+  location is a plain prefix location now, the catch-all writes the rules as
+  well, and `web/scripts/check_nginx_config.py` has the configuration
+  generated in all eight modes and reads it back; it runs in CI.
 - **The example `.env` file names `PROXY_PROTOCOL` and `REMOTE_IMAGES`.** The
   README and the compose file had them since 1.6.30; the file that is copied
   to `.env` did not.

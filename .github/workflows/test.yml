@@ -90,11 +90,14 @@ jobs:
         run: ruff check app/
 
       - name: Check the web sources
-        # No dependencies: both read the sources as text.
+        # No dependencies: all three read the sources as text. The last one
+        # also runs the generation part of entrypoint.sh under sh, in every
+        # mode, and reads what it wrote.
         working-directory: ./web
         run: |
           python scripts/check_i18n.py
           python scripts/check_redaction.py
+          python scripts/check_nginx_config.py
 
       - name: Set up Go
         uses: actions/setup-go@v5

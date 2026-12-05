@@ -481,7 +481,11 @@ CATCH_EOF
         proxy_set_header X-Forwarded-Proto $scheme;
     }
 LIMIT_EOF
+    # Every location below that serves files from the static root is a plain
+    # prefix location, so these two rules (regex locations, which nginx checks
+    # first) hold for all of them; the catch-all serves /admin and /_next too.
     write_strict_api_locations
+    write_denied_paths
     cat >> /etc/nginx/conf.d/default.conf <<'LIMIT2_EOF'
     location = /api {
         include /etc/nginx/security-headers.conf;
@@ -493,7 +497,7 @@ LIMIT_EOF
         add_header Cache-Control "no-store" always;
         return 301 /api;
     }
-    location ^~ /admin {
+    location /admin {
         include /etc/nginx/security-headers.conf;
         add_header X-Robots-Tag "noindex, nofollow" always;
         add_header Cache-Control "no-store" always;
@@ -600,8 +604,9 @@ NODOCS_EOF
     write_denied_paths
     cat >> /etc/nginx/conf.d/default.conf <<'NODOCS2_EOF'
     # The catch-all serves /admin too; keep the same no-store/noindex policy
-    # as the canonical-host configuration.
-    location ^~ /admin {
+    # as the canonical-host configuration. A plain prefix location, so that
+    # the two denial rules above are checked first (see write_denied_paths).
+    location /admin {
         include /etc/nginx/security-headers.conf;
         add_header X-Robots-Tag "noindex, nofollow" always;
         add_header Cache-Control "no-store" always;
