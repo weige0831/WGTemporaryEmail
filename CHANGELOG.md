@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **The example `.env` file names `PROXY_PROTOCOL` and `REMOTE_IMAGES`.** The
+  README and the compose file had them since 1.6.30; the file that is copied
+  to `.env` did not.
+
 ## [1.6.31] - 2026-12-05
 
 ### Fixed
