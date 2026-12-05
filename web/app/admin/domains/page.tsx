@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Globe, Plus, Trash2, RefreshCw, ShieldCheck, AlertTriangle, ListPlus } from "lucide-react"
+import { Globe, Plus, Trash2, RefreshCw, ShieldCheck, TriangleAlert, ListPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
@@ -257,7 +257,7 @@ export default function AdminDomains() {
                 </p>
               )}
               {bulkResult.limited.length > 0 && (
-                <p className="text-amber-600 dark:text-amber-400">
+                <p className="text-warning">
                   {t("admin.bulkImportLimited", { n: bulkResult.limited.length })}:{" "}
                   <span className="font-mono">{bulkResult.limited.join(", ")}</span>
                 </p>
@@ -271,7 +271,7 @@ export default function AdminDomains() {
                 </p>
               )}
               {bulkResult.checks.filter((c) => !c.matches).length > 0 && (
-                <p className="text-amber-600 dark:text-amber-400">
+                <p className="text-warning">
                   {t("admin.bulkImportDnsPending", {
                     n: bulkResult.checks.filter((c) => !c.matches).length,
                   })}
@@ -292,7 +292,9 @@ export default function AdminDomains() {
               <Globe className="h-4 w-4" />
               {t("admin.configuredDomainsTitle", { n: domains.length })}
             </CardTitle>
-            <Button onClick={fetchDomains} variant="ghost" size="icon">
+            <Button onClick={fetchDomains} variant="ghost" size="icon"
+              aria-label={t("admin.refresh")}
+              title={t("admin.refresh")}>
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
@@ -455,14 +457,14 @@ function DnsStatus({
   if (check.error) {
     return (
       <button onClick={onCheck} className="inline-flex items-center gap-1 text-xs text-destructive text-left">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
         {t("admin.dnsError", { err: check.error })}
       </button>
     )
   }
   if (check.matches) {
     return (
-      <button onClick={onCheck} className="inline-flex items-center gap-1 text-xs text-green-600 dark:text-green-400 text-left">
+      <button onClick={onCheck} className="inline-flex items-center gap-1 text-xs text-success text-left">
         <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
         {t("admin.dnsOk", { host: check.expected })}
       </button>
@@ -470,8 +472,8 @@ function DnsStatus({
   }
   const found = check.records.length ? check.records.join(", ") : t("admin.dnsNone")
   return (
-    <button onClick={onCheck} className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400 text-left">
-      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+    <button onClick={onCheck} className="inline-flex items-center gap-1 text-xs text-warning text-left">
+      <TriangleAlert className="h-3.5 w-3.5 shrink-0" />
       {t("admin.dnsMismatch", { found, expected: check.expected })}
     </button>
   )

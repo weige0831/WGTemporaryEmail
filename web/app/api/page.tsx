@@ -1,14 +1,20 @@
 "use client"
 
-import { useMemo, useState } from "react"
-import { Play, Copy, CheckCircle2, XCircle } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Card, CardContent } from "@/components/ui/card"
+import { useEffect, useState } from "react"
+import { ChevronRight, CircleCheck, CircleX, Copy, Play, TriangleAlert } from "lucide-react"
+import { TextPageShell } from "@/components/text-page"
+import { Alert } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Card, CardContent } from "@/components/ui/card"
+import { CodeBlock } from "@/components/ui/code-block"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { CopyButton } from "@/components/ui/copy-button"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { copyToClipboard } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
-import { SiteHeader } from "@/components/site-header"
+import { toast } from "@/lib/notify"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ""
 
@@ -39,27 +45,6 @@ interface TestResult {
 // A mailbox token or an API key typed into a test field is a credential: it
 // is not shown as plain text on a screen someone else may be looking at.
 const SECRET_PARAMS = new Set(["token", "X-API-Key", "setup_key", "admin_token"])
-
-const METHOD_STYLES: Record<Method, string> = {
-  GET: "bg-green-500/15 text-green-600 dark:text-green-400 border-green-500/30",
-  POST: "bg-blue-500/15 text-blue-600 dark:text-blue-400 border-blue-500/30",
-  PUT: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
-  PATCH: "bg-yellow-500/15 text-yellow-600 dark:text-yellow-400 border-yellow-500/30",
-  DELETE: "bg-red-500/15 text-red-600 dark:text-red-400 border-red-500/30",
-}
-
-// 从浏览器保存的地址中读取令牌，作为 token 参数的默认值
-function getSavedToken(): string {
-  if (typeof window === "undefined") return ""
-  try {
-    const raw = localStorage.getItem("mailbucket_address")
-    if (!raw) return ""
-    const parsed = JSON.parse(raw)
-    return parsed?.token || ""
-  } catch {
-    return ""
-  }
-}
 
 const USER_ENDPOINTS: Endpoint[] = [
   {
@@ -446,15 +431,48 @@ const SETUP_ENDPOINTS: Endpoint[] = [
   },
 ]
 
+// What says what a method does: reading is green, making is blue, changing is
+// amber, removing is red.
+const METHOD_VARIANT: Record<Method, "success" | "info" | "warning" | "destructive"> = {
+  GET: "success",
+  POST: "info",
+  PUT: "warning",
+  PATCH: "warning",
+  DELETE: "destructive",
+}
+
+const SECTIONS = [
+  { id: "api-public", titleKey: "api.publicSection", endpoints: USER_ENDPOINTS },
+  { id: "api-admin", titleKey: "api.adminSection", endpoints: ADMIN_ENDPOINTS },
+  { id: "api-setup", titleKey: "api.setupSection", endpoints: SETUP_ENDPOINTS },
+]
+
 export default function ApiDocsPage() {
   const { t } = useI18n()
   const [adminToken, setAdminToken] = useState("")
   const [values, setValues] = useState<Record<string, Record<string, string>>>({})
   const [results, setResults] = useState<Record<string, TestResult>>({})
   const [testingKey, setTestingKey] = useState<string | null>(null)
-  const [copiedCurl, setCopiedCurl] = useState("")
+  // The endpoint whose "run" was pressed and that changes or removes
+  // something: it goes on once the visitor has said so.
+  const [confirming, setConfirming] = useState<Endpoint | null>(null)
+  // The address of this site, and the token of the mailbox that is open:
+  // both are only known in the browser, so they are read once it has
+  // started (the prerendered page would carry other values).
+  const [origin, setOrigin] = useState("")
+  const [savedToken, setSavedToken] = useState("")
 
-  const baseUrl = API_URL || (typeof window !== "undefined" ? window.location.origin : "")
+  useEffect(() => {
+    setOrigin(window.location.origin)
+    try {
+      const raw = localStorage.getItem("mailbucket_address")
+      setSavedToken(raw ? JSON.parse(raw)?.token || "" : "")
+    } catch {
+      setSavedToken("")
+    }
+  }, [])
+
+  const baseUrl = API_URL || origin
 
   const epKey = (ep: Endpoint) => `${ep.method} ${ep.path}`
 
@@ -462,7 +480,7 @@ export default function ApiDocsPage() {
     const v = values[epKey(ep)]?.[name]
     if (v !== undefined) return v
     const def = ep.params.find((p) => p.name === name)
-    if (def?.defaultFrom === "savedToken") return getSavedToken()
+    if (def?.defaultFrom === "savedToken") return savedToken
     return ""
   }
 
@@ -478,7 +496,7 @@ export default function ApiDocsPage() {
     for (const p of ep.params.filter((x) => x.type === "path")) {
       const v = getParam(ep, p.name).trim()
       if (!v) {
-        alert(t("api.fillParams"))
+        toast.error(t("api.fillParams"))
         return null
       }
       path = path.replace(`{${p.name}}`, encodeURIComponent(v))
@@ -499,13 +517,13 @@ export default function ApiDocsPage() {
     if (bodyText) {
       const raw = getParam(ep, bodyText.name).trim()
       if (!raw) {
-        alert(t("api.fillParams"))
+        toast.error(t("api.fillParams"))
         return null
       }
       try {
         JSON.parse(raw)
       } catch {
-        alert(t("api.invalidJson"))
+        toast.error(t("api.invalidJson"))
         return null
       }
       return raw
@@ -531,8 +549,13 @@ export default function ApiDocsPage() {
     return JSON.stringify(body)
   }
 
-  const runTest = async (ep: Endpoint) => {
-    if (ep.destructive && !confirm(t("api.confirmDestructive"))) return
+  // What changes or removes something asks first; the rest runs at once.
+  const runTest = (ep: Endpoint) => {
+    if (ep.destructive) setConfirming(ep)
+    else void execute(ep)
+  }
+
+  const execute = async (ep: Endpoint) => {
     const url = buildUrl(ep)
     if (url === null) return
     const body = buildBody(ep)
@@ -549,7 +572,7 @@ export default function ApiDocsPage() {
       for (const h of ep.params.filter((x) => x.type === "header")) {
         const v = getParam(ep, h.name).trim()
         if (!v) {
-          alert(t("api.fillParams"))
+          toast.error(t("api.fillParams"))
           return
         }
         headers[h.name] = v
@@ -581,13 +604,12 @@ export default function ApiDocsPage() {
     }
   }
 
-  const copyCurl = async (ep: Endpoint) => {
+  const copyResponse = async (text: string) => {
     try {
-      await copyToClipboard(ep.curl.replaceAll("BASE", baseUrl))
-      setCopiedCurl(epKey(ep))
-      setTimeout(() => setCopiedCurl(""), 2000)
+      await copyToClipboard(text)
+      toast.success(t("common.copied"))
     } catch {
-      // 忽略复制失败
+      // 剪贴板不可用时仍可手动选择复制
     }
   }
 
@@ -595,96 +617,122 @@ export default function ApiDocsPage() {
     const key = epKey(ep)
     const result = results[key]
     const isTesting = testingKey === key
-    const hasParams = ep.params.length > 0
 
     return (
-      <Card key={key}>
-        <CardContent className="p-4 space-y-3">
-          <div className="flex items-start justify-between gap-3 flex-wrap">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className={`px-2 py-0.5 rounded border text-xs font-bold ${METHOD_STYLES[ep.method]}`}>
+      <Card key={key} className="animate-fade-in">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant={METHOD_VARIANT[ep.method]} className="font-mono font-semibold tracking-wide">
                   {ep.method}
-                </span>
-                <code className="font-mono text-sm break-all">{ep.path}</code>
+                </Badge>
+                <code dir="ltr" className="break-all font-mono text-sm">{ep.path}</code>
                 {ep.destructive && (
-                  <Badge variant="destructive" className="text-xs">!</Badge>
+                  <Badge variant="destructive" className="gap-1" title={t("api.confirmDestructive")}>
+                    <TriangleAlert className="h-3 w-3" aria-hidden />
+                    !
+                  </Badge>
                 )}
               </div>
-              <p className="text-sm text-muted-foreground mt-2">{t(ep.descKey)}</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{t(ep.descKey)}</p>
             </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Button size="sm" onClick={() => runTest(ep)} disabled={testingKey !== null}>
-                <Play className="h-3.5 w-3.5 mr-1" />
+            <div className="flex shrink-0 items-center gap-2">
+              <Button size="sm" onClick={() => runTest(ep)} disabled={testingKey !== null} loading={isTesting}>
+                {!isTesting && <Play className="h-3.5 w-3.5" aria-hidden />}
                 {isTesting ? t("api.testing") : t("api.runTest")}
               </Button>
-              <Button size="sm" variant="outline" onClick={() => copyCurl(ep)}>
-                <Copy className="h-3.5 w-3.5 mr-1" />
-                {copiedCurl === key ? t("api.copied") : "curl"}
-              </Button>
+              <CopyButton
+                size="sm"
+                variant="outline"
+                label={t("home.copy")}
+                value={ep.curl.replaceAll("BASE", baseUrl)}
+                announce={false}
+              >
+                {(copied) => (
+                  <span aria-live="polite" className="font-mono text-xs">
+                    {copied ? t("api.copied") : "curl"}
+                  </span>
+                )}
+              </CopyButton>
             </div>
           </div>
 
           {/* 参数输入 */}
-          {hasParams && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          {ep.params.length > 0 && (
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {ep.params.map((p) =>
                 p.type === "bodyText" ? (
-                  <textarea
-                    key={p.name}
-                    value={getParam(ep, p.name)}
-                    onChange={(e) => setParam(ep, p.name, e.target.value)}
-                    placeholder={p.placeholder}
-                    rows={3}
-                    className="sm:col-span-2 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-mono focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  />
+                  <label key={p.name} className="space-y-1 sm:col-span-2">
+                    <span className="font-mono text-xs text-muted-foreground">{p.name}</span>
+                    <Textarea
+                      value={getParam(ep, p.name)}
+                      onChange={(e) => setParam(ep, p.name, e.target.value)}
+                      placeholder={p.placeholder}
+                      aria-label={p.name}
+                      rows={3}
+                      spellCheck={false}
+                      dir="ltr"
+                      className="font-mono text-start"
+                    />
+                  </label>
                 ) : (
-                  <Input
-                    key={p.name}
-                    type={SECRET_PARAMS.has(p.name) ? "password" : "text"}
-                    value={getParam(ep, p.name)}
-                    onChange={(e) => setParam(ep, p.name, e.target.value)}
-                    placeholder={p.placeholder || p.name}
-                    autoComplete="off"
-                    spellCheck={false}
-                    className="font-mono"
-                  />
+                  <label key={p.name} className="space-y-1">
+                    <span className="font-mono text-xs text-muted-foreground">{p.name}</span>
+                    <Input
+                      type={SECRET_PARAMS.has(p.name) ? "password" : "text"}
+                      value={getParam(ep, p.name)}
+                      onChange={(e) => setParam(ep, p.name, e.target.value)}
+                      placeholder={p.placeholder || p.name}
+                      aria-label={p.name}
+                      autoComplete="off"
+                      spellCheck={false}
+                      dir="ltr"
+                      className="font-mono text-start"
+                    />
+                  </label>
                 ),
               )}
             </div>
           )}
 
-          <details>
-            <summary className="cursor-pointer text-xs text-muted-foreground">{t("api.example")}</summary>
-            <pre className="text-xs font-mono bg-muted p-3 rounded-md mt-2 overflow-x-auto">
-              {ep.curl.replaceAll("BASE", baseUrl)}
-            </pre>
+          <details className="group rounded-lg border bg-muted/30 dark:bg-muted/20">
+            <summary className="flex cursor-pointer select-none list-none items-center gap-1.5 px-3 py-2 text-xs font-medium text-muted-foreground transition-colors duration-fast hover:text-foreground focus-visible:outline-none focus-visible:ring-inset focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+              <ChevronRight
+                className="h-3.5 w-3.5 transition-transform duration-fast group-open:rotate-90 rtl:rotate-180 rtl:group-open:rotate-0"
+                aria-hidden
+              />
+              {t("api.example")}
+            </summary>
+            <div className="animate-fade-down border-t border-border/60 p-2">
+              <CodeBlock language="bash" code={ep.curl.replaceAll("BASE", baseUrl)} />
+            </div>
           </details>
 
           {/* 该条目自己的测试结果 */}
-          {isTesting && (
-            <div className="text-xs text-muted-foreground animate-pulse">{t("api.testing")}</div>
-          )}
+          {isTesting && <p className="animate-fade-in text-xs text-muted-foreground">{t("api.testing")}</p>}
           {result && (
-            <div className="border rounded-md overflow-hidden">
-              <div className="flex items-center gap-2 px-3 py-2 border-b bg-muted/50 text-sm">
+            <div className="animate-scale-in overflow-hidden rounded-lg border">
+              <div className="flex flex-wrap items-center gap-2 border-b bg-muted/40 px-3 py-2 text-sm">
                 {result.ok ? (
-                  <CheckCircle2 className="h-4 w-4 text-green-500" />
+                  <CircleCheck className="h-4 w-4 text-success" aria-hidden />
                 ) : (
-                  <XCircle className="h-4 w-4 text-destructive" />
+                  <CircleX className="h-4 w-4 text-destructive" aria-hidden />
                 )}
-                {result.ok ? t("api.testSuccess") : t("api.testFailed")}
+                <span className={result.ok ? "text-success" : "text-destructive"}>
+                  {result.ok ? t("api.testSuccess") : t("api.testFailed")}
+                </span>
                 <Badge variant="outline" className="font-mono">
                   HTTP {result.status}
                 </Badge>
-                <div className="ml-auto flex gap-1">
+                <div className="ms-auto flex gap-1">
                   <Button
                     size="sm"
                     variant="ghost"
                     className="h-7 px-2 text-xs"
-                    onClick={() => copyToClipboard(result.body)}
+                    onClick={() => copyResponse(result.body)}
                   >
-                    <Copy className="h-3 w-3 mr-1" />
+                    <Copy className="h-3 w-3" aria-hidden />
                     {t("api.copyResponse")}
                   </Button>
                   <Button
@@ -697,9 +745,7 @@ export default function ApiDocsPage() {
                   </Button>
                 </div>
               </div>
-              <pre className="text-xs font-mono p-3 overflow-x-auto max-h-[300px] overflow-y-auto bg-background">
-                {result.body}
-              </pre>
+              <pre dir="ltr" className="max-h-[300px] overflow-auto bg-background p-3 text-left font-mono text-xs">{result.body}</pre>
             </div>
           )}
         </CardContent>
@@ -708,51 +754,75 @@ export default function ApiDocsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <SiteHeader />
+    <TextPageShell title={t("api.apiTitle")} description={t("api.apiDesc")} width="full">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        <span className="text-muted-foreground">{t("api.baseUrlLabel")}</span>
+        <code dir="ltr" className="rounded-md border bg-card px-2 py-1 font-mono text-xs">{baseUrl}</code>
+      </div>
+      <Alert variant="info" className="mt-4">
+        <p>{t("api.authUserNote")}</p>
+        <p>{t("api.authAdminNote")}</p>
+      </Alert>
 
-      <main className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto space-y-6">
-          <div className="space-y-2">
-            <h2 className="text-2xl font-bold">{t("api.apiTitle")}</h2>
-            <p className="text-sm text-muted-foreground">{t("api.apiDesc")}</p>
-            <p className="text-sm">
-              <span className="text-muted-foreground">{t("api.baseUrlLabel")}: </span>
-              <code className="font-mono text-sm bg-muted px-1.5 py-0.5 rounded">{baseUrl}</code>
-            </p>
-            <div className="text-sm space-y-1 bg-muted/50 rounded-md p-3">
-              <p>{t("api.authUserNote")}</p>
-              <p>{t("api.authAdminNote")}</p>
-            </div>
-          </div>
+      <div className="mt-8 lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
+        {/* The three parts of the reference, always at hand on a wide screen. */}
+        <nav
+          aria-label={t("api.apiTitle")}
+          className="mb-6 lg:sticky lg:top-20 lg:mb-0 lg:self-start"
+        >
+          <ul className="flex gap-1 overflow-x-auto pb-1 lg:flex-col lg:gap-0.5 lg:overflow-visible lg:pb-0">
+            {SECTIONS.map((section) => (
+              <li key={section.id} className="shrink-0">
+                <a
+                  href={`#${section.id}`}
+                  className="block whitespace-nowrap rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors duration-fast hover:bg-secondary hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {t(section.titleKey)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </nav>
 
-          {/* 用户 API */}
-          <div className="space-y-3">
-            <h3 className="text-lg font-semibold">{t("api.publicSection")}</h3>
-            {USER_ENDPOINTS.map(renderEndpoint)}
-          </div>
-
-          {/* 管理 API */}
-          <div className="space-y-3">
-            <h3 className="text-lg font-semibold">{t("api.adminSection")}</h3>
-            <Input
-              type="password"
-              placeholder={t("api.adminTokenPlaceholder")}
-              value={adminToken}
-              onChange={(e) => setAdminToken(e.target.value)}
-              className="max-w-md font-mono"
-            />
-            {ADMIN_ENDPOINTS.map(renderEndpoint)}
-          </div>
-
-          {/* 初始化 API */}
-          <div className="space-y-3">
-            <h3 className="text-lg font-semibold">{t("api.setupSection")}</h3>
-            {SETUP_ENDPOINTS.map(renderEndpoint)}
-          </div>
+        <div className="min-w-0 space-y-12">
+          {SECTIONS.map((section) => (
+            <section key={section.id} id={section.id} className="scroll-mt-20" aria-labelledby={`${section.id}-title`}>
+              <h2 id={`${section.id}-title`} className="text-xl font-semibold tracking-tight">
+                {t(section.titleKey)}
+              </h2>
+              <div className="mt-4 space-y-3">
+                {section.id === "api-admin" && (
+                  <Input
+                    type="password"
+                    aria-label={t("api.adminTokenPlaceholder")}
+                    placeholder={t("api.adminTokenPlaceholder")}
+                    value={adminToken}
+                    onChange={(e) => setAdminToken(e.target.value)}
+                    autoComplete="off"
+                    className="max-w-md font-mono"
+                  />
+                )}
+                {section.endpoints.map(renderEndpoint)}
+              </div>
+            </section>
+          ))}
         </div>
-      </main>
-    </div>
+      </div>
+
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirming(null)
+        }}
+        title={confirming ? `${confirming.method} ${confirming.path}` : ""}
+        description={t("api.confirmDestructive")}
+        confirmLabel={t("api.runTest")}
+        cancelLabel={t("common.cancel")}
+        onConfirm={() => {
+          if (confirming) void execute(confirming)
+          setConfirming(null)
+        }}
+      />
+    </TextPageShell>
   )
 }

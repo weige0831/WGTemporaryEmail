@@ -3,10 +3,12 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { KeyRound, ShieldCheck } from "lucide-react"
+import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Input } from "@/components/ui/input"
 import { adminApi, ApiError, setAdminToken } from "@/lib/admin-api"
+import { useDocumentTitle } from "@/hooks/use-document-title"
 import { useI18n } from "@/lib/i18n"
 
 export default function AdminLogin() {
@@ -15,6 +17,8 @@ export default function AdminLogin() {
   const [token, setToken] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
+
+  useDocumentTitle(t("admin.adminPanel"))
 
   const handleLogin = async () => {
     setError("")
@@ -44,37 +48,44 @@ export default function AdminLogin() {
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
+    <div className="relative flex min-h-screen items-center justify-center bg-background p-4">
+      {/* A soft tint of the accent at the very top of the page. */}
+      <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
+      <Card className="w-full max-w-sm animate-fade-up">
         <CardHeader className="text-center">
-          <div className="flex justify-center mb-2">
-            <ShieldCheck className="h-10 w-10 text-primary" />
-          </div>
+          <span className="mx-auto mb-3 grid h-12 w-12 animate-scale-in place-items-center rounded-xl bg-primary/10 text-primary">
+            <ShieldCheck className="h-6 w-6" aria-hidden />
+          </span>
           <CardTitle className="text-xl">{t("admin.loginTitle")}</CardTitle>
           <CardDescription>{t("admin.loginDesc")}</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="space-y-2">
-            <div className="relative">
-              <KeyRound className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="password"
-                placeholder={t("admin.loginPlaceholder")}
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") handleLogin()
-                }}
-                className="pl-8"
-                autoFocus
-              />
-            </div>
-            {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="relative">
+            <KeyRound className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              type="password"
+              aria-label={t("admin.loginPlaceholder")}
+              placeholder={t("admin.loginPlaceholder")}
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleLogin()
+              }}
+              autoComplete="off"
+              spellCheck={false}
+              className="ps-9"
+              autoFocus
+            />
           </div>
-          <Button onClick={handleLogin} disabled={loading || !token.trim()} className="w-full">
+          {error && (
+            <Alert variant="destructive" className="animate-fade-down">
+              {error}
+            </Alert>
+          )}
+          <Button onClick={handleLogin} disabled={!token.trim()} loading={loading} className="w-full">
             {loading ? t("admin.loggingIn") : t("admin.loginBtn")}
           </Button>
-          <p className="text-xs text-muted-foreground text-center">{t("admin.loginLocalNote")}</p>
+          <p className="text-center text-xs text-muted-foreground">{t("admin.loginLocalNote")}</p>
         </CardContent>
       </Card>
     </div>

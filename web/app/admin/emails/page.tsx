@@ -23,6 +23,7 @@ import {
   formatBytesZh,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
+import { toast } from "@/lib/notify"
 
 const PER_PAGE = 20
 
@@ -67,7 +68,7 @@ export default function AdminEmails() {
     try {
       setDetail(await adminApi.getEmail(id))
     } catch (e) {
-      if (e instanceof ApiError) alert(e.message)
+      if (e instanceof ApiError) toast.error(e.message)
     } finally {
       setDetailLoading(false)
     }
@@ -80,7 +81,7 @@ export default function AdminEmails() {
       setDetail(null)
       fetchEmails()
     } catch (e) {
-      if (e instanceof ApiError) alert(e.message)
+      if (e instanceof ApiError) toast.error(e.message)
     }
   }
 
@@ -102,7 +103,9 @@ export default function AdminEmails() {
         <Button onClick={handleSearch} variant="outline">
           {t("admin.search")}
         </Button>
-        <Button onClick={() => fetchEmails()} variant="ghost" size="icon" disabled={loading}>
+        <Button onClick={() => fetchEmails()} variant="ghost" size="icon"
+              aria-label={t("admin.refresh")}
+              title={t("admin.refresh")} disabled={loading}>
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
         </Button>
       </div>
@@ -154,7 +157,13 @@ export default function AdminEmails() {
                       <Eye className="h-4 w-4 mr-1" />
                       {t("admin.view")}
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => handleDelete(e.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleDelete(e.id)}
+                      aria-label={t("admin.deleteThisEmail")}
+                      title={t("admin.deleteThisEmail")}
+                    >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </td>
@@ -254,7 +263,7 @@ export default function AdminEmails() {
               ) : detail.body_html ? (
                 <EmailHtmlFrame
                   html={detail.body_html}
-                  className="w-full min-h-[300px] border bg-white dark:bg-gray-900 rounded-md"
+                  className="w-full min-h-[300px] border bg-white dark:brightness-90 rounded-md"
                 />
               ) : (
                 <p className="text-muted-foreground italic">{t("admin.noContent")}</p>

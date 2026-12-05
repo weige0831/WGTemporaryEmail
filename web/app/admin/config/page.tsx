@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { Save, RefreshCw, KeyRound, ShieldCheck, Copy, Gauge } from "lucide-react"
@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { adminApi, ApiError, clearAdminToken, type TlsStatus } from "@/lib/admin-api"
 import { copyToClipboard } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
+import { toast } from "@/lib/notify"
 
 interface ConfigData {
   server?: {
@@ -317,7 +318,7 @@ export default function AdminConfig() {
 
       if (tokenChanged) {
         clearAdminToken()
-        alert(t("admin.tokenUpdated"))
+        toast.success(t("admin.tokenUpdated"))
         router.replace("/admin")
         return
       }
@@ -351,7 +352,8 @@ export default function AdminConfig() {
           <p className="text-sm text-muted-foreground mt-1">{t("admin.configHotReloadNote")}</p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <Button variant="outline" size="icon" onClick={fetchConfig} disabled={loading} title={t("admin.refresh")}>
+          <Button variant="outline" size="icon"
+              aria-label={t("admin.refresh")} onClick={fetchConfig} disabled={loading} title={t("admin.refresh")}>
             <RefreshCw className="h-4 w-4" />
           </Button>
           <Button onClick={handleSave} disabled={loading || !config}>
@@ -365,7 +367,7 @@ export default function AdminConfig() {
       {notice && <p className="text-sm text-primary">{notice}</p>}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        <Card className="lg:col-span-2 border-amber-500/50">
+        <Card className="lg:col-span-2 border-warning/50">
           <CardHeader className="pb-3">
             <CardTitle className="text-base">{t("admin.maintenanceSection")}</CardTitle>
             <CardDescription>{t("admin.maintenanceSectionDesc")}</CardDescription>
@@ -378,7 +380,7 @@ export default function AdminConfig() {
               onChange={(v) => setField("maintenance.enabled", v)}
             />
             {config?.maintenance?.enabled === true && (
-              <p role="status" className="rounded-md border border-amber-600/40 bg-amber-600/10 p-3 text-sm leading-6 text-amber-700 dark:text-amber-400">
+              <p role="status" className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm leading-6 text-warning">
                 {t("admin.maintenanceOn")}
               </p>
             )}
@@ -392,14 +394,15 @@ export default function AdminConfig() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("admin.mailHostname")}</label>
+              <label htmlFor="config-field-1" className="text-sm text-muted-foreground">{t("admin.mailHostname")}</label>
               <Input
+                id="config-field-1"
                 value={String(form["server.hostname"] ?? "")}
                 onChange={(e) => setField("server.hostname", e.target.value)}
                 className="font-mono"
               />
               <p className="text-xs text-muted-foreground">{t("admin.hostnameHint")}</p>
-              <p className="text-xs text-amber-600 dark:text-amber-400">{t("admin.mxHostnameNote")}</p>
+              <p className="text-xs text-warning">{t("admin.mxHostnameNote")}</p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 border-t pt-4">
@@ -453,8 +456,9 @@ export default function AdminConfig() {
               ))}
             </div>
             <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("admin.reservedUsernames")}</label>
+              <label htmlFor="config-field-2" className="text-sm text-muted-foreground">{t("admin.reservedUsernames")}</label>
               <textarea
+                id="config-field-2"
                 value={reservedUsernames}
                 onChange={(e) => setReservedUsernames(e.target.value)}
                 rows={5}
@@ -463,8 +467,8 @@ export default function AdminConfig() {
               <p className="text-xs text-muted-foreground">{t("admin.reservedUsernamesHint")}</p>
             </div>
             <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("admin.addressFormat")}</label>
-              <Input value={String(config?.tempmail?.address_format || "random")} readOnly disabled />
+              <label htmlFor="config-field-3" className="text-sm text-muted-foreground">{t("admin.addressFormat")}</label>
+              <Input id="config-field-3" value={String(config?.tempmail?.address_format || "random")} readOnly disabled />
               <p className="text-xs text-muted-foreground">{t("admin.addressFormatHint")}</p>
             </div>
           </CardContent>
@@ -495,8 +499,9 @@ export default function AdminConfig() {
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("admin.webHostnameLabel")}</label>
+              <label htmlFor="config-field-4" className="text-sm text-muted-foreground">{t("admin.webHostnameLabel")}</label>
               <Input
+                id="config-field-4"
                 value={String(form["web.hostname"] ?? "")}
                 onChange={(e) => setField("web.hostname", e.target.value)}
                 placeholder="mail.example.com"
@@ -542,8 +547,9 @@ export default function AdminConfig() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">{t("admin.corsOrigins")}</label>
+                <label htmlFor="config-field-5" className="text-sm text-muted-foreground">{t("admin.corsOrigins")}</label>
                 <textarea
+                  id="config-field-5"
                   value={corsOrigins}
                   onChange={(e) => setCorsOrigins(e.target.value)}
                   rows={4}
@@ -551,8 +557,9 @@ export default function AdminConfig() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">{t("admin.corsMethods")}</label>
+                <label htmlFor="config-field-6" className="text-sm text-muted-foreground">{t("admin.corsMethods")}</label>
                 <textarea
+                  id="config-field-6"
                   value={corsMethods}
                   onChange={(e) => setCorsMethods(e.target.value)}
                   rows={4}
@@ -560,8 +567,9 @@ export default function AdminConfig() {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">{t("admin.corsHeaders")}</label>
+                <label htmlFor="config-field-7" className="text-sm text-muted-foreground">{t("admin.corsHeaders")}</label>
                 <textarea
+                  id="config-field-7"
                   value={corsHeaders}
                   onChange={(e) => setCorsHeaders(e.target.value)}
                   rows={4}
@@ -615,7 +623,7 @@ export default function AdminConfig() {
                 </p>
               )}
               {!tlsStatus?.web_hostname && (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
+                <p className="text-xs text-warning">
                   {t("admin.webHostnameEmptyNote")}
                 </p>
               )}
@@ -631,8 +639,9 @@ export default function AdminConfig() {
               )}
             </div>
             <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("admin.tlsEmailLabel")}</label>
+              <label htmlFor="config-field-8" className="text-sm text-muted-foreground">{t("admin.tlsEmailLabel")}</label>
               <Input
+                id="config-field-8"
                 type="email"
                 placeholder={t("admin.tlsEmailPlaceholder")}
                 value={tlsEmail}
@@ -699,7 +708,7 @@ export default function AdminConfig() {
                   <code className="font-mono">{apiKeyStatus.masked}</code>
                 </p>
               ) : (
-                <p className="text-amber-600 dark:text-amber-400">{t("admin.apiKeyNotSet")}</p>
+                <p className="text-warning">{t("admin.apiKeyNotSet")}</p>
               )}
             </div>
             <Button
@@ -774,10 +783,13 @@ function NumberSetting({
   min?: number
   onChange: (value: string) => void
 }) {
+  // This field is on the page more than once: each gets its own id.
+  const id = useId()
   return (
     <div className="space-y-1">
-      <label className="text-sm text-muted-foreground">{label}</label>
+      <label htmlFor={id} className="text-sm text-muted-foreground">{label}</label>
       <Input
+        id={id}
         type="number"
         min={min}
         value={value}

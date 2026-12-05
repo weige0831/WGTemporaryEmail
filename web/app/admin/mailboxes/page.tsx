@@ -299,7 +299,9 @@ export default function AdminMailboxes() {
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="text-base mr-auto">{t("admin.mbListTitle", { n: data?.total ?? 0 })}</CardTitle>
-            <Button variant="ghost" size="icon" onClick={() => { fetchStats(); fetchList() }} disabled={loading}>
+            <Button variant="ghost" size="icon"
+              aria-label={t("admin.refresh")}
+              title={t("admin.refresh")} onClick={() => { fetchStats(); fetchList() }} disabled={loading}>
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </Button>
             <Link href="/admin/emails" className="text-xs text-muted-foreground hover:text-foreground">

@@ -1,9 +1,8 @@
 "use client"
 
-import { Github, Database, Clock, ShieldCheck, EyeOff } from "lucide-react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Clock, Database, EyeOff, Github, ShieldCheck } from "lucide-react"
+import { TextPageShell, TextSection } from "@/components/text-page"
 import { useI18n } from "@/lib/i18n"
-import { SiteHeader } from "@/components/site-header"
 
 const REPO_URL = "https://github.com/weige0831/WGTemporaryEmail"
 
@@ -11,122 +10,64 @@ export default function PrivacyPage() {
   const { t } = useI18n()
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <SiteHeader />
+    <TextPageShell title={t("privacy.privacyTitle")} description={t("privacy.privacyDesc")}>
+      <div className="space-y-4">
+        <p className="text-[15px] leading-7 text-foreground/80">{t("privacy.scopeNote")}</p>
 
-      <main className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl">{t("privacy.privacyTitle")}</CardTitle>
-              <CardDescription>{t("privacy.privacyDesc")}</CardDescription>
-            </CardHeader>
-            <CardContent className="text-sm">
-              <p>{t("privacy.scopeNote")}</p>
-            </CardContent>
-          </Card>
+        <TextSection icon={Database} title={t("privacy.collectTitle")}>
+          <p>{t("privacy.collectP1")}</p>
+          <ul>
+            <li>{t("privacy.collectL1")}</li>
+            <li>{t("privacy.collectL2")}</li>
+            <li>{t("privacy.collectL3")}</li>
+          </ul>
+          <p>{t("privacy.collectP2")}</p>
+        </TextSection>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Database className="h-5 w-5 text-primary" />
-                {t("privacy.collectTitle")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm">
-              <p>{t("privacy.collectP1")}</p>
-              <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                <li>{t("privacy.collectL1")}</li>
-                <li>{t("privacy.collectL2")}</li>
-                <li>{t("privacy.collectL3")}</li>
-              </ul>
-              <p>{t("privacy.collectP2")}</p>
-            </CardContent>
-          </Card>
+        <TextSection icon={Clock} title={t("privacy.retentionTitle")}>
+          <ul>
+            <li>{t("privacy.retentionL1")}</li>
+            <li>{t("privacy.permanentMailboxNote")}</li>
+            <li>{t("privacy.retentionL2")}</li>
+            <li>{t("privacy.retentionL3")}</li>
+            <li>{t("privacy.storageNote")}</li>
+            <li>{t("privacy.retentionL4")}</li>
+          </ul>
+        </TextSection>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Clock className="h-5 w-5 text-primary" />
-                {t("privacy.retentionTitle")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm">
-              <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                <li>{t("privacy.retentionL1")}</li>
-                <li>{t("privacy.permanentMailboxNote")}</li>
-                <li>{t("privacy.retentionL2")}</li>
-                <li>{t("privacy.retentionL3")}</li>
-                <li>{t("privacy.storageNote")}</li>
-                <li>{t("privacy.retentionL4")}</li>
-              </ul>
-            </CardContent>
-          </Card>
+        <TextSection icon={EyeOff} title={t("privacy.notCollectTitle")}>
+          <ul>
+            <li>{t("privacy.notCollectL1")}</li>
+            <li>{t("privacy.notCollectL2")}</li>
+            <li>{t("privacy.notCollectL3")}</li>
+          </ul>
+        </TextSection>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <EyeOff className="h-5 w-5 text-primary" />
-                {t("privacy.notCollectTitle")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm">
-              <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                <li>{t("privacy.notCollectL1")}</li>
-                <li>{t("privacy.notCollectL2")}</li>
-                <li>{t("privacy.notCollectL3")}</li>
-              </ul>
-            </CardContent>
-          </Card>
+        <TextSection icon={ShieldCheck} title={t("privacy.securityTitle")}>
+          <ul>
+            <li>{t("privacy.securityL1")}</li>
+            <li>{t("privacy.securityL2")}</li>
+            <li>{t("privacy.securityL3")}</li>
+            <li>{t("privacy.securityL4")}</li>
+            <li>{t("privacy.tlsNote")}</li>
+          </ul>
+        </TextSection>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-primary" />
-                {t("privacy.securityTitle")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm">
-              <ul className="list-disc pl-5 space-y-1 text-muted-foreground">
-                <li>{t("privacy.securityL1")}</li>
-                <li>{t("privacy.securityL2")}</li>
-                <li>{t("privacy.securityL3")}</li>
-                <li>{t("privacy.securityL4")}</li>
-                <li>{t("privacy.tlsNote")}</li>
-              </ul>
-            </CardContent>
-          </Card>
+        <TextSection title={t("privacy.disclaimerTitle")}>
+          <p>{t("privacy.disclaimerP1")}</p>
+          <p>{t("privacy.disclaimerP2")}</p>
+        </TextSection>
 
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg">{t("privacy.disclaimerTitle")}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm text-muted-foreground">
-              <p>{t("privacy.disclaimerP1")}</p>
-              <p>{t("privacy.disclaimerP2")}</p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Github className="h-5 w-5 text-primary" />
-                {t("privacy.contactTitle")}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-sm space-y-2">
-              <p>
-                {t("privacy.contactP1")}{" "}
-                <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline font-mono break-all">
-                  {REPO_URL}
-                </a>
-              </p>
-              <p className="text-muted-foreground">{t("privacy.contactP2")}</p>
-            </CardContent>
-          </Card>
-        </div>
-      </main>
-    </div>
+        <TextSection icon={Github} title={t("privacy.contactTitle")}>
+          <p>
+            {t("privacy.contactP1")}{" "}
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="break-all font-mono text-sm">
+              {REPO_URL}
+            </a>
+          </p>
+          <p className="text-muted-foreground">{t("privacy.contactP2")}</p>
+        </TextSection>
+      </div>
+    </TextPageShell>
   )
 }

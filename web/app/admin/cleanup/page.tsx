@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Trash2, CheckCircle2, AlertCircle, Mail, FileText, HardDrive, Package, ScrollText } from "lucide-react"
+import { Trash2, CircleCheck, CircleAlert, Mail, FileText, HardDrive, Package, ScrollText } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { adminApi, ApiError, type AdminStats, formatBytesZh } from "@/lib/admin-api"
@@ -133,14 +133,14 @@ export default function AdminCleanup() {
 
           {error && (
             <p className="text-sm text-destructive flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" />
+              <CircleAlert className="h-4 w-4" />
               {error}
             </p>
           )}
           {result && (
             <div className="text-sm text-primary space-y-1">
               <p className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4" />
+                <CircleCheck className="h-4 w-4" />
                 {t("admin.cleanupDone", { time: result.at })}
               </p>
               <ul className="text-xs text-muted-foreground pl-6 space-y-0.5">

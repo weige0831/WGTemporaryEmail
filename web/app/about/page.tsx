@@ -1,11 +1,34 @@
 "use client"
 
-import { Mail, Github, Code, Shield, Zap, Trash2, HeartHandshake, Pin, Globe, KeyRound, LayoutDashboard, Wrench, Gauge } from "lucide-react"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  Code,
+  ExternalLink,
+  Gauge,
+  Github,
+  Globe,
+  HeartHandshake,
+  Inbox as InboxIcon,
+  KeyRound,
+  LayoutDashboard,
+  Mail,
+  Pin,
+  Shield,
+  Trash2,
+  Wrench,
+  Zap,
+} from "lucide-react"
+import { TextPageShell, TextSection } from "@/components/text-page"
+import { buttonVariants } from "@/components/ui/button"
 import { useI18n } from "@/lib/i18n"
-import { SiteHeader } from "@/components/site-header"
 
 const REPO_URL = "https://github.com/weige0831/WGTemporaryEmail"
+const DEMO_URL = "https://mail.minecraft.fashion/"
+
+// The two projects this one is built on.
+const UPSTREAM = [
+  { href: "https://github.com/Lm36/tempmail-server", name: "Lm36/tempmail-server", what: "FastAPI REST API · Go SMTP/MX · PostgreSQL" },
+  { href: "https://github.com/Lm36/mailbucket", name: "Lm36/mailbucket", what: "Next.js user frontend" },
+]
 
 export default function AboutPage() {
   const { t } = useI18n()
@@ -26,93 +49,91 @@ export default function AboutPage() {
   ]
 
   return (
-    <div className="min-h-screen bg-background">
-      {/* Header */}
-      <SiteHeader />
+    <TextPageShell title={t("about.aboutTitle")} description={t("about.aboutDesc")} width="wide">
+      <div className="space-y-3 text-[15px] leading-7 text-foreground/80">
+        <p>{t("about.aboutP1")}</p>
+        <p>{t("about.aboutP2")}</p>
+      </div>
 
-      <main className="container mx-auto px-4 py-8">
-        <div className="max-w-4xl mx-auto space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-xl">{t("about.aboutTitle")}</CardTitle>
-              <CardDescription>{t("about.aboutDesc")}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              <p>{t("about.aboutP1")}</p>
-              <p>{t("about.aboutP2")}</p>
-            </CardContent>
-          </Card>
+      {/* What it does: an icon and two lines each, enough to be scanned. */}
+      <ul className="mt-10 grid gap-x-8 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
+        {features.map((feature, index) => {
+          const Icon = feature.icon
+          return (
+            <li
+              key={feature.title}
+              className="flex animate-fade-up gap-3"
+              style={{ animationDelay: `${Math.min(index, 8) * 30}ms` }}
+            >
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <Icon className="h-[18px] w-[18px]" aria-hidden />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold leading-6">{feature.title}</p>
+                <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{feature.desc}</p>
+              </div>
+            </li>
+          )
+        })}
+      </ul>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {features.map((f) => {
-              const Icon = f.icon
-              return (
-                <Card key={f.title}>
-                  <CardHeader className="pb-2">
-                    <Icon className="h-5 w-5 text-primary" />
-                    <CardTitle className="text-base">{f.title}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    <p className="text-sm text-muted-foreground">{f.desc}</p>
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </div>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg">{t("about.relationTitle")}</CardTitle>
-              <CardDescription>{t("about.relationDesc")}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm">
-              <p>{t("about.relationP1")}</p>
-              <ul className="list-disc pl-5 space-y-2">
-                <li>
-                  <a href="https://github.com/Lm36/tempmail-server" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-                    Lm36/tempmail-server
-                  </a>
-                  {" - "}
-                  <span className="text-muted-foreground">FastAPI REST API · Go SMTP/MX · PostgreSQL</span>
-                </li>
-                <li>
-                  <a href="https://github.com/Lm36/mailbucket" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline">
-                    Lm36/mailbucket
-                  </a>
-                  {" - "}
-                  <span className="text-muted-foreground">Next.js user frontend</span>
-                </li>
-              </ul>
-              <p>{t("about.relationP2")}</p>
-              <p className="text-muted-foreground">
-                {t("about.relationP3")}
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="text-lg flex items-center gap-2">
-                <Github className="h-5 w-5" />
-                {t("about.sourceTitle")}
-              </CardTitle>
-              <CardDescription>{t("about.sourceDesc")}</CardDescription>
-            </CardHeader>
-            <CardContent className="text-sm space-y-2">
-              <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className="text-primary hover:underline font-mono break-all">
-                {REPO_URL}
-              </a>
-              <p className="text-muted-foreground">
-                {t("about.demoLabel")}:{" "}
-                <a href="https://mail.minecraft.fashion/" target="_blank" rel="noopener noreferrer" className="text-primary hover:underline font-mono break-all">
-                  https://mail.minecraft.fashion/
+      <div className="mt-12">
+        <TextSection icon={Github} title={t("about.relationTitle")}>
+          <p>{t("about.relationDesc")}</p>
+          <ul>
+            {UPSTREAM.map((project) => (
+              <li key={project.href}>
+                <a href={project.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium">
+                  {project.name}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden />
                 </a>
-              </p>
-              <p className="text-muted-foreground">{t("about.sourceNote")}</p>
-            </CardContent>
-          </Card>
-        </div>
-      </main>
-    </div>
+                <span className="text-muted-foreground"> - {project.what}</span>
+              </li>
+            ))}
+          </ul>
+          <p>{t("about.relationP1")}</p>
+          <p className="text-muted-foreground">{t("about.relationP2")}</p>
+          <p className="text-muted-foreground">{t("about.relationP3")}</p>
+        </TextSection>
+
+        <TextSection icon={Code} title={t("about.sourceTitle")}>
+          <p>{t("about.sourceDesc")}</p>
+          <p>
+            <a
+              href={REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 break-all font-mono text-sm"
+            >
+              {REPO_URL}
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            </a>
+          </p>
+          <p>
+            <span className="text-muted-foreground">{t("about.demoLabel")}: </span>
+            <a
+              href={DEMO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 break-all font-mono text-sm"
+            >
+              {DEMO_URL}
+              <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden />
+            </a>
+          </p>
+          <p className="text-muted-foreground">{t("about.sourceNote")}</p>
+          <div className="flex flex-wrap gap-2 pt-2 text-foreground">
+            <a href="/" className={buttonVariants()}>
+              <InboxIcon className="h-4 w-4" aria-hidden />
+              {t("notFound.back")}
+            </a>
+            <a href={REPO_URL} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "outline" })}>
+              <Github className="h-4 w-4" aria-hidden />
+              GitHub
+            </a>
+          </div>
+        </TextSection>
+      </div>
+    </TextPageShell>
   )
 }

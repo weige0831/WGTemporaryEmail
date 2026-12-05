@@ -21,6 +21,7 @@ import {
   formatDateTime,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
+import { toast } from "@/lib/notify"
 
 const PER_PAGE = 20
 
@@ -63,7 +64,7 @@ export default function AdminAddresses() {
     try {
       setDetail(await adminApi.getAddress(id))
     } catch (e) {
-      if (e instanceof ApiError) alert(e.message)
+      if (e instanceof ApiError) toast.error(e.message)
     }
   }
 
@@ -74,7 +75,7 @@ export default function AdminAddresses() {
       setDetail(null)
       fetchAddresses()
     } catch (e) {
-      if (e instanceof ApiError) alert(e.message)
+      if (e instanceof ApiError) toast.error(e.message)
     }
   }
 
@@ -96,7 +97,9 @@ export default function AdminAddresses() {
         <Button onClick={handleSearch} variant="outline">
           {t("admin.search")}
         </Button>
-        <Button onClick={() => fetchAddresses()} variant="ghost" size="icon" disabled={loading}>
+        <Button onClick={() => fetchAddresses()} variant="ghost" size="icon"
+              aria-label={t("admin.refresh")}
+              title={t("admin.refresh")} disabled={loading}>
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
         </Button>
       </div>
@@ -157,7 +160,13 @@ export default function AdminAddresses() {
                       <Eye className="h-4 w-4 mr-1" />
                       {t("admin.view")}
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => handleDelete(a.id)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => handleDelete(a.id)}
+                      aria-label={t("admin.deleteAddressBtn")}
+                      title={t("admin.deleteAddressBtn")}
+                    >
                       <Trash2 className="h-4 w-4 text-destructive" />
                     </Button>
                   </td>

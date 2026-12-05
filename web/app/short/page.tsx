@@ -1,16 +1,18 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
-import Link from "next/link"
-import {
-  Mail, Copy, CheckCircle2, KeyRound, Clock, Plus, Trash2, AlertTriangle, Globe,
-} from "lucide-react"
+import { Globe, KeyRound, Plus, Timer, Trash2, TriangleAlert } from "lucide-react"
+import { AddressBar } from "@/components/inbox/address-bar"
+import { InboxPanel } from "@/components/inbox/inbox-panel"
+import { MailboxPageShell } from "@/components/inbox/page-shell"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { DomainBanner } from "@/components/domain-banner"
-import InboxView from "@/components/inbox-view"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { FormField } from "@/components/ui/field"
+import { IconButton } from "@/components/ui/icon-button"
+import { Input } from "@/components/ui/input"
+import { Picker, type PickerOption } from "@/components/ui/picker"
 import {
   api,
   getShortAddressInfo,
@@ -19,9 +21,11 @@ import {
   type ShortChoice,
   type ShortPublicCategory,
 } from "@/lib/api"
-import { copyToClipboard } from "@/lib/utils"
+import { formatDuration } from "@/lib/format"
+import { useCountdown } from "@/hooks/use-countdown"
+import { useInbox } from "@/hooks/use-inbox"
+import { useReturnFocus } from "@/hooks/use-return-focus"
 import { useI18n } from "@/lib/i18n"
-import { SiteHeader } from "@/components/site-header"
 
 // This page's own session slot: it never reads or writes the ones the
 // temp/permanent mailbox pages use.
@@ -34,11 +38,58 @@ interface Session {
   expires_at: string
 }
 
-function timeUntil(iso: string): string {
-  const diff = new Date(iso).getTime() - Date.now()
-  const hours = Math.floor(diff / 3600000)
-  const minutes = Math.max(0, Math.floor((diff % 3600000) / 60000))
-  return `${hours}h ${minutes}m`
+// The queue decides which domain; a visitor may narrow it to a category or a
+// suffix, never name one. Shown when there is something to choose: the
+// categories /status lists, each with its suffixes, then the domains in no
+// category. The value is the request's choice: "" for the whole pool,
+// "c:<category>", "s:<suffix>" or "u:" for the domains in no category.
+function PickSelect({
+  id,
+  value,
+  onValueChange,
+  choices,
+  outside,
+  disabled,
+}: {
+  id?: string
+  value: string
+  onValueChange: (value: string) => void
+  choices: ShortPublicCategory[]
+  outside: boolean
+  disabled?: boolean
+}) {
+  const { t } = useI18n()
+  const options: PickerOption[] = [
+    { value: "any", label: t("short.pickAny") },
+    ...choices.flatMap((item): PickerOption[] => [
+      { value: `c:${item.name}`, label: t("short.pickCategory", { name: item.name }), group: item.name },
+      ...item.suffixes.map((suffix): PickerOption => ({ value: `s:${suffix}`, label: suffix, group: item.name })),
+    ]),
+    ...(outside ? [{ value: "u:", label: t("short.pickUncategorized") }] : []),
+  ]
+  return (
+    <Picker
+      id={id}
+      label={t("short.pickLabel")}
+      value={value || "any"}
+      onValueChange={(next) => onValueChange(next === "any" ? "" : next)}
+      options={options}
+      disabled={disabled}
+      className="w-full sm:w-80"
+    />
+  )
+}
+
+// One of the three things that are different about these mailboxes.
+function Point({ icon: Icon, children }: { icon: typeof Globe; children: ReactNode }) {
+  return (
+    <li className="flex gap-3 text-sm">
+      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-secondary text-muted-foreground">
+        <Icon className="h-4 w-4" aria-hidden />
+      </span>
+      <span className="pt-1 leading-relaxed text-muted-foreground">{children}</span>
+    </li>
+  )
 }
 
 export default function ShortMailboxPage() {
@@ -51,16 +102,13 @@ export default function ShortMailboxPage() {
   // no category have one.
   const [choices, setChoices] = useState<ShortPublicCategory[]>([])
   const [outside, setOutside] = useState(false)
-  // The select's value: "" for the whole pool, "c:<category>", "s:<suffix>"
-  // or "u:" for the domains in no category.
   const [pick, setPick] = useState("")
   const [webHostname, setWebHostname] = useState("")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [loginToken, setLoginToken] = useState("")
-  const [copied, setCopied] = useState(false)
-  // Time-dependent text must not be part of the prerendered HTML.
-  const [mounted, setMounted] = useState(false)
+  // "Delete this mailbox and all its mail?" is being asked.
+  const [confirmDelete, setConfirmDelete] = useState(false)
 
   const forget = () => {
     localStorage.removeItem(STORAGE_KEY)
@@ -79,7 +127,6 @@ export default function ShortMailboxPage() {
   }
 
   useEffect(() => {
-    setMounted(true)
     ;(async () => {
       try {
         const status = await api.getSetupStatus()
@@ -139,6 +186,7 @@ export default function ShortMailboxPage() {
       ? outside
       : choices.some((item) => `c:${item.name}` === value || item.suffixes.some((suffix) => `s:${suffix}` === value))
   const currentPick = pick && offered(pick) ? pick : ""
+  const hasChoices = choices.length > 0 || outside
 
   const handleCreate = async () => {
     setError("")
@@ -214,7 +262,8 @@ export default function ShortMailboxPage() {
   }
 
   const handleDeleteMailbox = async () => {
-    if (!session || !confirm(t("short.deleteConfirm"))) return
+    setConfirmDelete(false)
+    if (!session) return
     setError("")
     try {
       await shortApi.deleteMailbox(session.token)
@@ -225,217 +274,169 @@ export default function ShortMailboxPage() {
     }
   }
 
-  // Shown when there is something to choose: the categories /status lists,
-  // each with its suffixes, then the domains in no category. "New mailbox"
-  // follows the same choice.
-  const pickSelect = (choices.length > 0 || outside) && (
-    <div className="space-y-1">
-      <label className="text-sm font-medium">{t("short.pickLabel")}</label>
-      <select
-        aria-label={t("short.pickLabel")}
-        value={currentPick}
-        onChange={(e) => setPick(e.target.value)}
-        disabled={busy}
-        className="w-full min-h-[44px] rounded-md border border-input bg-background px-3 text-base text-foreground focus:outline-none focus:ring-2 focus:ring-ring [&>option]:text-foreground [&>option]:bg-background"
-      >
-        <option value="">{t("short.pickAny")}</option>
-        {choices.map((item) => (
-          <optgroup key={item.name} label={item.name}>
-            <option value={`c:${item.name}`}>{t("short.pickCategory", { name: item.name })}</option>
-            {item.suffixes.map((suffix) => (
-              <option key={suffix} value={`s:${suffix}`}>
-                {suffix}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-        {outside && <option value="u:">{t("short.pickUncategorized")}</option>}
-      </select>
-    </div>
-  )
+  // The list, the polling and the reading of the mail (useInbox.ts).
+  const inbox = useInbox({ mailApi: shortApi, token: session?.token, onGone: forget })
 
-  const copyText = async (value: string) => {
-    try {
-      await copyToClipboard(value)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // 剪贴板不可用时仍可手动复制
-    }
-  }
+  // Answered with "delete" when asked about the mailbox itself: it is gone,
+  // and with it the address bar and its buttons, so the focus goes to the
+  // create button of the page a visitor without a mailbox sees.
+  const mailboxDeleted = useRef(false)
+  const afterDelete = useReturnFocus(confirmDelete, () => {
+    if (!mailboxDeleted.current) return null
+    mailboxDeleted.current = false
+    return document.querySelector<HTMLElement>('main button:not([role="combobox"])')
+  })
+
+  // How much of the mailbox's time is left; nothing until the page has
+  // started, so that the prerendered HTML carries no clock value.
+  const remaining = useCountdown(session?.expires_at)
+  const remainingMs = remaining === null ? null : Math.max(0, remaining)
 
   return (
-    <div className="min-h-screen bg-background">
-      <DomainBanner webHostname={webHostname} />
-      {/* Header */}
-      <SiteHeader />
-
-      <main className="container mx-auto px-3 sm:px-4 py-4 sm:py-8">
-        <div className="max-w-7xl mx-auto space-y-4 sm:space-y-6">
-          {error && (
-            <p className="text-sm text-destructive bg-destructive/10 rounded-md p-3">{error}</p>
-          )}
-
-          {session ? (
-            <>
-              <Card>
-                <CardHeader className="pb-3 sm:pb-6">
-                  <CardTitle className="text-lg sm:text-xl">{t("short.title")}</CardTitle>
-                  <CardDescription className="text-sm sm:text-base">
-                    {t("short.desc")}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3 sm:space-y-4">
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                    <Input
-                      value={session.email}
-                      readOnly
-                      className="font-mono text-base sm:text-lg min-h-[44px]"
+    <MailboxPageShell
+      webHostname={webHostname}
+      title={t("nav.shortMailbox")}
+      badge={inbox.unseen}
+      error={error || undefined}
+      fill={Boolean(session)}
+    >
+      {session ? (
+        <>
+          <AddressBar
+            email={session.email}
+            label={t("short.title")}
+            description={`${t("short.domain")}: ${session.domain}`}
+            expiryText={
+              remainingMs === null ? null : t("short.expiresIn", { time: formatDuration(remainingMs) })
+            }
+            remainingMs={remainingMs}
+            totalMs={lifetimeHours * 3600000}
+            autoRefresh={inbox.autoRefresh}
+            onAutoRefreshChange={inbox.setAutoRefresh}
+            polling={inbox.polling}
+            footer={
+              hasChoices ? (
+                <div className="w-full sm:w-80">
+                  <FormField label={t("short.pickLabel")} htmlFor="short-pick">
+                    <PickSelect
+                      id="short-pick"
+                      value={currentPick}
+                      onValueChange={setPick}
+                      choices={choices}
+                      outside={outside}
+                      disabled={busy}
                     />
-                    <div className="flex gap-2">
-                      <Button onClick={() => copyText(session.email)} variant="outline" className="flex-1 sm:flex-none min-h-[44px]">
-                        {copied ? <CheckCircle2 className="h-4 w-4 sm:mr-2" /> : <Copy className="h-4 w-4 sm:mr-2" />}
-                        <span>{copied ? t("home.copied") : t("home.copy")}</span>
-                      </Button>
-                      <Button onClick={handleCreate} disabled={busy} variant="outline" className="flex-1 sm:flex-none min-h-[44px]">
-                        <Plus className="h-4 w-4 sm:mr-2" />
-                        <span>{t("short.newMailbox")}</span>
-                      </Button>
-                      <Button onClick={handleDeleteMailbox} variant="outline" className="flex-1 sm:flex-none min-h-[44px]">
-                        <Trash2 className="h-4 w-4 text-destructive sm:mr-2" />
-                        <span>{t("short.deleteMailbox")}</span>
-                      </Button>
-                    </div>
-                  </div>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-6 text-sm sm:text-base text-muted-foreground">
-                    <span>
-                      {t("short.domain")}: <span className="font-mono text-foreground">{session.domain}</span>
-                    </span>
-                    <span className="flex items-center gap-2">
-                      <Clock className="h-4 w-4" />
-                      {/* Only after mount: the countdown differs between the
-                          prerendered HTML and the browser. */}
-                      {mounted ? t("short.expiresIn", { time: timeUntil(session.expires_at) }) : ""}
-                    </span>
-                  </div>
-                  {pickSelect}
-                </CardContent>
-              </Card>
+                  </FormField>
+                </div>
+              ) : undefined
+            }
+          >
+            <Button variant="outline" onClick={handleCreate} loading={busy}>
+              {!busy && <Plus className="h-4 w-4" aria-hidden />}
+              {t("short.newMailbox")}
+            </Button>
+            <IconButton
+              label={t("short.deleteMailbox")}
+              tipSide="bottom"
+              onClick={() => setConfirmDelete(true)}
+              onPointerEnter={ConfirmDialog.preload}
+              onFocus={ConfirmDialog.preload}
+              className="hover:bg-destructive/10 hover:text-destructive"
+            >
+              <Trash2 className="h-4 w-4" />
+            </IconButton>
+          </AddressBar>
 
-              <InboxView
-                key={session.token}
-                mailApi={shortApi}
-                token={session.token}
-                onGone={forget}
-                onError={setError}
-              />
-            </>
-          ) : (
-            <div className="max-w-3xl mx-auto space-y-4 sm:space-y-6">
-              <div className="space-y-1">
-                <h2 className="text-xl sm:text-2xl font-bold">{t("short.title")}</h2>
-                <p className="text-sm text-muted-foreground">{t("short.desc")}</p>
-              </div>
-
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Mail className="h-4 w-4 text-primary" />
-                    {t("short.createTitle")}
-                  </CardTitle>
-                  <CardDescription>
-                    {t("short.lifetimeNote", { hours: lifetimeHours })}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  {/* The queue decides which domain; a visitor may narrow it to a
-                      category or a suffix, never name one. */}
-                  {pickSelect}
-                  <Button onClick={handleCreate} disabled={busy} className="w-full min-h-[44px] text-base">
-                    {busy ? t("short.creating") : t("short.createBtn")}
-                  </Button>
-                  <p className="text-xs text-muted-foreground flex gap-1.5">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    {t("short.tokenNote")}
-                  </p>
-                  {(choices.length > 0 || outside) && (
-                    <p className="text-xs text-muted-foreground">{t("short.pickHint")}</p>
-                  )}
-                </CardContent>
-              </Card>
-
-              {/* What is different about these mailboxes: each is an address on
-                  a domain of its own. */}
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <Globe className="h-4 w-4 text-primary" />
-                    {t("short.introTitle")}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3 text-sm">
-                  <p>{t("short.introLead")}</p>
-                  <ul className="list-disc pl-5 space-y-2 text-muted-foreground">
-                    <li>{t("short.introQueue")}</li>
-                    <li>{t("short.lifetimeNote", { hours: lifetimeHours })}</li>
-                    <li>{t("short.tokenNote")}</li>
-                  </ul>
-                </CardContent>
-              </Card>
-
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle className="text-base flex items-center gap-2">
-                    <KeyRound className="h-4 w-4 text-primary" />
-                    {t("short.loginTitle")}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <Input
-                    placeholder={t("short.tokenPlaceholder")}
-                    value={loginToken}
-                    onChange={(e) => setLoginToken(e.target.value)}
-                    className="font-mono min-h-[44px]"
-                    onKeyDown={(e) => e.key === "Enter" && handleLogin()}
-                  />
-                  <Button
-                    onClick={handleLogin}
-                    disabled={busy || !loginToken.trim()}
-                    variant="outline"
-                    className="w-full min-h-[44px] text-base"
-                  >
-                    {t("short.loginBtn")}
-                  </Button>
-                </CardContent>
-              </Card>
+          <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={shortApi} token={session.token} />
+        </>
+      ) : (
+        <div className="mx-auto grid w-full max-w-4xl gap-6 pt-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] lg:gap-10 lg:pt-6">
+          {/* What is different about these mailboxes: each is an address on
+              a domain of its own. */}
+          <header className="animate-fade-up">
+            <div className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-primary">
+              <Globe className="h-6 w-6" aria-hidden />
             </div>
-          )}
-        </div>
-      </main>
+            <h1 className="mt-4 text-2xl font-semibold tracking-tight sm:text-3xl">{t("short.title")}</h1>
+            <p className="mt-2 max-w-xl leading-relaxed text-muted-foreground">{t("short.desc")}</p>
+            <ul className="mt-6 space-y-3">
+              <Point icon={Timer}>{t("short.lifetimeNote", { hours: lifetimeHours })}</Point>
+              <Point icon={Globe}>{t("short.introQueue")}</Point>
+              <Point icon={KeyRound}>{t("short.tokenNote")}</Point>
+            </ul>
+          </header>
 
-      {/* Footer */}
-      <footer className="border-t mt-8 sm:mt-16">
-        <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-6 text-center text-xs sm:text-sm text-muted-foreground">
-          <p>
-            {t("home.footerText")} •{" "}
-            <Link href="/about" className="hover:text-foreground">
-              {t("nav.about")}
-            </Link>{" "}
-            •{" "}
-            <Link href="/privacy" className="hover:text-foreground">
-              {t("nav.privacy")}
-            </Link>{" "}
-            •{" "}
-            <Link href="/api" className="hover:text-foreground">
-              {t("nav.api")}
-            </Link>{" "}
-            •{" "}
-            <Link href="/" className="hover:text-foreground">
-              {t("nav.tempMailbox")}
-            </Link>
-          </p>
+          <div className="space-y-4">
+            <Card className="animate-fade-up [animation-delay:80ms]">
+              <CardHeader>
+                <CardTitle>{t("short.createTitle")}</CardTitle>
+                <CardDescription>{t("short.lifetimeNote", { hours: lifetimeHours })}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {hasChoices && (
+                  <FormField label={t("short.pickLabel")} htmlFor="short-pick" description={t("short.pickHint")}>
+                    <PickSelect
+                      id="short-pick"
+                      value={currentPick}
+                      onValueChange={setPick}
+                      choices={choices}
+                      outside={outside}
+                      disabled={busy}
+                    />
+                  </FormField>
+                )}
+                <Button className="w-full" onClick={handleCreate} loading={busy}>
+                  {!busy && <Plus className="h-4 w-4" aria-hidden />}
+                  {busy ? t("short.creating") : t("short.createBtn")}
+                </Button>
+                <p className="flex gap-1.5 text-xs leading-relaxed text-muted-foreground">
+                  <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden />
+                  {t("short.tokenNote")}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card className="animate-fade-up [animation-delay:160ms]">
+              <CardHeader>
+                <CardTitle>{t("short.loginTitle")}</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <Input
+                  placeholder={t("short.tokenPlaceholder")}
+                  aria-label={t("short.tokenPlaceholder")}
+                  value={loginToken}
+                  onChange={(e) => setLoginToken(e.target.value)}
+                  className="font-mono"
+                  onKeyDown={(e) => e.key === "Enter" && handleLogin()}
+                />
+                <Button
+                  onClick={handleLogin}
+                  disabled={busy || !loginToken.trim()}
+                  variant="outline"
+                  className="w-full"
+                  loading={busy}
+                >
+                  {t("short.loginBtn")}
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
         </div>
-      </footer>
-    </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={setConfirmDelete}
+        title={t("short.deleteMailbox")}
+        description={t("short.deleteConfirm")}
+        confirmLabel={t("short.deleteMailbox")}
+        cancelLabel={t("common.cancel")}
+        onConfirm={() => {
+          mailboxDeleted.current = true
+          void handleDeleteMailbox()
+        }}
+        onCloseAutoFocus={afterDelete}
+      />
+    </MailboxPageShell>
   )
 }

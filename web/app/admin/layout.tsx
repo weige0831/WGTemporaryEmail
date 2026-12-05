@@ -8,6 +8,7 @@ import { ThemeToggle } from "@/components/theme-toggle"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { DomainBanner } from "@/components/domain-banner"
 import { getAdminToken, clearAdminToken, API_URL } from "@/lib/admin-api"
+import { useDocumentTitle } from "@/hooks/use-document-title"
 import { useI18n } from "@/lib/i18n"
 
 const NAV_ITEMS = [
@@ -32,6 +33,9 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [maintenanceOn, setMaintenanceOn] = useState(false)
 
   const isLoginPage = pathname === "/admin"
+  // The name of the page that is open, for the browser tab.
+  const openItem = NAV_ITEMS.find((item) => pathname.startsWith(item.href))
+  useDocumentTitle(t(openItem?.key ?? "admin.adminPanel"))
 
   useEffect(() => {
     ;(async () => {
@@ -109,7 +113,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         <div
           role="status"
           data-testid="maintenance-banner"
-          className="border-b border-amber-600/40 bg-amber-600/15 px-4 py-2 text-center text-sm leading-6 text-amber-700 dark:text-amber-400"
+          className="border-b border-warning/40 bg-warning/10 px-4 py-2 text-center text-sm leading-6 text-warning"
         >
           {t("admin.maintenanceOn")}
         </div>
@@ -145,6 +149,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
               <Link
                 key={item.href}
                 href={item.href}
+                aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs whitespace-nowrap ${
                   active
                     ? "bg-accent text-accent-foreground font-medium"
@@ -174,6 +179,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
                 <Link
                   key={item.href}
                   href={item.href}
+                  aria-current={active ? "page" : undefined}
                   className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
                     active
                       ? "bg-accent text-accent-foreground font-medium"

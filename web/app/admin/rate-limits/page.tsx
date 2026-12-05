@@ -133,8 +133,9 @@ export default function RateLimitsPage() {
             <p className="text-xs text-muted-foreground pl-6">{t("admin.dynamicEnabledHint")}</p>
           </div>
           <div className="space-y-1 max-w-xs">
-            <label className="text-sm font-medium">{t("admin.dynamicStartCpu")}</label>
+            <label htmlFor="rate-limits-field-1" className="text-sm font-medium">{t("admin.dynamicStartCpu")}</label>
             <Input
+              id="rate-limits-field-1"
               type="number"
               min={50}
               max={90}
@@ -163,7 +164,7 @@ export default function RateLimitsPage() {
             </div>
           </div>
           {!adaptiveEnabled && (
-            <p className="text-xs text-amber-600 dark:text-amber-400">{t("admin.dynamicOffNote")}</p>
+            <p className="text-xs text-warning">{t("admin.dynamicOffNote")}</p>
           )}
         </CardContent>
       </Card>
@@ -177,8 +178,9 @@ export default function RateLimitsPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {FIELDS.map((field) => (
               <div key={field.key} className="space-y-1">
-                <label className="text-sm font-medium">{t(field.labelKey)}</label>
+                <label htmlFor={`limit-${field.key.replace(/[^a-zA-Z0-9]/g, "-")}`} className="text-sm font-medium">{t(field.labelKey)}</label>
                 <Input
+                  id={`limit-${field.key.replace(/[^a-zA-Z0-9]/g, "-")}`}
                   type="number"
                   min={0}
                   value={form[field.key] ?? ""}

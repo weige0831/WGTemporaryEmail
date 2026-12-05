@@ -44,25 +44,29 @@ export function DomainBanner({ webHostname }: { webHostname: string }) {
   const targetUrl = `${scheme}://${webHostname}/`
 
   return (
-    <div className="bg-amber-500/15 border-b border-amber-500/30 text-amber-900 dark:text-amber-100">
-      <div className="container mx-auto px-3 sm:px-4 py-2 flex items-center justify-between gap-2 text-xs sm:text-sm">
-        <p className="truncate">
+    <div className="animate-fade-down border-b border-warning/25 bg-warning/10 text-warning">
+      <div className="app-container flex items-center justify-between gap-3 py-2 text-xs sm:text-sm">
+        <p className="min-w-0 truncate">
           {t("banner.text", { host: window.location.hostname })}{" "}
-          <a href={targetUrl} className="font-semibold underline break-all">
+          <a href={targetUrl} className="font-semibold underline underline-offset-2 break-all">
             {targetUrl}
           </a>
         </p>
-        <div className="flex items-center gap-3 shrink-0">
-          <a href={targetUrl} className="inline-flex items-center gap-1 font-semibold hover:underline whitespace-nowrap">
+        <div className="flex shrink-0 items-center gap-1">
+          <a
+            href={targetUrl}
+            className="inline-flex items-center rounded-md px-2 py-1 font-semibold transition-colors duration-fast hover:bg-warning/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring whitespace-nowrap"
+          >
             {t("banner.goto")}
           </a>
           <button
+            type="button"
             onClick={dismiss}
             aria-label={t("banner.dismiss")}
             title={t("banner.dismiss")}
-            className="hover:opacity-70"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors duration-fast hover:bg-warning/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden />
           </button>
         </div>
       </div>

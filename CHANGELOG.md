@@ -4,6 +4,84 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.7.0] - 2026-12-05
+
+The web panel is rebuilt. What a visitor does with it is what it was - every
+request, every decision and every refusal is where it was - but it is no
+longer a default template with three copies of the same page: there is a
+design system, two complete themes, motion where it says something, and the
+pages are built from shared components. The admin panel is re-skinned on the
+same tokens; its layout and its own components come in 1.8.0.
+
+### Added
+
+- **Two themes, light and dark.** The panel follows the system until the
+  visitor chooses, and remembers the choice. The switch spreads out of the
+  button as a circle where the browser has the View Transitions API, and is
+  instant elsewhere. The `theme-color` of the browser chrome follows.
+- **Motion, 150–400 ms, and nothing that keeps running for decoration.** The
+  page fades in, the cards rise, the rows of the list enter one after the
+  other; dialogs, menus and the picker fade and zoom in and leave faster; a
+  mail that arrives folds open and is washed with the accent for a moment, a
+  mail that is deleted folds up; copying turns the icon into a check mark;
+  the last page of the setup wizard draws its check mark. Under
+  `prefers-reduced-motion` everything only fades, in 100 ms, and the two
+  loops that remain (a spinner, the rings of an empty inbox that is
+  listening) keep their meaning. It is CSS animations and transitions - no
+  animation library.
+- **The inbox as one window.** The list and the reading pane are one card,
+  the address above it is the first thing on the page, with what is done to
+  it next to it (copy, a new mailbox, the switch for automatic refresh, the
+  time that is left as a ring). On a phone the list is the page and the
+  reading pane covers the screen, with a way back. The window takes the
+  height the page leaves it instead of a height worked out from the screen.
+- **Toasts and confirm dialogs.** A native `alert()` is gone from the user
+  side and from the admin panel, a native `confirm()` from the user side; the
+  admin panel keeps its own `confirm()` until 1.8.0.
+- **Pages that were missing:** a 404 page and an error page in the design of
+  the panel, and a favicon. Every page sets the title of its tab, in the
+  language of the page, with the mail that arrived unseen ("(2) Inbox").
+- **For a keyboard:** a row of the list can be focused and opened with Enter,
+  the arrow keys move between rows, Escape closes what is open. A dialog
+  gives the focus back to what opened it - and after a mail is deleted, to
+  the mail next to it. Every label names its input and every button that is
+  only an icon has a name. Text keeps a contrast of 4.5:1 or more in both
+  themes.
+- **API documentation page:** every endpoint with its method, a button that
+  runs it against this installation, a `curl` line with a copy button, and a
+  list of the sections that stays in view. Code reads left to right in every
+  language.
+- **Loading on demand.** The dialogs, the domain picker and the toaster are
+  fetched when they are first needed (or when what opens them is pointed at).
+  When their files cannot be fetched - offline, or after a new release - a
+  notice stands in their place with a button to reload.
+- **CI builds the panel:** a `build-web` job runs `npm ci`,
+  `tsc --noEmit` and `npm run build` on every push.
+
+### Changed
+
+- **Every colour is a token** (`success`, `warning`, `info`, the chart
+  colours) in both themes; nothing in the pages says a colour of its own.
+  The frame of a mail is dimmed a little in the dark theme, so that a white
+  mail does not glare; a remote image left out is replaced by a notice that
+  has the colours of the theme.
+- **The setup wizard and the login of the admin panel** are in the design of
+  the panel; the ten pages of the admin panel use its tokens, buttons,
+  inputs and toasts, with their layout as it was.
+- **Texts:** what was English in every language is translated now (Close,
+  the name of the theme switch, the title of the mail frame, the units of
+  the time left, the footer). The new strings are in the sixteen languages;
+  the fourteen other than English and Simplified Chinese are machine
+  translations and want a review.
+- **The permanent mailbox confirms a 404** through `/info` before it gives
+  up its address, as the temporary mailbox already did: a single answer of
+  "not found" from one request is not proof that the address is gone.
+- **Size:** the first load of the home page carries 297 KB of JavaScript
+  (gzip), 30 KB more than 1.6.32, and 12 KB of CSS (5 KB more).
+- **Dependencies:** `tailwindcss-animate`, `class-variance-authority`,
+  `sonner`, `geist`, and the Radix packages for select, switch, checkbox,
+  alert dialog, separator, avatar, label, toggle group and slot.
+
 ## [1.6.32] - 2026-12-05
 
 ### Fixed

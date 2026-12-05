@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import {
-  AlertTriangle,
+  TriangleAlert,
   ArrowDown,
   ArrowUp,
   Globe,
@@ -638,8 +638,8 @@ export default function AdminShortDomains() {
       </div>
 
       {needsMigration && (
-        <div className="rounded-md border border-amber-600/40 bg-amber-600/10 p-3 text-sm flex gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+        <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm flex gap-2">
+          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" />
           <span>{t("admin.shortNeedsMigration")}</span>
         </div>
       )}
@@ -681,8 +681,9 @@ export default function AdminShortDomains() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {INT_SETTINGS.map((field) => (
               <div key={field.key} className="space-y-1">
-                <label className="text-xs sm:text-sm font-medium">{t(field.labelKey)}</label>
+                <label htmlFor={`short-setting-${field.key.replace(/[^a-zA-Z0-9]/g, "-")}`} className="text-xs sm:text-sm font-medium">{t(field.labelKey)}</label>
                 <Input
+                  id={`short-setting-${field.key.replace(/[^a-zA-Z0-9]/g, "-")}`}
                   type="number"
                   min={field.min}
                   max={field.max}
@@ -828,11 +829,12 @@ export default function AdminShortDomains() {
           <p className="text-xs text-muted-foreground">{t("admin.shortAddHint")}</p>
 
           <div className="space-y-2 pt-2 border-t">
-            <label className="text-sm font-medium flex items-center gap-2">
+            <label htmlFor="short-bulk-domains" className="text-sm font-medium flex items-center gap-2">
               <ListPlus className="h-4 w-4" />
               {t("admin.shortBulkTitle")}
             </label>
             <textarea
+              id="short-bulk-domains"
               value={bulkText}
               onChange={(e) => setBulkText(e.target.value)}
               placeholder={t("admin.shortBulkPlaceholder")}
@@ -857,7 +859,7 @@ export default function AdminShortDomains() {
                   <p className="text-muted-foreground">{t("admin.shortResultDuplicates", { n: addResult.duplicates })}</p>
                 )}
                 {addResult.limited > 0 && (
-                  <p className="text-amber-600 dark:text-amber-400">{t("admin.shortResultLimited", { n: addResult.limited })}</p>
+                  <p className="text-warning">{t("admin.shortResultLimited", { n: addResult.limited })}</p>
                 )}
                 {addResult.invalid_count > 0 && (
                   <p className="text-destructive">
@@ -887,7 +889,8 @@ export default function AdminShortDomains() {
             </CardTitle>
             <div className="flex flex-wrap items-center gap-2">
               <Button size="sm" variant="outline" onClick={() => handleCheck()}>{t("admin.shortCheckAll")}</Button>
-              <Button onClick={() => refreshAll()} variant="ghost" size="icon" title={t("admin.refresh")}>
+              <Button onClick={() => refreshAll()} variant="ghost" size="icon"
+              aria-label={t("admin.refresh")} title={t("admin.refresh")}>
                 <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               </Button>
             </div>

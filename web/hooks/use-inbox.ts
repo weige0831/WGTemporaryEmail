@@ -1,0 +1,296 @@
+"use client"
+
+import { useCallback, useEffect, useRef, useState } from "react"
+import type { EmailDetail, EmailSummary, InboxApi } from "@/lib/api"
+import { useI18n } from "@/lib/i18n"
+import { toast } from "@/lib/notify"
+
+export const AUTO_REFRESH_INTERVAL = 15000 // 15 seconds
+
+// Merge a poll's new messages into the existing list by id. Keeping the old
+// array preserves local read/delete state while avoiding a full re-render of
+// everything on every 15s tick.
+export function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[]): EmailSummary[] {
+  const byId = new Map(prev.map((e) => [e.id, e]))
+  for (const e of incoming) byId.set(e.id, e)
+  return [...byId.values()]
+    .sort((a, b) => new Date(b.received_at).getTime() - new Date(a.received_at).getTime())
+    .slice(0, 50)
+}
+
+export interface UseInboxOptions {
+  // The mailbox API to read through; its token decides whose mail this is.
+  mailApi: InboxApi
+  // Null until there is a mailbox. A new token starts the list and the
+  // selection clean.
+  token: string | null | undefined
+  // The server no longer knows this mailbox (404 on its /info as well).
+  onGone: () => void
+  // While a mailbox lasts: the tick that finds its time up calls onExpired
+  // right then, instead of waiting for the next refused request.
+  expiresAt?: string | null
+  onExpired?: () => void
+}
+
+// Everything one mailbox does: load the list, ask for new mail every 15
+// seconds while the tab is in front, open and delete a mail, and tell a
+// mailbox that is gone from the one that merely refused a request.
+//
+// The decisions here were made against a live service and are kept as they
+// were; this file only collects them in one place for the three mailbox
+// pages, which used to carry a copy each.
+export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseInboxOptions) {
+  const { t } = useI18n()
+  const [emails, setEmails] = useState<EmailSummary[]>([])
+  // Timestamp of the newest message already displayed; silent polls ask only
+  // for messages at/after it instead of refetching the whole page.
+  const latestReceivedRef = useRef("")
+  // Every message the page has shown; one that is not in here arrived.
+  const knownRef = useRef(new Set<string>())
+  const tokenRef = useRef<string | null>(null)
+  const [selectedEmail, setSelectedEmail] = useState<EmailDetail |null>(null)
+  const [loading, setLoading] = useState(false)
+  // Any request for the list is in flight, the quiet polls included: the
+  // "live" switch breathes while it is.
+  const [polling, setPolling] = useState(false)
+  // A mail is being opened: the reading pane waits for it.
+  const [opening, setOpening] = useState(false)
+  // The last load of the list failed: said on the page, not only in the console.
+  const [loadFailed, setLoadFailed] = useState(false)
+  // What was searched for; the input may be ahead of it until Enter.
+  const [searchQuery, setSearchQuery] = useState("")
+  const [autoRefresh, setAutoRefresh] = useState(true)
+  // Null until the first load, so the prerendered page carries no clock value.
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
+  const [viewMode, setViewMode] = useState<"plain" | "html">("html")
+  // Messages that arrived while the page was open: shown as they come in.
+  const [arrivedIds, setArrivedIds] = useState<ReadonlySet<string>>(() => new Set())
+  // Arrived while nobody was looking and not opened yet: the number in the tab title.
+  const [unseen, setUnseen] = useState(0)
+  // The messages of the very first load, for their entrance (then cleared).
+  const [staggerIds, setStaggerIds] = useState<ReadonlySet<string> | null>(null)
+
+  // The current values for functions that outlive a render (timers, toasts).
+  const live = useRef({ t, onGone, onExpired, open: (_email: EmailSummary) => {} })
+  live.current.t = t
+  live.current.onGone = onGone
+  live.current.onExpired = onExpired
+
+  // A 404 can mean "this email is gone" as well as "the mailbox is gone".
+  // Only a 404 on /info too proves the mailbox itself was removed.
+  const confirmGone = useCallback(
+    async (tok: string): Promise<boolean> => {
+      try {
+        await mailApi.getAddressInfo(tok)
+        return false
+      } catch (e: any) {
+        return e?.status === 404
+      }
+    },
+    [mailApi],
+  )
+
+  const noteArrival = useCallback((fresh: EmailSummary[]) => {
+    const ids = fresh.map((e) => e.id)
+    const { t: tr, open } = live.current
+    setArrivedIds((prev) => new Set([...prev, ...ids]))
+    window.setTimeout(() => {
+      setArrivedIds((prev) => new Set([...prev].filter((id) => !ids.includes(id))))
+    }, 3000)
+    if (document.hidden || !document.hasFocus()) {
+      // Seen when the visitor comes back; until then the tab title says so.
+      setUnseen((n) => n + ids.length)
+      return
+    }
+    toast(tr("ui.newMailArrived", { n: ids.length }), {
+      description: fresh[0].subject || undefined,
+      action: { label: tr("ui.viewMail"), onClick: () => open(fresh[0]) },
+    })
+  }, [])
+
+  const fetchEmails = useCallback(
+    async (silent = false, since?: string, search = searchQuery) => {
+      const tok = tokenRef.current
+      if (!tok) return
+      if (!silent) setLoading(true)
+      setPolling(true)
+      try {
+        const incremental = !search && Boolean(since)
+        const data = await mailApi.listEmails(tok, {
+          per_page: 50,
+          search: search || undefined,
+          since: incremental ? since : undefined,
+        })
+        if (tokenRef.current !== tok) return
+        const first = knownRef.current.size === 0
+        if (incremental) {
+          const fresh = data.emails.filter((e) => !knownRef.current.has(e.id))
+          setEmails((prev) => mergeEmailLists(prev, data.emails))
+          if (fresh.length > 0) noteArrival(fresh)
+        } else {
+          setEmails(data.emails)
+        }
+        for (const e of data.emails) knownRef.current.add(e.id)
+        if (first && !incremental && data.emails.length > 0) {
+          setStaggerIds(new Set(data.emails.map((e) => e.id)))
+          window.setTimeout(() => setStaggerIds(null), 1500)
+        }
+        const newest = data.emails.reduce(
+          (latest, e) => (e.received_at > latest ? e.received_at : latest),
+          latestReceivedRef.current,
+        )
+        latestReceivedRef.current = newest
+        setLastRefresh(new Date())
+        setLoadFailed(false)
+      } catch (error: any) {
+        if (tokenRef.current !== tok) return
+        // Said on the page: an inbox that cannot be read must not look empty.
+        setLoadFailed(true)
+        // 404 既可能是地址真的没了，也可能是代理/后端瞬间异常。先用 /info
+        // 确认一次：只有服务器明确表示这个令牌不存在时才轮换，否则保留当前
+        // 地址（避免因为一次误报丢掉已收到的邮件）。
+        if (error.status === 404 && (await confirmGone(tok))) live.current.onGone()
+      } finally {
+        if (tokenRef.current === tok) {
+          if (!silent) setLoading(false)
+          setPolling(false)
+        }
+      }
+    },
+    [mailApi, searchQuery, confirmGone, noteArrival],
+  )
+
+  // First load; a new mailbox starts clean.
+  useEffect(() => {
+    tokenRef.current = token ?? null
+    knownRef.current = new Set()
+    latestReceivedRef.current = ""
+    setEmails([])
+    setSelectedEmail(null)
+    setLoadFailed(false)
+    setLastRefresh(null)
+    setArrivedIds(new Set())
+    setUnseen(0)
+    if (token) fetchEmails()
+    // The first load is always for the whole list; fetchEmails is left out on purpose.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token])
+
+  // Auto-refresh
+  useEffect(() => {
+    if (!token || !autoRefresh) return
+
+    const tick = () => {
+      // Background tabs do not need to poll; resume on the next visible tick.
+      if (document.hidden) return
+      // 到期瞬间主动轮换，不等接口报错
+      if (expiresAt && new Date(expiresAt).getTime() <= Date.now()) {
+        live.current.onExpired?.()
+        return
+      }
+      fetchEmails(true, latestReceivedRef.current || undefined)
+    }
+
+    const interval = setInterval(tick, AUTO_REFRESH_INTERVAL)
+    // A hidden tab's timers are throttled; refresh immediately when it becomes
+    // visible instead of waiting for the next 15s tick.
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        setUnseen(0)
+        tick()
+      }
+    }
+    document.addEventListener("visibilitychange", onVisible)
+
+    return () => {
+      clearInterval(interval)
+      document.removeEventListener("visibilitychange", onVisible)
+    }
+  }, [token, autoRefresh, searchQuery, expiresAt, fetchEmails])
+
+  const openEmail = useCallback(
+    async (email: EmailSummary) => {
+      const tok = tokenRef.current
+      if (!tok) return
+      setOpening(true)
+      try {
+        const detail = await mailApi.getEmail(tok, email.id)
+        if (tokenRef.current !== tok) return
+        setSelectedEmail(detail)
+        // Update the email in the list to mark as read
+        setEmails((prev) => prev.map((e) => (e.id === email.id ? { ...e, is_read: true } : e)))
+      } catch (error: any) {
+        if (tokenRef.current !== tok) return
+        if (error.status === 404 && (await confirmGone(tok))) live.current.onGone()
+        else if (error.status !== 404) toast.error(live.current.t("home.failedToLoad"))
+      } finally {
+        if (tokenRef.current === tok) setOpening(false)
+      }
+    },
+    [mailApi, confirmGone],
+  )
+  live.current.open = openEmail
+
+  // Deletes without asking: the page asks first (a confirmation dialog).
+  // Resolves true once the row may go (deleted, or already gone from the
+  // server), false when the server refused.
+  const deleteEmail = useCallback(
+    async (emailId: string): Promise<boolean> => {
+      const tok = tokenRef.current
+      if (!tok) return false
+      try {
+        await mailApi.deleteEmail(tok, emailId)
+      } catch (error: any) {
+        if (error.status === 404) {
+          // Gone with its mailbox, or already gone: the first is the page's
+          // to handle, the second only leaves a stale row to drop.
+          if (await confirmGone(tok)) live.current.onGone()
+        } else {
+          toast.error(live.current.t("home.failedToDelete"))
+          return false
+        }
+      }
+      if (tokenRef.current !== tok) return true
+      setEmails((prev) => prev.filter((e) => e.id !== emailId))
+      setSelectedEmail((cur) => (cur?.id === emailId ? null : cur))
+      return true
+    },
+    [mailApi, confirmGone],
+  )
+
+  // Search now, for this text: Enter, the button, or clearing the field (a
+  // clear must not wait for the state update to re-render first).
+  const runSearch = useCallback(
+    (text: string) => {
+      setSearchQuery(text)
+      fetchEmails(false, undefined, text)
+    },
+    [fetchEmails],
+  )
+
+  const unreadCount = emails.reduce((n, e) => n + (e.is_read ? 0 : 1), 0)
+
+  return {
+    emails,
+    selectedEmail,
+    loading,
+    polling,
+    opening,
+    loadFailed,
+    searchQuery,
+    autoRefresh,
+    setAutoRefresh,
+    lastRefresh,
+    viewMode,
+    setViewMode,
+    arrivedIds,
+    unseen,
+    staggerIds,
+    unreadCount,
+    refresh: useCallback(() => fetchEmails(), [fetchEmails]),
+    runSearch,
+    openEmail,
+    deleteEmail,
+    closeEmail: useCallback(() => setSelectedEmail(null), []),
+  }
+}

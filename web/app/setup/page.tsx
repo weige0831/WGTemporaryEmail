@@ -1,26 +1,22 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ComponentType, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import {
-  ShieldCheck,
-  Plus,
-  Trash2,
-  RefreshCw,
-  CheckCircle2,
-  Copy,
-  Globe,
-  Server,
-  KeyRound,
-  Rocket,
-} from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { Globe, KeyRound, LoaderCircle, Plus, Rocket, Server, Settings2, ShieldCheck, Trash2 } from "lucide-react"
+import { Brand } from "@/components/brand"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { ThemeToggle } from "@/components/theme-toggle"
-import { copyToClipboard } from "@/lib/utils"
+import { Alert } from "@/components/ui/alert"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
+import { CopyButton } from "@/components/ui/copy-button"
+import { FormField } from "@/components/ui/field"
+import { IconButton } from "@/components/ui/icon-button"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
+import { useDocumentTitle } from "@/hooks/use-document-title"
 import { useI18n } from "@/lib/i18n"
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || ""
@@ -36,6 +32,36 @@ function looksLikeIP(value: string): boolean {
   return /^(\d{1,3}\.){3}\d{1,3}$/.test(value)
 }
 
+// One thing to fill in on the first-run page: what it is, and the fields.
+function Section({
+  icon: Icon,
+  title,
+  description,
+  children,
+}: {
+  icon: ComponentType<{ className?: string }>
+  title: string
+  description: string
+  children: ReactNode
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="flex items-start gap-3">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+          <Icon className="h-4 w-4" aria-hidden />
+        </span>
+        <div>
+          <h2 className="text-base font-semibold leading-6">{title}</h2>
+          <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{description}</p>
+        </div>
+      </div>
+      <div className="sm:ps-12">{children}</div>
+    </section>
+  )
+}
+
+// The first-run page: the six things a new installation needs, then what to
+// write down and what to tell DNS.
 export default function SetupWizard() {
   const router = useRouter()
   const { t } = useI18n()
@@ -56,7 +82,8 @@ export default function SetupWizard() {
   const [lifetime, setLifetime] = useState("24")
   const [maxStorage, setMaxStorage] = useState("1024")
   const [allowCustom, setAllowCustom] = useState(true)
-  const [copied, setCopied] = useState(false)
+
+  useDocumentTitle(t("setup.setupTitle"))
 
   useEffect(() => {
     ;(async () => {
@@ -146,249 +173,237 @@ export default function SetupWizard() {
     }
   }
 
-  const copyToken = async () => {
-    if (!result) return
-    try {
-      await copyToClipboard(result.admin_token)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 2000)
-    } catch {
-      // 忽略复制失败
-    }
-  }
+  const frame = (children: ReactNode) => (
+    <div className="relative flex min-h-screen flex-col items-center px-4 py-6 sm:py-10">
+      {/* A soft tint of the accent at the very top of the page. */}
+      <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
+      <header className="flex w-full max-w-2xl items-center justify-between">
+        <Brand />
+        <div className="flex items-center gap-0.5">
+          <LanguageSwitcher />
+          <ThemeToggle />
+        </div>
+      </header>
+      <main className="flex w-full max-w-2xl flex-1 flex-col justify-center py-8">{children}</main>
+    </div>
+  )
 
   if (loading) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <RefreshCw className="h-6 w-6 animate-spin text-muted-foreground" />
-      </div>
+    return frame(
+      <p role="status" className="flex items-center justify-center gap-2 py-24 text-sm text-muted-foreground">
+        <LoaderCircle className="h-5 w-5 animate-spin" aria-hidden />
+        {t("home.loading")}
+      </p>
     )
   }
 
   if (result) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <Card className="w-full max-w-2xl">
-          <CardHeader className="text-center">
-            <CheckCircle2 className="h-10 w-10 text-primary mx-auto mb-2" />
-            <CardTitle className="text-xl">{t("setup.doneTitle")}</CardTitle>
-            <CardDescription>{t("setup.doneDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <label className="text-sm text-muted-foreground">{t("setup.tokenLabel")}</label>
-              <div className="flex gap-2 mt-1">
-                <Input value={result.admin_token} readOnly className="font-mono" />
-                <Button variant="outline" onClick={copyToken} className="shrink-0">
-                  <Copy className="h-4 w-4 mr-2" />
-                  {copied ? t("setup.copied") : t("setup.copy")}
-                </Button>
-              </div>
+    return frame(
+      <Card className="w-full animate-fade-up">
+        <CardHeader className="items-center text-center sm:p-8">
+          {/* The tick draws itself: the page's one moment of motion. */}
+          <span className="mb-4 grid h-16 w-16 animate-scale-in place-items-center rounded-full bg-success/10 text-success">
+            <svg
+              viewBox="0 0 24 24"
+              className="h-8 w-8"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M5 12.5l4.5 4.5L19 7" pathLength="48" className="animate-draw-check [stroke-dasharray:48]" />
+            </svg>
+          </span>
+          <CardTitle className="text-2xl">{t("setup.doneTitle")}</CardTitle>
+          <CardDescription className="max-w-md text-base">{t("setup.doneDesc")}</CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6 sm:p-8 sm:pt-0">
+          <FormField label={t("setup.tokenLabel")}>
+            <div className="flex gap-2">
+              <Input value={result.admin_token} readOnly aria-label={t("setup.tokenLabel")} className="font-mono" />
+              <CopyButton value={result.admin_token} label={t("setup.copy")} className="shrink-0" />
             </div>
+          </FormField>
 
-            <div>
-              <label className="text-sm text-muted-foreground">{t("setup.dnsLabel")}</label>
-              <div className="bg-muted p-3 rounded-md font-mono text-xs space-y-2 mt-1">
-                <div>
-                  {t("setup.aRecord")}
-                  <div className="mt-1">{result.hostname}. → {serverIp || t("setup.yourServerIp")}</div>
+          <div>
+            <h3 className="text-sm font-medium">{t("setup.dnsLabel")}</h3>
+            <div className="mt-2 space-y-3 rounded-lg border bg-muted/40 p-4 font-mono text-xs leading-relaxed dark:bg-muted/20">
+              <div>
+                <span className="text-muted-foreground">{t("setup.aRecord")}</span> {result.hostname}. →{" "}
+                {serverIp || t("setup.yourServerIp")}
+              </div>
+              {result.domains.map((d) => (
+                <div key={d}>
+                  <span className="text-muted-foreground">{t("setup.mxRecord", { domain: d })}</span> {d}. → MX 10{" "}
+                  {result.hostname}.
                 </div>
-                {result.domains.map((d) => (
-                  <div key={d}>
-                    {t("setup.mxRecord", { domain: d })}
-                    <div className="mt-1">{d}. → MX 10 {result.hostname}.</div>
-                  </div>
-                ))}
-              </div>
-              <p className="text-xs text-muted-foreground mt-2">
-                {t("setup.ptrHint", { ip: serverIp || t("setup.yourServerIp"), hostname: result.hostname })}
-              </p>
+              ))}
             </div>
+            <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+              {t("setup.ptrHint", { ip: serverIp || t("setup.yourServerIp"), hostname: result.hostname })}
+            </p>
+          </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Link href="/" className="flex-1">
-                <Button className="w-full">
-                  <Rocket className="h-4 w-4 mr-2" />
-                  {t("setup.openSite")}
-                </Button>
-              </Link>
-              <Link href="/admin" className="flex-1">
-                <Button variant="outline" className="w-full">
-                  <ShieldCheck className="h-4 w-4 mr-2" />
-                  {t("setup.openAdmin")}
-                </Button>
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <Link href="/" className={buttonVariants({ className: "flex-1" })}>
+              <Rocket className="h-4 w-4" aria-hidden />
+              {t("setup.openSite")}
+            </Link>
+            <Link href="/admin" className={buttonVariants({ variant: "outline", className: "flex-1" })}>
+              <ShieldCheck className="h-4 w-4" aria-hidden />
+              {t("setup.openAdmin")}
+            </Link>
+          </div>
+        </CardContent>
+      </Card>
     )
   }
 
-  return (
-    <div className="min-h-screen bg-background py-10 px-4">
-      <div className="max-w-2xl mx-auto space-y-6">
-        <div className="flex justify-end">
-          <LanguageSwitcher />
-        </div>
-        <div className="text-center space-y-2">
-          <div className="flex justify-center">
-            <ShieldCheck className="h-12 w-12 text-primary" />
+  return frame(
+    <Card className="animate-fade-up">
+      <CardHeader className="border-b border-border/60 sm:p-6">
+        <div className="flex items-center gap-3">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            <Rocket className="h-5 w-5" aria-hidden />
+          </span>
+          <div>
+            <CardTitle className="text-xl">{t("setup.setupTitle")}</CardTitle>
+            <CardDescription>{t("setup.setupIntro")}</CardDescription>
           </div>
-          <h1 className="text-2xl font-bold">WGTemporaryEmail · {t("setup.setupTitle")}</h1>
-          <p className="text-sm text-muted-foreground">{t("setup.setupIntro")}</p>
         </div>
+      </CardHeader>
+      {error && (
+        <div className="px-6 pt-4">
+          <Alert variant="destructive" className="animate-fade-down">
+            {error}
+          </Alert>
+        </div>
+      )}
+      <CardContent className="space-y-8 p-6">
+        <Section icon={KeyRound} title={t("setup.setupKeySection")} description={t("setup.setupKeyDesc")}>
+          <Input
+            value={setupKey}
+            aria-label={t("setup.setupKeySection")}
+            placeholder={t("setup.setupKeyPlaceholder")}
+            onChange={(e) => setSetupKey(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            className="font-mono"
+          />
+        </Section>
 
-        {error && (
-          <p className="text-sm text-destructive bg-destructive/10 rounded-md p-3">{error}</p>
-        )}
-
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <ShieldCheck className="h-4 w-4" />
-              {t("setup.setupKeySection")}
-            </CardTitle>
-            <CardDescription>{t("setup.setupKeyDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Input
-              value={setupKey}
-              placeholder={t("setup.setupKeyPlaceholder")}
-              onChange={(e) => setSetupKey(e.target.value)}
-              className="font-mono"
-            />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Globe className="h-4 w-4" />
-              {t("setup.domainsSection")}
-            </CardTitle>
-            <CardDescription>{t("setup.domainsDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
+        <Section icon={Globe} title={t("setup.domainsSection")} description={t("setup.domainsDesc")}>
+          <div className="space-y-2">
             {domains.map((d, i) => (
               <div key={i} className="flex gap-2">
                 <Input
                   value={d}
+                  aria-label={`${t("setup.domainsSection")} ${i + 1}`}
                   placeholder={i === 0 ? "example.com" : "temp.example.com"}
                   onChange={(e) => updateDomain(i, e.target.value)}
+                  spellCheck={false}
                   className="font-mono"
                 />
-                <Button
-                  variant="ghost"
+                <IconButton
+                  label={t("common.delete")}
                   size="icon"
+                  variant="outline"
+                  tipSide="bottom"
                   onClick={() => setDomains(domains.filter((_, j) => j !== i))}
                   disabled={domains.length <= 1}
+                  className="shrink-0 hover:bg-destructive/10 hover:text-destructive"
                 >
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+                  <Trash2 className="h-4 w-4" aria-hidden />
+                </IconButton>
               </div>
             ))}
             <Button variant="outline" size="sm" onClick={() => setDomains([...domains, ""])}>
-              <Plus className="h-4 w-4 mr-2" />
+              <Plus className="h-4 w-4" aria-hidden />
               {t("setup.addDomain")}
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </Section>
 
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Server className="h-4 w-4" />
-              {t("setup.hostnameSection")}
-            </CardTitle>
-            <CardDescription>{t("setup.hostnameDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Input
-              value={hostname}
-              placeholder="mail.example.com"
-              onChange={(e) => {
-                setHostname(e.target.value)
-                setHostnameTouched(true)
-              }}
-              className="font-mono"
-            />
-          </CardContent>
-        </Card>
+        <Section icon={Server} title={t("setup.hostnameSection")} description={t("setup.hostnameDesc")}>
+          <Input
+            value={hostname}
+            aria-label={t("setup.hostnameSection")}
+            placeholder={t("setup.webHostnamePlaceholder")}
+            onChange={(e) => {
+              setHostname(e.target.value)
+              setHostnameTouched(true)
+            }}
+            spellCheck={false}
+            className="font-mono"
+          />
+        </Section>
 
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <KeyRound className="h-4 w-4" />
-              {t("setup.tokenSection")}
-            </CardTitle>
-            <CardDescription>{t("setup.tokenDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex gap-2">
+        <Section icon={ShieldCheck} title={t("setup.tokenSection")} description={t("setup.tokenDesc")}>
+          <div className="flex gap-2">
             <Input
               value={adminToken}
+              aria-label={t("setup.tokenSection")}
               placeholder={t("setup.tokenPlaceholder")}
               onChange={(e) => setAdminToken(e.target.value)}
-              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+              className="min-w-0 font-mono"
             />
             <Button variant="outline" onClick={generateToken} className="shrink-0">
-              <RefreshCw className="h-4 w-4 mr-2" />
               {t("setup.generate")}
             </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </Section>
 
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base">{t("setup.optionalSection")}</CardTitle>
-            <CardDescription>{t("setup.optionalDesc")}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">{t("setup.lifetimeLabel")}</label>
-                <Input type="number" min={1} value={lifetime} onChange={(e) => setLifetime(e.target.value)} />
-              </div>
-              <div className="space-y-1">
-                <label className="text-sm text-muted-foreground">{t("setup.storageLabel")}</label>
-                <Input type="number" min={0} value={maxStorage} onChange={(e) => setMaxStorage(e.target.value)} />
-              </div>
+        <Section icon={Settings2} title={t("setup.optionalSection")} description={t("setup.optionalDesc")}>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <FormField label={t("setup.lifetimeLabel")} htmlFor="setup-lifetime">
+                <Input id="setup-lifetime" type="number" min={1} value={lifetime} onChange={(e) => setLifetime(e.target.value)} />
+              </FormField>
+              <FormField label={t("setup.storageLabel")} htmlFor="setup-storage">
+                <Input id="setup-storage" type="number" min={0} value={maxStorage} onChange={(e) => setMaxStorage(e.target.value)} />
+              </FormField>
             </div>
-            <label className="flex items-center gap-2 text-sm cursor-pointer">
-              <input
-                type="checkbox"
-                checked={allowCustom}
-                onChange={(e) => setAllowCustom(e.target.checked)}
-                className="h-4 w-4"
-              />
-              {t("setup.allowCustom")}
-            </label>
-            <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("setup.webHostnameLabel")}</label>
+            <div className="flex items-center justify-between gap-4 rounded-lg border bg-background px-3 py-2.5">
+              <Label htmlFor="setup-allow-custom" className="cursor-pointer leading-snug">
+                {t("setup.allowCustom")}
+              </Label>
+              <Switch id="setup-allow-custom" checked={allowCustom} onCheckedChange={setAllowCustom} />
+            </div>
+            <FormField
+              label={t("setup.webHostnameLabel")}
+              htmlFor="setup-web-hostname"
+              description={t("setup.webHostnameHint")}
+            >
               <Input
+                id="setup-web-hostname"
                 value={webHostname}
                 placeholder={t("setup.webHostnamePlaceholder")}
                 onChange={(e) => setWebHostname(e.target.value)}
+                spellCheck={false}
                 className="font-mono"
               />
-              <p className="text-xs text-muted-foreground">{t("setup.webHostnameHint")}</p>
-            </div>
-            <div className="space-y-1">
-              <label className="text-sm text-muted-foreground">{t("setup.serverIpLabel")}</label>
+            </FormField>
+            <FormField label={t("setup.serverIpLabel")} htmlFor="setup-server-ip">
               <Input
+                id="setup-server-ip"
                 value={serverIp}
                 placeholder={t("setup.serverIpPlaceholder")}
                 onChange={(e) => setServerIp(e.target.value)}
+                spellCheck={false}
                 className="font-mono"
               />
-            </div>
-          </CardContent>
-        </Card>
+            </FormField>
+          </div>
+        </Section>
 
-        <Button onClick={handleSave} disabled={saving} className="w-full h-12 text-base">
+        <Button onClick={handleSave} loading={saving} className="h-11 w-full text-base">
           {saving ? t("setup.saving") : t("setup.saveBtn")}
         </Button>
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   )
 }

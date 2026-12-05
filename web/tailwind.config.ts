@@ -1,4 +1,5 @@
 import type { Config } from "tailwindcss";
+import animate from "tailwindcss-animate";
 
 const config: Config = {
   darkMode: ["class"],
@@ -18,6 +19,7 @@ const config: Config = {
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
+          hover: "hsl(var(--primary-hover))",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",
@@ -43,14 +45,149 @@ const config: Config = {
           DEFAULT: "hsl(var(--card))",
           foreground: "hsl(var(--card-foreground))",
         },
+        success: {
+          DEFAULT: "hsl(var(--success))",
+          foreground: "hsl(var(--success-foreground))",
+        },
+        warning: {
+          DEFAULT: "hsl(var(--warning))",
+          foreground: "hsl(var(--warning-foreground))",
+        },
+        info: {
+          DEFAULT: "hsl(var(--info))",
+          foreground: "hsl(var(--info-foreground))",
+        },
+        overlay: "hsl(var(--overlay))",
+        chart: {
+          1: "hsl(var(--chart-1))",
+          2: "hsl(var(--chart-2))",
+          3: "hsl(var(--chart-3))",
+        },
+        // A whole colour, not a channel triplet: no opacity modifiers on it.
+        avatar: {
+          DEFAULT: "var(--avatar-bg)",
+          foreground: "var(--avatar-fg)",
+        },
       },
       borderRadius: {
         lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        md: "calc(var(--radius) - 4px)",
+        sm: "calc(var(--radius) - 8px)",
+        xl: "calc(var(--radius) + 4px)",
+      },
+      fontFamily: {
+        // Inter and Geist Mono are self-hosted by next/font (app/layout.tsx);
+        // the rest of the stack covers the scripts they do not carry.
+        sans: [
+          "var(--font-inter)",
+          "ui-sans-serif",
+          "system-ui",
+          "-apple-system",
+          "Segoe UI",
+          "PingFang SC",
+          "Hiragino Sans GB",
+          "Microsoft YaHei",
+          "Noto Sans CJK SC",
+          "sans-serif",
+        ],
+        mono: [
+          "var(--font-geist-mono)",
+          "ui-monospace",
+          "SFMono-Regular",
+          "Menlo",
+          "Consolas",
+          "Liberation Mono",
+          "monospace",
+        ],
+      },
+      boxShadow: {
+        xs: "var(--shadow-xs)",
+        card: "var(--shadow-card)",
+        "card-hover": "var(--shadow-card-hover)",
+        popover: "var(--shadow-popover)",
+        drawer: "var(--shadow-drawer)",
+      },
+      // Motion tokens. duration-fast 150ms (hover, an icon that is swapped),
+      // duration-base 240ms (entering), duration-slow 360ms (dialog, drawer),
+      // duration-slower 480ms (a page, the first screen).
+      transitionTimingFunction: {
+        out: "var(--ease-out)",
+        in: "var(--ease-in)",
+        spring: "var(--ease-spring)",
+      },
+      transitionDuration: {
+        fast: "150ms",
+        base: "240ms",
+        slow: "360ms",
+        slower: "480ms",
+      },
+      keyframes: {
+        "fade-in": {
+          from: { opacity: "0" },
+          to: { opacity: "1" },
+        },
+        "fade-up": {
+          from: { opacity: "0", transform: "translateY(8px)" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "fade-down": {
+          from: { opacity: "0", transform: "translateY(-8px)" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "scale-in": {
+          from: { opacity: "0", transform: "scale(0.96)" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "spin-once": {
+          to: { transform: "rotate(360deg)" },
+        },
+        shimmer: {
+          from: { backgroundPosition: "200% 0" },
+          to: { backgroundPosition: "-200% 0" },
+        },
+        "pulse-ring": {
+          "0%": { transform: "scale(0.7)", opacity: "0.55" },
+          "100%": { transform: "scale(2.1)", opacity: "0" },
+        },
+        // A mail that has just arrived: a wash of the accent that goes away.
+        arrive: {
+          "0%": { backgroundColor: "hsl(var(--primary) / 0.2)" },
+          "100%": { backgroundColor: "transparent" },
+        },
+        "draw-check": {
+          from: { strokeDashoffset: "48" },
+          to: { strokeDashoffset: "0" },
+        },
+        // An icon that takes the place of another one: a small overshoot.
+        pop: {
+          "0%": { transform: "scale(0.4)", opacity: "0" },
+          "60%": { transform: "scale(1.15)", opacity: "1" },
+          "100%": { transform: "scale(1)", opacity: "1" },
+        },
+      },
+      animation: {
+        // "backwards", never "forwards": an entrance that keeps its last frame
+        // keeps a transform on the element (even an identity one), and a
+        // transformed ancestor is where its position:fixed descendants are
+        // placed - a tab bar meant for the bottom of the screen would end up
+        // at the bottom of the page. The last frame is the element's own
+        // state anyway, so nothing changes when it is let go.
+        "fade-in": "fade-in 240ms var(--ease-out) backwards",
+        "fade-up": "fade-up 360ms var(--ease-out) backwards",
+        "fade-down": "fade-down 150ms var(--ease-in) backwards",
+        "scale-in": "scale-in 200ms var(--ease-out) backwards",
+        "spin-once": "spin-once 500ms var(--ease-out)",
+        shimmer: "shimmer 1.6s linear infinite",
+        "pulse-ring": "pulse-ring 2.4s var(--ease-out) infinite",
+        // The page itself only fades (it wraps everything, fixed bars
+        // included); what it holds rises in, each a little later.
+        page: "fade-in 240ms var(--ease-out)",
+        arrive: "arrive 2.5s var(--ease-out) backwards",
+        "draw-check": "draw-check 600ms 120ms var(--ease-out) backwards",
+        pop: "pop 280ms var(--ease-out) backwards",
       },
     },
   },
-  plugins: [],
+  plugins: [animate],
 };
 export default config;

@@ -34,7 +34,7 @@ export interface SanitizedMail {
 // remote images it had to leave out.
 export function sanitizeEmailHtml(
   html: string,
-  options: { remoteImages?: boolean; blockedImageNote?: string } = {},
+  options: { remoteImages?: boolean; blockedImageNote?: string; dark?: boolean } = {},
 ): SanitizedMail {
   const empty: SanitizedMail = { html: "", blockedImages: 0 }
   if (!html) return empty
@@ -62,7 +62,7 @@ export function sanitizeEmailHtml(
 
     const blockedImages = options.remoteImages
       ? 0
-      : blockRemoteImages(clean, options.blockedImageNote ?? "")
+      : blockRemoteImages(clean, options.blockedImageNote ?? "", Boolean(options.dark))
     return { html: clean.innerHTML, blockedImages }
   } catch (e) {
     console.warn("Failed to sanitize email HTML", e)
@@ -79,16 +79,19 @@ export function sanitizeHtml(html: string): string {
 // A remote image is a call home: it hands the sender the reader's address
 // and the moment the mail was opened. Unless the site allows them, every
 // image from another server is taken out and replaced by a notice.
-function blockRemoteImages(root: Element, note: string): number {
+function blockRemoteImages(root: Element, note: string, dark = false): number {
   const doc = root.ownerDocument
   let blocked = 0
+  // The notice sits in its own document (the frame), where the tokens of the
+  // page do not reach: its colours are written out, for each theme.
+  const colours = dark
+    ? "border:1px dashed #4b5563;color:#9ca3af;background:#111827"
+    : "border:1px dashed #9ca3af;color:#6b7280;background:#f9fafb"
   for (const image of Array.from(root.querySelectorAll("img"))) {
     if (!isRemoteImage(image.getAttribute("src"), image.getAttribute("srcset"))) continue
     const box = doc.createElement("span")
     box.setAttribute("data-blocked-image", "1")
-    box.style.cssText =
-      "display:inline-block;padding:14px 18px;margin:8px 0;border:1px dashed #9ca3af;" +
-      "border-radius:4px;color:#6b7280;font:13px/1.4 sans-serif;background:#f9fafb"
+    box.style.cssText = `display:inline-block;padding:14px 18px;margin:8px 0;border-radius:4px;font:13px/1.4 sans-serif;${colours}`
     box.textContent = note
     const alt = image.getAttribute("alt")
     if (alt) box.setAttribute("title", alt)

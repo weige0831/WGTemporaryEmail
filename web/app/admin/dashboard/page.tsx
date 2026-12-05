@@ -194,8 +194,8 @@ export default function AdminDashboard() {
         </div>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
           </span>
           {t("admin.liveRefresh")}
         </div>
@@ -299,7 +299,7 @@ export default function AdminDashboard() {
               from={data?.from ?? ""}
               to={data?.to ?? ""}
               barA={{ label: t("admin.trendReceived"), className: "bg-primary", value: (p) => p.emails_received }}
-              barB={{ label: t("admin.tipPermanentLabel"), className: "bg-emerald-500/60", value: (p) => p.permanent_emails_received }}
+              barB={{ label: t("admin.tipPermanentLabel"), className: "bg-success/60", value: (p) => p.permanent_emails_received }}
               t={t}
             />
             <ActivityChartCard
@@ -309,7 +309,7 @@ export default function AdminDashboard() {
               from={data?.from ?? ""}
               to={data?.to ?? ""}
               barA={{ label: t("admin.legendTemp"), className: "bg-muted-foreground/50", value: (p) => p.addresses_created }}
-              barB={{ label: t("admin.legendPermanentCreated"), className: "bg-emerald-500/60", value: (p) => p.permanent_created }}
+              barB={{ label: t("admin.legendPermanentCreated"), className: "bg-success/60", value: (p) => p.permanent_created }}
               t={t}
             />
           </div>
@@ -728,7 +728,7 @@ function UsageBar({
   percent: number
 }) {
   const safe = Math.max(0, Math.min(100, Number.isFinite(percent) ? percent : 0))
-  const tone = safe >= 90 ? "bg-destructive" : safe >= 75 ? "bg-amber-500" : "bg-primary"
+  const tone = safe >= 90 ? "bg-destructive" : safe >= 75 ? "bg-warning" : "bg-primary"
   return (
     <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-sm">

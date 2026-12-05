@@ -116,6 +116,37 @@ jobs:
           fi
           go vet ./...
 
+  build-web:
+    name: Type-check and build web
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The version the image builds with (web/Dockerfile).
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # From the lock file alone: a lock file out of step with package.json
+      # fails here and not on the server.
+      - name: Install dependencies
+        working-directory: ./web
+        run: npm ci
+
+      - name: Type-check
+        working-directory: ./web
+        run: npx tsc --noEmit
+
+      - name: Build
+        working-directory: ./web
+        run: npm run build
+
   docker-build:
     name: Test Docker Build
     runs-on: ubuntu-latest

@@ -10,6 +10,38 @@ export const en = {
     tempMailbox: "Temp mailbox",
     shortMailbox: "Short-domain mailbox",
   },
+  // Words that are the same on every page: buttons, menus, the browser tab.
+  common: {
+    close: "Close",
+    cancel: "Cancel",
+    delete: "Delete",
+    refresh: "Refresh",
+    retry: "Retry",
+    back: "Back",
+    copied: "Copied",
+    more: "More",
+    siteLinks: "More pages",
+    footerLinks: "Page links",
+    mainNav: "Main navigation",
+    appearance: "Appearance",
+    language: "Language",
+    toLight: "Switch to the light theme",
+    toDark: "Switch to the dark theme",
+    reload: "Reload",
+  },
+  // The mailbox itself: its address, its list and the reading of a mail.
+  ui: {
+    clickToCopy: "Click to copy",
+    autoRefresh: "Automatic refresh",
+    live: "Live",
+    paused: "Paused",
+    newMailArrived: "{n} new email(s)",
+    viewMail: "View",
+    noMatches: "No email matches the search",
+    viewMode: "View mode",
+    downloadRaw: "Download the original",
+    emailContent: "Email content",
+  },
   home: {
     yourTempEmail: "Your Temporary Email",
     readyDesc: "Your temporary email is ready. It will be automatically deleted in {time}.",
@@ -46,6 +78,8 @@ export const en = {
     dialogTitle: "Generate New Email",
     dialogDesc:
       "Create a new temporary email address. Leave the username blank for a random address.",
+    usernameLabel: "Username",
+    domainLabel: "Domain",
     customNamePlaceholder: "custom-name (optional)",
     dialogHint:
       "Leave blank for a random email address, or enter a custom username (3-64 chars, alphanumeric + . _ -)",
@@ -958,6 +992,16 @@ export const en = {
     remoteBlocked: "Images from other servers are not shown: loading them would tell the sender that this mail was opened.",
     showImages: "Show images",
     imageBlocked: "Image not loaded",
+  },
+  // A route that does not exist, and a page that failed while rendering.
+  notFound: {
+    title: "Page not found",
+    desc: "The page you are looking for does not exist or has moved.",
+    back: "Back to the inbox",
+  },
+  error: {
+    title: "Something went wrong",
+    desc: "This page ran into an error. Trying again usually fixes it.",
   },
 }
 

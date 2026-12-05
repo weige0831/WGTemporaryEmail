@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { CheckCircle2, Copy, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react"
+import { CircleCheck, Copy, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
@@ -152,8 +152,9 @@ export default function AdminTokens() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div>
-            <label className="text-sm font-medium">{t("admin.tokenNameLabel")}</label>
+            <label htmlFor="tokens-field-1" className="text-sm font-medium">{t("admin.tokenNameLabel")}</label>
             <Input
+              id="tokens-field-1"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("admin.tokenNamePlaceholder")}
@@ -165,8 +166,8 @@ export default function AdminTokens() {
           </div>
 
           <div>
-            <label className="text-sm font-medium">{t("admin.tokenScopesLabel")}</label>
-            <div className="mt-1 space-y-2">
+            <p id="token-scopes-label" className="text-sm font-medium">{t("admin.tokenScopesLabel")}</p>
+            <div className="mt-1 space-y-2" role="group" aria-labelledby="token-scopes-label">
               <label className="flex items-start gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -218,9 +219,9 @@ export default function AdminTokens() {
           </Button>
 
           {newToken && (
-            <div className="rounded-md border border-green-600/30 bg-green-600/5 p-3 space-y-2">
-              <p className="text-sm font-medium flex items-center gap-2 text-green-700 dark:text-green-400">
-                <CheckCircle2 className="h-4 w-4" />
+            <div className="rounded-md border border-success/30 bg-success/5 p-3 space-y-2">
+              <p className="text-sm font-medium flex items-center gap-2 text-success">
+                <CircleCheck className="h-4 w-4" />
                 {t("admin.tokenCreatedTitle")}
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -230,7 +231,7 @@ export default function AdminTokens() {
                   {copied ? t("admin.copied") : t("admin.copyToken")}
                 </Button>
               </div>
-              <p className="text-xs text-amber-600 dark:text-amber-400">{t("admin.tokenCreatedWarning")}</p>
+              <p className="text-xs text-warning">{t("admin.tokenCreatedWarning")}</p>
             </div>
           )}
           <p className="text-xs text-muted-foreground">{t("admin.tokenUsageHint")}</p>
@@ -247,7 +248,9 @@ export default function AdminTokens() {
               <KeyRound className="h-4 w-4" />
               {t("admin.tokenListTitle", { n: tokens.length })}
             </CardTitle>
-            <Button onClick={fetchTokens} variant="ghost" size="icon">
+            <Button onClick={fetchTokens} variant="ghost" size="icon"
+              aria-label={t("admin.refresh")}
+              title={t("admin.refresh")}>
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
