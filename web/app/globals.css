@@ -168,6 +168,24 @@
     text-rendering: optimizeLegibility;
   }
 
+  /* How the lines of a text are broken. A title of two lines is broken in
+     balance ("Your verification code / is 824193", not "…code is / 824193"),
+     and the last line of a paragraph is not left with a word or two alone
+     under a full one ("…（含短期域名邮 / 箱）。", under a title of the
+     dashboard). A browser that does not know how breaks the lines as it
+     always did; a line cut short with an ellipsis is not touched. */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  dd,
+  blockquote {
+    text-wrap: pretty;
+  }
+
   /* A focus that is always visible, whatever the control. */
   :focus-visible {
     outline: 2px solid hsl(var(--ring));

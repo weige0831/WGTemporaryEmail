@@ -264,8 +264,10 @@ export default function Home() {
           onAutoRefreshChange={inbox.setAutoRefresh}
           polling={inbox.polling}
         >
-          <CopyButton value={address.email} label={t("home.copy")} />
+          <CopyButton value={address.email} label={t("home.copy")} size="sm" className="rounded-full" />
           <Button
+            size="sm"
+            className="rounded-full"
             onClick={() => setShowNewEmailDialog(true)}
             onPointerEnter={NewAddressDialog.preload}
             onFocus={NewAddressDialog.preload}

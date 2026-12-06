@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   FileText,
   Image as ImageIcon,
-  Mail,
   Paperclip,
   Trash2,
 } from "lucide-react"
@@ -22,9 +21,10 @@ import { buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { EmailHtmlFrame } from "@/components/email-html"
+import { EmptyState } from "@/components/inbox/empty-state"
 import type { AttachmentInfo, EmailDetail, InboxApi } from "@/lib/api"
 import { senderOf } from "@/lib/format"
-import { KIND_TILE, TONES } from "@/components/tones"
+import { TONES } from "@/components/tones"
 import { currentLang, useI18n } from "@/lib/i18n"
 import { cn, formatBytes } from "@/lib/utils"
 
@@ -84,11 +84,19 @@ function SenderHead({ email }: { email: EmailDetail }) {
   const sender = useMemo(() => senderOf(email.from_address), [email.from_address])
   return (
     <div className="flex min-w-0 flex-1 items-start gap-3">
-      <Avatar className={cn("mt-0.5 h-10 w-10", sender.tone)}>
+      {/* The picture and the subject are on one line (the picture's middle
+          on the middle of the line of the subject), and that line is the
+          first line of the pane: 36px from the top of the head to its
+          middle, the line of the title of the list beside it, of the refresh
+          button there, of the way back on a phone and of the controls at the
+          end of this row (36px high, all of them). The subject's line is
+          24.75px high on a phone and 27.5 from sm on: what is left of the 36
+          is above it. */}
+      <Avatar className={cn("-mt-0.5 h-10 w-10", sender.tone)}>
         <AvatarFallback>{sender.initials}</AvatarFallback>
       </Avatar>
       <div className="min-w-0">
-        <h2 className="line-clamp-2 text-lg font-semibold leading-snug tracking-tight sm:text-xl">
+        <h2 className="line-clamp-2 pt-1.5 text-lg font-semibold leading-snug tracking-tight sm:pt-1 sm:text-xl">
           {email.subject || t("home.noSubject")}
         </h2>
         {/* One line, cut at its end. In a language that reads from the right
@@ -120,16 +128,30 @@ function SenderHead({ email }: { email: EmailDetail }) {
 }
 
 function ReaderSkeleton() {
+  // The shape of a mail where it is shown, at the top of the pane: its head
+  // (the picture, the subject, two short lines) and the beginning of its
+  // body - so that nothing moves when the mail is there. (It stood in the
+  // middle of the pane, and the mail then came at the top.)
   return (
-    <div aria-busy className="w-full max-w-md animate-fade-in space-y-3">
-      <div className="flex items-center gap-3">
-        <Skeleton className="h-10 w-10 rounded-lg" />
-        <div className="flex-1 space-y-2">
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-3 w-1/3" />
+    <div aria-busy className="w-full animate-fade-in p-3 sm:p-5">
+      <div className="flex items-start gap-3">
+        <Skeleton className="-mt-0.5 h-10 w-10 rounded-lg" />
+        <div className="flex-1">
+          {/* The line of the subject, as high as it is in the head (SenderHead). */}
+          <div className="pt-1.5 sm:pt-1">
+            <div className="flex h-[24.75px] items-center sm:h-[27.5px]">
+              <Skeleton className="h-3.5 w-2/3 max-w-sm" />
+            </div>
+          </div>
+          <div className="mt-0.5 flex h-5 items-center">
+            <Skeleton className="h-3 w-2/5" />
+          </div>
+          <div className="mt-0.5 flex h-4 items-center">
+            <Skeleton className="h-3 w-1/3" />
+          </div>
         </div>
       </div>
-      <Skeleton className="h-40 w-full" />
+      <Skeleton className="mt-5 h-40 w-full rounded-lg" />
     </div>
   )
 }
@@ -149,10 +171,18 @@ export function EmailReader({
   onDelete,
   onDeleteIntent,
   onBack,
+  listEmpty,
+  listLoading,
 }: {
   email: EmailDetail | null
   token: string | null
   mailApi: InboxApi
+  // There is no mail in the list at all: the pane does not ask for one to
+  // be chosen then; it says what will come there.
+  listEmpty: boolean
+  // The list is on its way for the first time: nothing is said until it is
+  // there (it asked for a mail to be chosen, of a list that had none yet).
+  listLoading: boolean
   // The mail of the row that was clicked is on its way.
   opening: boolean
   viewMode: "plain" | "html"
@@ -189,7 +219,7 @@ export function EmailReader({
   return (
     <div
       ref={pane}
-      className="flex h-full min-h-0 flex-col"
+      className="relative flex h-full min-h-0 flex-col"
       // Escape goes back to the list, as the arrow does.
       onKeyDown={(event) => {
         if (event.key === "Escape" && email && !event.defaultPrevented) onBack()
@@ -198,14 +228,23 @@ export function EmailReader({
       {email ? (
         // key: another mail is another element, which rises into place
         <div key={email.id} className="flex h-full min-h-0 flex-col animate-fade-up [animation-duration:240ms]">
-          <header className="shrink-0 border-b border-border/60 p-3 sm:p-5">
+          {/* At least as high as the head of the list beside it (email-list.tsx:
+              20 + 36 + 10 + 36 + 20, and its line), so that the line under
+              the two is one line across the divider between them - where the
+              subject is of one line and the address fits on one, as most
+              are. A longer subject makes the head higher and its line lower.
+              From lg on, where the two are side by side. */}
+          <header className="flex shrink-0 flex-col border-b border-border/60 p-3 sm:p-5 lg:min-h-[123px]">
             <div className={`${COLUMN} flex flex-wrap items-start gap-3`}>
               <IconButton label={t("common.back")} onClick={onBack} className="-ms-2 lg:hidden">
                 <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
               </IconButton>
               <SenderHead email={email} />
               {/* A whole row on a phone (w-full makes it wrap), so that the
-                  sender and the subject keep the width of the screen. */}
+                  sender and the subject keep the width of the screen. From sm
+                  on it stands on the line of the subject: every control in
+                  it is 36px high, as the row it shares is from its top to
+                  its middle. */}
               <div className="ms-auto flex w-full shrink-0 items-center justify-end gap-1 sm:w-auto">
                 {email.body_html && email.body_plain && (
                   <ToggleGroup
@@ -229,7 +268,7 @@ export function EmailReader({
                     aria-label={t("ui.downloadRaw")}
                     data-tip={t("ui.downloadRaw")}
                     data-tip-side="bottom"
-                    className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "tip text-muted-foreground hover:text-foreground")}
+                    className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "tip text-muted-foreground hover:text-foreground")}
                   >
                     <Download className="h-4 w-4" aria-hidden />
                   </a>
@@ -315,22 +354,20 @@ export function EmailReader({
             )}
           </div>
         </div>
-      ) : (
-        <div
-          key="empty"
-          className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center animate-fade-up [animation-duration:200ms]"
-        >
-          {opening ? (
-            <ReaderSkeleton />
-          ) : (
-            <>
-              <div className={cn("grid h-16 w-16 animate-scale-in place-items-center rounded-2xl", KIND_TILE)}>
-                <Mail className="h-8 w-8" aria-hidden />
-              </div>
-              <p className="max-w-xs text-sm text-muted-foreground">{t("home.viewContents")}</p>
-            </>
-          )}
+      ) : opening ? (
+        <div key="opening" className="flex min-h-0 flex-1 flex-col animate-fade-in">
+          <ReaderSkeleton />
         </div>
+      ) : listLoading ? null : (
+        // Nothing is opened. The tile stands on the middle line of the pane:
+        // the line the empty list's tile stands on, when the two are seen
+        // together.
+        <EmptyState
+          key="empty"
+          className="animate-fade-up [animation-duration:200ms]"
+          title={listEmpty ? t("home.emptyPaneTitle") : t("home.viewContents")}
+          hint={listEmpty ? t("home.emptyPaneHint") : undefined}
+        />
       )}
     </div>
   )

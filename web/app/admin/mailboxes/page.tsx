@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { Inbox, RefreshCw, Trash2, UserPlus, Eraser, Clock, Users, Mail, Database } from "lucide-react"
+import { RefreshCw, Trash2, UserPlus, Eraser, Clock, Users, Mail, Database } from "lucide-react"
 import { CopyButton } from "@/components/ui/copy-button"
 import { Alert } from "@/components/ui/alert"
 import { FormField } from "@/components/ui/field"
@@ -197,12 +197,7 @@ export default function AdminMailboxes() {
   return (
     <div className="space-y-5">
       <PageHeader
-        title={
-          <span className="flex items-center gap-2">
-            <Inbox className="h-5 w-5 text-primary" aria-hidden />
-            {t("admin.mbTitle")}
-          </span>
-        }
+        title={t("admin.mbTitle")}
         description={t("admin.mbDesc")}
         actions={
           <IconButton
@@ -260,7 +255,9 @@ export default function AdminMailboxes() {
           icon={<Clock className="h-4 w-4" aria-hidden />}
           tone={toneOf(5)}
           footer={
-            <Button size="sm" variant="outline" onClick={handleRunRetention}>
+            // Of more than one line where the card is narrow (on a phone,
+            // in German): of one line it stood 70px out of the card.
+            <Button size="sm" variant="outline" className="h-auto min-h-9 whitespace-normal py-1" onClick={handleRunRetention}>
               <Eraser className="me-1 h-3.5 w-3.5" aria-hidden />
               {t("admin.mbRunRetention")}
             </Button>

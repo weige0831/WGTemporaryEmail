@@ -4,6 +4,126 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.1] - 2026-12-06
+
+What stands beside what is on one line. An empty inbox showed its two empty
+states at two heights and in two sizes; the search for everything of that
+kind found the first lines of the two panes on four different ones, the time
+of a mail at another place in the rows that were read than in those that
+were not, the controls of the address in two heights and two shapes, the
+mailboxes of the header anywhere but over the middle, and in the admin panel
+a page title a little above its actions and the numbers of a row of cards
+each on a line of their own. Each was measured in a headless browser before
+it was changed - the header at seven widths in each of the sixteen
+languages, every tile and every icon that stands beside a text, on every
+page - and is measured the same way after.
+
+### Fixed
+
+- **The two empty states of an empty inbox were not on one line.** The list
+  says "No emails yet" and the reading pane shows a tile of its own: the
+  list's tile was 72 pixels and stood 168 above the pane's, which was 64 -
+  each in the middle of its own half, the list's under its heading and its
+  search field. Both are the same tile of 64 pixels, on the middle line of
+  the window, with the same two lines of text under it. With a list that is
+  empty the pane says what will come there ("Emails you receive will show up
+  here") instead of asking for a mail to be chosen; on a phone, where the
+  list is only as tall as what is in it, the list keeps a height for it.
+- **The first line of the two panes was four.** The title of the list and its
+  refresh button, the subject of the open mail, the picture of its sender and
+  the controls at the end of the row (HTML / plain text, download, delete)
+  were each on the middle of a line of their own: the subject 4 pixels above
+  the title, the picture 4 below it, the controls 2 below it; on a phone the
+  subject, the way back and the picture at 26, 30 and 34. They are one line,
+  36 pixels from the top of each pane to its middle. The search field of the
+  list and the download link of the pane are 36 pixels high like every other
+  control in the window (they were 40).
+- **The line under the head of the list and the line under the head of the
+  mail**, across the divider between the two panes, were 18 pixels apart. The
+  head of a mail is at least as tall as the head of the list, so that the two
+  are one line where the subject is of one line, as most are; a longer
+  subject makes the head higher, and its line says so.
+- **The time of a mail in the list** ended 20 pixels further from the edge in
+  a row that was read than in one that was not (the dot of an unread mail
+  took its place only where there was one), stood 2 pixels lower in a row
+  with an attachment, and the dot stood 3 pixels under the digits beside it.
+  Every row has the place of the dot, the paperclip is part of the line of
+  the time, and the dot is on the digits.
+- **The controls of the address were of two heights and two shapes** (36 and
+  40 pixels; corners of 8 beside two chips that are round). All are 36
+  pixels and round.
+- **The three mailboxes in the header stood wherever the room between the
+  name of the site and the rest left them**: at a width of 1440, 114 pixels
+  to the left of the middle of the window in Chinese and 96 in English, and
+  140 to the right in Arabic, which mirrors the header. The header is three
+  columns, the two at the sides of the same width: the mailboxes stand on
+  the middle line of the window in all sixteen languages, and the name of
+  the site is not cut short to make room. The three other pages come in
+  where there is the room for them: from 1280 in the languages whose words
+  are short, from 1440 in German, Spanish, French, Japanese, Portuguese,
+  Turkish and Vietnamese, from 1536 in Russian, whose name of the language
+  comes at 1920.
+- **The picker of the short mailbox page** ("the domain of the new
+  mailbox"): its name stood above it and the picker was 320 pixels wide at
+  the left of a row with the rest empty. The name stands beside the picker,
+  on its line (above it on a phone), and the picker is 36 pixels high like
+  the controls above it.
+- **The dialog of a new address was narrower than every other dialog** (448
+  pixels against 512): the name of the domain was cut short in its picker
+  ("tempmail.exam…"), and the line under the field ended with its last
+  characters alone. It is as wide as the others, and the picker takes what
+  the name of the domain needs - up to three fifths of the field, where it
+  was two: on the permanent mailbox page's card the name was cut short too.
+- **The box that shows the token of a permanent mailbox** was 34 pixels high
+  beside a button of 36.
+- **A tile beside a title was not on the line of the title**: the twelve
+  features of the About page (the tile's middle 6 pixels under the line's),
+  the six steps of the setup wizard (8), the three points under the title of
+  the short and of the permanent mailbox page (a pixel and a half).
+- **A subject of two lines was broken as it came** ("Your verification code
+  is / 824193"), and a paragraph could end with a character and its bracket
+  alone under a full line ("…（含短期域名邮 / 箱）。", under a title of the
+  dashboard). Titles of two lines are broken in balance, and the last line of
+  a paragraph is not left short - where the browser knows how; the others
+  break the lines as they always did.
+- **What is shown while the mail is on its way.** The rows that stand for
+  the list while it loads were of another shape than the rows (65 pixels
+  against 67, without a time or the place of the dot), and what stands for a
+  mail that is being opened stood in the middle of the pane while the mail
+  comes at the top. Both have the shape and the place of what they stand
+  for, so that nothing moves when it is there. And while the list is loading
+  for the first time the pane asks for no mail to be chosen (it asked, of a
+  list that had none yet).
+
+### Admin panel
+
+- **The title of a page and what can be done from it.** The actions stood at
+  the top of the title's box, their middle 2 pixels under the line of the
+  title (4 on a phone). They are centred on that line; on a phone they stand
+  under what the page is about.
+- **The cards with a number.** The label of a card and the tile of its icon
+  are centred on each other (the tile's middle was 8 pixels under the line
+  of the label), and in a row of cards the labels begin on one line and the
+  numbers stand on one line: a label that wraps to two lines makes the row
+  of the labels higher for every card beside it. (Before, its number stood
+  36 pixels lower than its neighbours - on a phone, where two cards share
+  the width, and at 1024 in German, French and Russian.)
+- **Two pages had an icon in the title of the page** (the rate limits and
+  the permanent addresses) where the other eight have the title alone, and
+  **the refresh button of the rate limits** was an outlined button where the
+  other pages have the plain icon button.
+- **"Run cleanup now" under the retention of a permanent mailbox** was of
+  one line, and on a phone in German it stood 70 pixels out of its card. Its
+  label wraps.
+
+### Unchanged
+
+- Nothing of the API changes but its version; the mail sandbox, the DOMPurify
+  configuration, the rule that leaves out files from other servers, the CSP,
+  the nginx configuration and the access-log redaction are as they were.
+- No text was added in the sixteen languages but the two lines of the empty
+  reading pane; both were translated by a machine and are worth a look.
+
 ## [1.8.0] - 2026-12-06
 
 The admin panel is built as a panel: a navigation in four groups that folds

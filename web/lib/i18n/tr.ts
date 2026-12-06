@@ -58,6 +58,8 @@ export const tr: Partial<Dict> = {
     unreadCount: "Okunmamış: {n}",
     loadMore: "Daha eski e-postaları yükle",
     loadMoreFailed: "Daha eski e-postalar yüklenemedi.",
+    emptyPaneTitle: "Aldığınız e-postalar burada görünecek",
+    emptyPaneHint: "Yukarıdaki adresi kopyalayıp gönderene verin",
   },
   about: {
     aboutTitle: "WGTemporaryEmail Hakkında",

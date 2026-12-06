@@ -53,7 +53,7 @@ export function InboxWindow({
       aria-label={label}
       className="animate-fade-up [animation-delay:80ms] overflow-hidden rounded-xl border bg-card shadow-card lg:grid lg:min-h-[30rem] lg:flex-1 lg:grid-cols-[minmax(19rem,22rem)_minmax(0,1fr)] min-[1536px]:grid-cols-[minmax(20rem,25rem)_minmax(0,1fr)] min-[1920px]:grid-cols-[minmax(22rem,27rem)_minmax(0,1fr)] min-[2560px]:grid-cols-[minmax(24rem,30rem)_minmax(0,1fr)]"
     >
-      <div className="flex min-h-0 flex-col border-b lg:border-b-0 lg:border-e lg:bg-muted/60 lg:[contain:size]">
+      <div className="flex min-h-0 flex-col border-b lg:relative lg:border-b-0 lg:border-e lg:bg-muted/60 lg:[contain:size]">
         {/* The list fills this box and scrolls inside it: on a phone the box
             is at most 62vh high (the page goes on below it), on a desktop it
             is the side of the window. A column of its own, so that the list

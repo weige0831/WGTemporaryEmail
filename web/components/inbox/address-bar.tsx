@@ -168,7 +168,10 @@ export function AddressBar({
       </div>
 
       {footer && (
-        <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/60 pt-4">{footer}</div>
+        // What stands here is on a line together (the name of a picker and
+        // the picker), or takes the row (a notice); what wraps goes a
+        // little apart.
+        <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-border/60 pt-4">{footer}</div>
       )}
     </section>
   )

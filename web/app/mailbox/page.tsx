@@ -30,7 +30,7 @@ function Point({ icon: Icon, tone, children }: { icon: typeof InboxIcon; tone: n
       <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
         <Icon className="h-4 w-4" aria-hidden />
       </span>
-      <span className="pt-1 leading-relaxed text-muted-foreground">{children}</span>
+      <span className="pt-[5px] leading-relaxed text-muted-foreground">{children}</span>
     </li>
   )
 }
@@ -220,7 +220,10 @@ export default function MailboxPage() {
               created ? (
                 <Alert variant="warning" title={t("mailbox.createdNote")} className="w-full">
                   <div className="flex flex-wrap items-center gap-2">
-                    <code className="min-w-0 flex-1 break-all rounded-md border bg-background px-3 py-2 font-mono text-xs">
+                    {/* As high as the button beside it (36px): the box was
+                        34, and the two stood 1px apart at the top and at the
+                        bottom. The same where the token is shown below. */}
+                    <code className="flex min-h-9 min-w-0 flex-1 items-center break-all rounded-md border bg-background px-3 py-1.5 font-mono text-xs">
                       {created.token}
                     </code>
                     <CopyButton variant="outline" size="sm" label={t("mailbox.copyToken")} value={created.token} />
@@ -228,7 +231,7 @@ export default function MailboxPage() {
                 </Alert>
               ) : showToken ? (
                 <div className="flex w-full flex-wrap items-center gap-2">
-                  <code className="min-w-0 flex-1 break-all rounded-md border bg-background px-3 py-2 font-mono text-xs">
+                  <code className="flex min-h-9 min-w-0 flex-1 items-center break-all rounded-md border bg-background px-3 py-1.5 font-mono text-xs">
                     {token}
                   </code>
                   <CopyButton variant="outline" size="sm" label={t("mailbox.copyToken")} value={token} />
@@ -236,17 +239,18 @@ export default function MailboxPage() {
               ) : undefined
             }
           >
-            <Button variant="outline" onClick={() => setShowToken((v) => !v)}>
+            <Button variant="outline" size="sm" className="rounded-full" onClick={() => setShowToken((v) => !v)}>
               <KeyRound className="h-4 w-4" aria-hidden />
               {showToken ? t("mailbox.hideToken") : t("mailbox.showToken")}
             </Button>
-            <CopyButton value={email} label={t("home.copy")} />
+            <CopyButton value={email} label={t("home.copy")} size="sm" className="rounded-full" />
             <Button
               variant="ghost"
+              size="sm"
               onClick={() => setLeaving(true)}
               onPointerEnter={ConfirmDialog.preload}
               onFocus={ConfirmDialog.preload}
-              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+              className="rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
               <LogOut className="h-4 w-4" aria-hidden />
               {t("mailbox.logout")}

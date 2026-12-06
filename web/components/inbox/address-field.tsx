@@ -81,9 +81,14 @@ export function AddressField({
           options={domains.map((name) => ({ value: name, label: name }))}
           itemClassName="font-mono text-xs"
           disabled={disabled}
-          // At most two fifths of the field, whatever its width: of 280 px
-          // it could take 224 (max-w-56), leaving the name some 48.
-          className="w-auto min-w-28 max-w-[40%] gap-1 rounded-none border-0 bg-transparent px-2 font-mono text-sm shadow-none focus:ring-0 data-[placeholder]:text-muted-foreground [&>span]:truncate"
+          // As wide as the name of the domain, and at most three fifths of
+          // the field, whatever its width: at two fifths a name of nineteen
+          // letters ("tempmail.example.com") was cut short on the card of the
+          // permanent mailbox page and in the dialog of a new address. The
+          // name in front of the @ is what is typed, and is the shorter. On
+          // a phone, where three fifths of the field is 186px, the name is
+          // in the size of the list it opens.
+          className="w-auto min-w-28 max-w-[60%] gap-1 rounded-none border-0 bg-transparent px-2 font-mono text-xs shadow-none focus:ring-0 data-[placeholder]:text-muted-foreground sm:text-sm [&>span]:truncate"
         />
       )}
     </div>

@@ -58,6 +58,8 @@ export const zhTW: Partial<Dict> = {
     unreadCount: "未讀 {n} 封",
     loadMore: "載入更早的郵件",
     loadMoreFailed: "更早的郵件沒有載入出來。",
+    emptyPaneTitle: "收到的郵件會顯示在這裡",
+    emptyPaneHint: "把上面的位址複製給發送方即可",
   },
   about: {
     aboutTitle: "關於 WGTemporaryEmail",

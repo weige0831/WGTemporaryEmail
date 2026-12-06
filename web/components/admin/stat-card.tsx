@@ -66,16 +66,25 @@ export function StatCard({
   const number = typeof value === "number" ? value : null
   const rolled = useCountUp(number ?? 0)
   return (
-    <Card className={cn("animate-fade-up p-4 sm:p-5", className)}>
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-sm text-muted-foreground">{label}</p>
+    // The card is three rows of the grid it stands in (a subgrid): a label
+    // that wraps to two lines makes the row of the labels higher for every
+    // card beside it, so that the numbers stand on one line. (Each card on
+    // its own, the number under a label of two lines stood 36px lower than
+    // its neighbours: on a phone, where two cards share the width, and in
+    // the languages whose words are long.) Where subgrids are not known,
+    // the three are stacked as they always were.
+    <Card className={cn("animate-fade-up grid row-span-3 grid-rows-subgrid gap-y-0 p-4 sm:p-5", className)}>
+      <div className="flex items-start justify-between gap-3 self-start">
+        {/* As high as the tile beside it, when there is one: centred on each
+            other (top to top, the tile's middle was 8px below the line's). */}
+        <p className={cn("text-sm text-muted-foreground", icon && "leading-9")}>{label}</p>
         {icon && (
           <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-lg", tone ?? "bg-secondary text-muted-foreground")}>
             {icon}
           </span>
         )}
       </div>
-      <div className="mt-2 min-h-8">
+      <div className="mt-2 min-h-8 self-start">
         {value === null ? (
           <Skeleton className="h-8 w-20" />
         ) : number !== null ? (
@@ -88,8 +97,11 @@ export function StatCard({
           <p className="text-base font-medium leading-snug">{value}</p>
         )}
       </div>
-      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
-      {footer && <div className="mt-3">{footer}</div>}
+      {/* The third row, there when it is empty: the card spans three. */}
+      <div className="self-start">
+        {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+        {footer && <div className="mt-3">{footer}</div>}
+      </div>
     </Card>
   )
 }

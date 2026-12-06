@@ -58,6 +58,8 @@ export const id: Partial<Dict> = {
     unreadCount: "Belum dibaca: {n}",
     loadMore: "Muat email yang lebih lama",
     loadMoreFailed: "Email yang lebih lama gagal dimuat.",
+    emptyPaneTitle: "Email yang diterima akan muncul di sini",
+    emptyPaneHint: "Salin alamat di atas dan berikan kepada pengirim",
   },
   about: {
     aboutTitle: "Tentang WGTemporaryEmail",

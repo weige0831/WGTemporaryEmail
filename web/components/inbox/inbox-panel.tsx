@@ -82,6 +82,8 @@ export function InboxPanel({
             onDelete={deletion.ask}
             onDeleteIntent={DeleteDialog.preload}
             onBack={backToList}
+            listEmpty={inbox.emails.length === 0 && !inbox.loading && !pending}
+            listLoading={Boolean(inbox.loading && !pending && inbox.emails.length === 0)}
           />
         }
       />

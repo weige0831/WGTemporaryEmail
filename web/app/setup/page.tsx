@@ -73,7 +73,8 @@ function Step({
           {n}
         </span>
         <div className="min-w-0">
-          <h2 id={`${id}-title`} className="text-lg font-semibold leading-6">
+          {/* As high as the tile of the number beside it: centred on each other. */}
+          <h2 id={`${id}-title`} className="text-lg font-semibold leading-10">
             {title}
           </h2>
           <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{description}</p>

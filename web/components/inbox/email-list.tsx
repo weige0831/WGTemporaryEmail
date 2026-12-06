@@ -1,12 +1,13 @@
 "use client"
 
 import { memo, useEffect, useState, type KeyboardEvent } from "react"
-import { LoaderCircle, Mail, Paperclip, RefreshCw, Search, X } from "lucide-react"
+import { LoaderCircle, Paperclip, RefreshCw, Search, X } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
+import { EmptyState } from "@/components/inbox/empty-state"
 import type { EmailSummary } from "@/lib/api"
 import { senderOf } from "@/lib/format"
 import { KIND_TILE } from "@/components/tones"
@@ -90,7 +91,7 @@ const EmailRow = memo(function EmailRow({
     >
       <div
         className={cn(
-          "relative flex w-full gap-3 px-3 py-3 text-start transition-colors duration-fast sm:px-4",
+          "relative flex w-full gap-3 px-3 py-3 text-start transition-colors duration-fast sm:px-5",
           stagger && "animate-fade-up",
           !selected && email.is_read && "hover:bg-secondary/60",
         )}
@@ -124,8 +125,11 @@ const EmailRow = memo(function EmailRow({
                 </span>
               )}
             </span>
-            <span className="inline-flex shrink-0 items-center gap-1 text-xs tabular-nums text-muted-foreground">
-              {email.has_attachments && <Paperclip className="h-3 w-3" aria-hidden />}
+            {/* A line of text, not a row of boxes: with the clip first in a
+                row of boxes it was the clip's edge the line was set by, and
+                the time stood 2px lower than in the other rows. */}
+            <span className="shrink-0 whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+              {email.has_attachments && <Paperclip className="me-1 inline-block h-3 w-3 align-[-2px]" aria-hidden />}
               {formatRelativeTime(email.received_at)}
             </span>
           </div>
@@ -139,54 +143,48 @@ const EmailRow = memo(function EmailRow({
             {email.subject || t("home.noSubject")}
           </p>
         </div>
-        {!email.is_read && (
-          <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--kind))]">
-            <span className="sr-only">{t("home.newBadge")}</span>
-          </span>
-        )}
+        {/* The dot of an unread mail has its place in every row, on the line
+            of the time: the time ends at one line all down the list (it
+            stood 20px further from the edge in a row that was read). The
+            time is set by its baseline with the name, so its line begins 3px
+            under the row's text: 7px puts the dot's middle on the digits. */}
+        <span className={cn("mt-[7px] h-2 w-2 shrink-0 rounded-full", !email.is_read && "bg-[hsl(var(--kind))]")}>
+          {!email.is_read && <span className="sr-only">{t("home.newBadge")}</span>}
+        </span>
       </div>
     </li>
   )
 })
 
-// The waiting state: nothing has arrived, the list is listening. While
-// automatic refresh is on, rings spread out from the envelope; they stop when
-// it is off (and for a system set to "reduce motion").
-export function EmptyInbox({ autoRefresh, searching }: { autoRefresh: boolean; searching: boolean }) {
-  const { t } = useI18n()
-  return (
-    <div className="flex flex-col items-center px-6 py-12 text-center">
-      <div className="relative mx-auto mb-5 h-24 w-24" aria-hidden>
-        {autoRefresh && (
-          <>
-            <span className="animate-pulse-ring absolute inset-0 rounded-full border border-[hsl(var(--kind)/0.45)]" />
-            <span className="animate-pulse-ring absolute inset-0 rounded-full border border-[hsl(var(--kind)/0.45)] [animation-delay:1.2s]" />
-          </>
-        )}
-        <div className={cn("animate-scale-in absolute inset-3 grid place-items-center rounded-2xl", KIND_TILE)}>
-          <Mail className="h-8 w-8" />
-        </div>
-      </div>
-      <p className="text-sm font-medium">{searching ? t("ui.noMatches") : t("home.noEmailsYet")}</p>
-      {!searching && autoRefresh && (
-        <p className="mt-1.5 text-xs text-muted-foreground">
-          {t("home.autoRefreshingEvery", { sec: AUTO_REFRESH_SECONDS })}
-        </p>
-      )}
-    </div>
-  )
-}
+// The lengths of the name and of the time in the rows that stand for mail
+// while it is on its way: not all the same, as the names of the senders are
+// not.
+const SKELETON_ROWS = [
+  ["w-2/5", "w-12"],
+  ["w-1/3", "w-8"],
+  ["w-1/2", "w-12"],
+  ["w-2/5", "w-8"],
+]
 
 function ListSkeleton() {
+  // The shape of a row of the list - as high, the picture at its left, the
+  // name and the time on the first line, the subject on the second, the
+  // place of the dot at the end - so that nothing moves when the mails come.
   return (
     <div aria-hidden className="divide-y divide-border/60">
-      {[0, 1, 2, 3].map((row) => (
-        <div key={row} className="flex gap-3 px-3 py-3.5 sm:px-4">
-          <Skeleton className="h-9 w-9 rounded-lg" />
-          <div className="flex-1 space-y-2 pt-1">
-            <Skeleton className="h-3 w-1/3" />
-            <Skeleton className="h-3 w-3/4" />
+      {SKELETON_ROWS.map(([name, time], row) => (
+        <div key={row} className="flex gap-3 px-3 py-3 sm:px-5">
+          <Skeleton className="mt-0.5 h-9 w-9 rounded-lg" />
+          <div className="flex-1">
+            <div className="flex h-5 items-center justify-between">
+              <Skeleton className={cn("h-3", name)} />
+              <Skeleton className={cn("h-3", time)} />
+            </div>
+            <div className="mt-0.5 flex h-5 items-center">
+              <Skeleton className="h-3 w-4/5" />
+            </div>
           </div>
+          <span className="mt-[7px] h-2 w-2 shrink-0" />
         </div>
       ))}
     </div>
@@ -308,7 +306,7 @@ export function EmailList({
     // be as long as the mails are, and those past the edge of the box could
     // not be reached.
     <div className="flex min-h-0 flex-1 flex-col">
-      <header className="flex shrink-0 flex-col gap-2.5 border-b border-border/60 p-3 sm:p-4">
+      <header className="flex shrink-0 flex-col gap-2.5 border-b border-border/60 p-3 sm:p-5">
         <div className="flex items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             {title}
@@ -350,7 +348,7 @@ export function EmailList({
             }}
             placeholder={t("home.searchEmails")}
             aria-label={t("home.searchEmails")}
-            className="bg-background pe-9 ps-9"
+            className="h-9 bg-background pe-9 ps-9"
           />
           {text && (
             <button
@@ -369,7 +367,17 @@ export function EmailList({
         </div>
       </header>
 
-      <ul role="listbox" aria-label={title} className="min-h-0 flex-1 overflow-y-auto">
+      {/* On a phone the list is as tall as what is in it, and the empty state
+          is not in the way of anything (it is placed, not laid out): the box
+          keeps a height for it then. From lg on the list fills its side. */}
+      <ul
+        role="listbox"
+        aria-label={title}
+        className={cn(
+          "relative min-h-0 flex-1 overflow-y-auto lg:static",
+          !loading && !loadFailed && rows.length === 0 && "min-h-[15rem]",
+        )}
+      >
         {loadFailed && (
           <li
             role="alert"
@@ -389,8 +397,15 @@ export function EmailList({
           <ListSkeleton />
         ) : rows.length === 0 ? (
           // With nothing loaded and the load failed, the notice above says
-          // it; "no emails" would say the opposite.
-          !loadFailed && <EmptyInbox autoRefresh={autoRefresh} searching={Boolean(searchQuery)} />
+          // it; "no emails" would say the opposite. The empty state stands on
+          // the middle line of the list's side of the window.
+          !loadFailed && (
+            <EmptyState
+              title={searchQuery ? t("ui.noMatches") : t("home.noEmailsYet")}
+              hint={!searchQuery && autoRefresh ? t("home.autoRefreshingEvery", { sec: AUTO_REFRESH_SECONDS }) : undefined}
+              pulse={!searchQuery && autoRefresh}
+            />
+          )
         ) : (
           rows.map((email, index) => (
             <EmailRow
@@ -408,7 +423,7 @@ export function EmailList({
         {rows.length > 0 && hasMore && (
           // Not an option of the list: the way to the mails before the
           // oldest one on screen.
-          <li role="presentation" className="border-b border-border/60 p-3">
+          <li role="presentation" className="border-b border-border/60 p-3 sm:px-5">
             {moreFailed && (
               <p role="alert" className="mb-2 text-center text-xs text-destructive">
                 {t("home.loadMoreFailed")}
@@ -423,7 +438,7 @@ export function EmailList({
       </ul>
 
       {autoRefresh && lastRefreshed && (
-        <p className="shrink-0 border-t border-border/60 px-4 py-2 text-xs text-muted-foreground">
+        <p className="shrink-0 border-t border-border/60 px-3 py-2 text-xs text-muted-foreground sm:px-5">
           {t("home.lastRefreshed", { time: lastRefreshed })}
         </p>
       )}

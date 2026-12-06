@@ -257,7 +257,7 @@ export default function AdminDashboard() {
                     hint={k.sub}
                     icon={<Icon className="h-4 w-4" aria-hidden />}
                     tone={index === 0 ? "bg-primary/15 text-primary" : toneOf(index)}
-                    className={cn("h-full", index === 0 && "border-primary/40 bg-gradient-to-br from-primary/10 via-card to-card")}
+                    className={index === 0 ? "border-primary/40 bg-gradient-to-br from-primary/10 via-card to-card" : undefined}
                   />
                 )
               })}

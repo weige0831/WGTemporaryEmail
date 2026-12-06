@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react"
 import Link from "next/link"
-import { ArrowLeft, Gauge, RefreshCw, Save, LoaderCircle } from "lucide-react"
+import { ArrowLeft, RefreshCw, Save, LoaderCircle } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Checkbox } from "@/components/ui/checkbox"
 import { FormField } from "@/components/ui/field"
@@ -127,12 +128,7 @@ export default function RateLimitsPage() {
   return (
     <div className="max-w-3xl space-y-4">
       <PageHeader
-        title={
-          <span className="flex items-center gap-2">
-            <Gauge className="h-5 w-5" aria-hidden />
-            {t("admin.rateLimitsTitle")}
-          </span>
-        }
+        title={t("admin.rateLimitsTitle")}
         description={t("admin.rateLimitDesc")}
         actions={
           <>
@@ -142,9 +138,10 @@ export default function RateLimitsPage() {
               <ArrowLeft className="me-1 h-4 w-4 rtl:rotate-180" aria-hidden />
               {t("admin.config")}
             </Link>
-            <Button variant="outline" size="sm" onClick={refresh} disabled={loading} aria-label={t("admin.refresh")}>
+            {/* The refresh of the other pages: the plain icon button. */}
+            <IconButton label={t("admin.refresh")} onClick={refresh} disabled={loading}>
               <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
-            </Button>
+            </IconButton>
           </>
         }
       />

@@ -49,7 +49,10 @@ export default function NewAddressDialogImpl({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      {/* As wide as every dialog (the width of dialog.tsx): narrower, the
+          name of the domain was cut short in the picker, and the line under
+          the field ended with its last characters alone. */}
+      <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("home.dialogTitle")}</DialogTitle>
           <DialogDescription>{t("home.dialogDesc")}</DialogDescription>

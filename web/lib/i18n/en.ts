@@ -103,6 +103,8 @@ export const en = {
     unreadCount: "Unread: {n}",
     loadMore: "Load older emails",
     loadMoreFailed: "The older emails did not load.",
+    emptyPaneTitle: "Emails you receive will show up here",
+    emptyPaneHint: "Copy the address above and give it to the sender",
   },
   about: {
     aboutTitle: "About WGTemporaryEmail",

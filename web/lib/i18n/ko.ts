@@ -58,6 +58,8 @@ export const ko: Partial<Dict> = {
     unreadCount: "읽지 않음 {n}개",
     loadMore: "이전 메일 더 불러오기",
     loadMoreFailed: "이전 메일을 불러오지 못했습니다.",
+    emptyPaneTitle: "받은 메일이 여기에 표시됩니다",
+    emptyPaneHint: "위 주소를 복사해 보내는 사람에게 알려 주세요",
   },
   about: {
     aboutTitle: "WGTemporaryEmail 소개",

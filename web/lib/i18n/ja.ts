@@ -58,6 +58,8 @@ export const ja: Partial<Dict> = {
     unreadCount: "未読 {n} 件",
     loadMore: "古いメールを読み込む",
     loadMoreFailed: "古いメールを読み込めませんでした。",
+    emptyPaneTitle: "受信したメールはここに表示されます",
+    emptyPaneHint: "上のアドレスをコピーして送信者に伝えてください",
   },
   about: {
     aboutTitle: "WGTemporaryEmail について",

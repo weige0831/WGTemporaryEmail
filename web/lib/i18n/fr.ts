@@ -58,6 +58,8 @@ export const fr: Partial<Dict> = {
     unreadCount: "Non lus : {n}",
     loadMore: "Charger les e-mails plus anciens",
     loadMoreFailed: "Les e-mails plus anciens n’ont pas pu être chargés.",
+    emptyPaneTitle: "Les e-mails reçus s’afficheront ici",
+    emptyPaneHint: "Copiez l’adresse ci-dessus et communiquez-la à l’expéditeur",
   },
   about: {
     aboutTitle: "À propos de WGTemporaryEmail",

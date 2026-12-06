@@ -73,7 +73,10 @@ export default function AboutPage() {
                 <Icon className="h-[18px] w-[18px]" aria-hidden />
               </span>
               <div className="min-w-0">
-                <p className="text-sm font-semibold leading-6">{feature.title}</p>
+                {/* The line of the title as high as the tile beside it: the two
+                    are centred on each other (top to top, the tile's middle
+                    was 6px below the line's). */}
+                <p className="text-sm font-semibold leading-9">{feature.title}</p>
                 <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{feature.desc}</p>
               </div>
             </li>

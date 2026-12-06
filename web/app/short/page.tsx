@@ -14,6 +14,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { FormField } from "@/components/ui/field"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { Picker, type PickerOption } from "@/components/ui/picker"
 import {
   api,
@@ -78,7 +79,7 @@ function PickSelect({
       onValueChange={(next) => onValueChange(next === "any" ? "" : next)}
       options={options}
       disabled={disabled}
-      className="w-full sm:w-80"
+      className="h-9 w-full sm:w-80"
     />
   )
 }
@@ -91,7 +92,7 @@ function Point({ icon: Icon, tone, children }: { icon: typeof Globe; tone: numbe
       <span className={cn("grid h-8 w-8 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
         <Icon className="h-4 w-4" aria-hidden />
       </span>
-      <span className="pt-1 leading-relaxed text-muted-foreground">{children}</span>
+      <span className="pt-[5px] leading-relaxed text-muted-foreground">{children}</span>
     </li>
   )
 }
@@ -369,23 +370,31 @@ export default function ShortMailboxPage() {
             polling={inbox.polling}
             footer={
               hasChoices ? (
-                <div className="w-full sm:w-80">
-                  <FormField label={t("short.pickLabel")} htmlFor="short-pick">
-                    <PickSelect
-                      id="short-pick"
-                      value={currentPick}
-                      onValueChange={setPick}
-                      choices={choices}
-                      outside={outside}
-                      disabled={busy}
-                    />
-                  </FormField>
-                </div>
+                <>
+                  {/* What the domain of the next mailbox is picked from: the
+                      name of the picker beside it, on its line (above it on a
+                      phone, where the picker takes the whole width). Above
+                      it, with the rest of the row empty, it was a form that
+                      looked cut off. */}
+                  <Label htmlFor="short-pick" className="w-full sm:w-auto">
+                    {t("short.pickLabel")}
+                  </Label>
+                  <PickSelect
+                    id="short-pick"
+                    value={currentPick}
+                    onValueChange={setPick}
+                    choices={choices}
+                    outside={outside}
+                    disabled={busy}
+                  />
+                </>
               ) : undefined
             }
           >
             <Button
               variant="outline"
+              size="sm"
+              className="rounded-full"
               onClick={() => setConfirmNew(true)}
               loading={busy}
               onPointerEnter={ConfirmDialog.preload}
@@ -400,7 +409,7 @@ export default function ShortMailboxPage() {
               onClick={() => setConfirmDelete(true)}
               onPointerEnter={ConfirmDialog.preload}
               onFocus={ConfirmDialog.preload}
-              className="hover:bg-destructive/10 hover:text-destructive"
+              className="rounded-full hover:bg-destructive/10 hover:text-destructive"
             >
               <Trash2 className="h-4 w-4" />
             </IconButton>

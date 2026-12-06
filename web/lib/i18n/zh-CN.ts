@@ -90,6 +90,8 @@ export const zhCN: Partial<Dict> = {
     unreadCount: "未读 {n} 封",
     loadMore: "加载更早的邮件",
     loadMoreFailed: "更早的邮件没有加载出来。",
+    emptyPaneTitle: "收到的邮件会显示在这里",
+    emptyPaneHint: "把上面的地址复制给发送方即可",
   },
   about: {
     aboutTitle: "关于 WGTemporaryEmail",

@@ -28,13 +28,42 @@ export const SECONDARY_LINKS = [
   { href: "/privacy", label: "nav.privacy" },
 ]
 
+// How much room the words of a language take in the header. The three other
+// pages come in at xl and the name of the language at 2xl where the words
+// are short; where they are long the pages come in at 1440; in Russian,
+// whose mailboxes have the longest names, at 2xl, and its name not before
+// 1920. (All at xl, the name of the site was cut short to make room in eight
+// of the sixteen languages between 1280 and 1536, or the mailboxes stood up
+// to 135px from the middle.) Measured: every language, 1024 to 1920.
+type HeaderRoom = "short" | "long" | "longest"
+const HEADER_ROOM: Record<string, HeaderRoom> = {
+  de: "long", es: "long", fr: "long", ja: "long", pt: "long", tr: "long", vi: "long", ru: "longest",
+}
+const PAGES_AT: Record<HeaderRoom, string> = {
+  short: "hidden items-center xl:flex",
+  long: "hidden items-center min-[1440px]:flex",
+  longest: "hidden items-center 2xl:flex",
+}
+const MORE_UNTIL: Record<HeaderRoom, string> = {
+  short: "hidden lg:inline-flex xl:hidden",
+  long: "hidden lg:inline-flex min-[1440px]:hidden",
+  longest: "hidden lg:inline-flex 2xl:hidden",
+}
+// The name of the language beside its sign (the rest of the time only the sign).
+export const LANGUAGE_NAME_AT: Record<HeaderRoom, string> = {
+  short: "2xl:inline",
+  long: "2xl:inline",
+  longest: "min-[1920px]:inline",
+}
+
 export function useActivePath() {
   const pathname = usePathname()
   return pathname && pathname !== "/" ? pathname.replace(/\/+$/, "") : pathname
 }
 
 export function SiteHeader() {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const room: HeaderRoom = HEADER_ROOM[lang] ?? "short"
   const current = useActivePath()
   const [moreOpen, setMoreOpen] = useState(false)
   // -1 on a page that is none of the three: there is no chip there. Clamped
@@ -44,13 +73,20 @@ export function SiteHeader() {
 
   return (
     <header className="sticky top-0 z-30 border-b border-border/70 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/65">
-      <div className="app-container flex h-14 items-center gap-2 sm:gap-3">
+      {/* Three columns of which the two at the sides are as wide as each
+          other, each at least as wide as what is in it: the mailboxes stand
+          on the middle line of the window, between the name and the rest,
+          wherever each of them ends. (With the free room shared out among
+          the margins of all three, they stood to the left of the middle:
+          118px at 1460.) Where the room is short the name keeps its width,
+          and the mailboxes give way by a few pixels rather than run into it. */}
+      <div className="app-container grid h-14 grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] items-center gap-2 sm:gap-3">
         <Link
           href="/"
           aria-label={`${SITE_NAME} — ${t("nav.tempMailbox")}`}
           // min-w-0: the brand's name can then be cut short (it could not:
           // the link had no least width of nothing to be cut down to).
-          className="min-w-0 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="col-start-1 min-w-0 justify-self-start rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <Brand />
         </Link>
@@ -61,7 +97,7 @@ export function SiteHeader() {
             bottom of the screen (MobileTabBar). */}
         <SlidingTabs
           activeIndex={activeIndex}
-          className="mx-auto hidden lg:inline-flex"
+          className="col-start-2 hidden justify-self-center lg:inline-flex"
           chips={PRIMARY_LINKS.map(({ tone }) => MAILBOX_TONES[tone].solid)}
         >
           {PRIMARY_LINKS.map(({ href, label, icon: Icon }) => (
@@ -87,8 +123,8 @@ export function SiteHeader() {
             button at the end of this row. In a language whose words are long
             (Russian, German, Japanese) there was not the room for them here
             under 1280, nor for the name of the language (LanguageSwitcher). */}
-        <nav aria-label={t("common.siteLinks")} className="ms-auto flex items-center gap-0.5 lg:gap-1">
-          <div className="hidden items-center xl:flex">
+        <nav aria-label={t("common.siteLinks")} className="col-start-3 flex items-center justify-self-end gap-0.5 lg:gap-1">
+          <div className={PAGES_AT[room]}>
             {SECONDARY_LINKS.map(({ href, label }) => (
               <Link
                 key={href}
@@ -103,11 +139,12 @@ export function SiteHeader() {
               </Link>
             ))}
           </div>
-          <LanguageSwitcher />
+          <LanguageSwitcher nameAt={LANGUAGE_NAME_AT[room]} />
           <ThemeToggle />
           {/* Under lg the bar at the bottom of the screen has its own "more":
-              there were two of them on a phone, and two menus. */}
-          <MoreMenuButton onClick={() => setMoreOpen(true)} className="hidden lg:inline-flex xl:hidden" />
+              there were two of them on a phone, and two menus. From lg to
+              the width at which the three pages come in, it is here. */}
+          <MoreMenuButton onClick={() => setMoreOpen(true)} className={MORE_UNTIL[room]} />
         </nav>
       </div>
 

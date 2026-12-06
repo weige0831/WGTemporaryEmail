@@ -58,6 +58,8 @@ export const vi: Partial<Dict> = {
     unreadCount: "Chưa đọc: {n}",
     loadMore: "Tải email cũ hơn",
     loadMoreFailed: "Không tải được các email cũ hơn.",
+    emptyPaneTitle: "Thư nhận được sẽ hiển thị ở đây",
+    emptyPaneHint: "Sao chép địa chỉ ở trên và đưa cho người gửi",
   },
   about: {
     aboutTitle: "Giới thiệu về WGTemporaryEmail",

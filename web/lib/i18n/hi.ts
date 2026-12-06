@@ -58,6 +58,8 @@ export const hi: Partial<Dict> = {
     unreadCount: "अपठित: {n}",
     loadMore: "पुराने ईमेल लोड करें",
     loadMoreFailed: "पुराने ईमेल लोड नहीं हो सके।",
+    emptyPaneTitle: "प्राप्त होने वाले मेल यहाँ दिखेंगे",
+    emptyPaneHint: "ऊपर दिया पता कॉपी करके भेजने वाले को दें",
   },
   about: {
     aboutTitle: "WGTemporaryEmail के बारे में",

@@ -58,6 +58,8 @@ export const ar: Partial<Dict> = {
     unreadCount: "غير مقروءة: {n}",
     loadMore: "تحميل الرسائل الأقدم",
     loadMoreFailed: "تعذّر تحميل الرسائل الأقدم.",
+    emptyPaneTitle: "ستظهر الرسائل الواردة هنا",
+    emptyPaneHint: "انسخ العنوان أعلاه وأعطه للمرسل",
   },
   about: {
     aboutTitle: "حول WGTemporaryEmail",

@@ -58,6 +58,8 @@ export const ru: Partial<Dict> = {
     unreadCount: "Непрочитанных: {n}",
     loadMore: "Загрузить более старые письма",
     loadMoreFailed: "Не удалось загрузить более старые письма.",
+    emptyPaneTitle: "Полученные письма появятся здесь",
+    emptyPaneHint: "Скопируйте адрес выше и сообщите его отправителю",
   },
   about: {
     aboutTitle: "О WGTemporaryEmail",
