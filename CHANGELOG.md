@@ -4,6 +4,111 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-12-06
+
+The admin panel is built as a panel: a navigation in four groups that folds
+to a row of icons, a drawer on a phone, the same table, search and pages on
+every list, and its seventeen questions asked in a dialog of its own instead
+of the browser's. The list of mails goes past its first fifty, and what the
+way through the code had left for later is done.
+
+### Added
+
+- **"Load older emails" at the end of the list.** The list was the newest
+  fifty mails and no more: what was older could not be reached from the
+  page. The page after what is on screen is taken on request, as often as
+  there is one; a refresh or a search asks again for the pages that were
+  asked for before.
+- **The list of steps on the setup wizard.** The six things to fill in are
+  in three steps - who may finish the setup, what takes mail here, and what
+  can be left as it is - with the steps beside them (over them on a phone):
+  each says when what it needs is there, and goes to its step.
+- **The token of the panel can be shown as typed** on the page of the form:
+  a key pasted in wrong is easier to see than to guess at behind dots.
+
+### Fixed
+
+- **Leaving a mailbox was not asked about.** "Sign out" of a permanent
+  mailbox and "New mailbox" over an open short one drop the access token,
+  and with it the way back in: each asks first.
+- **On a phone the page under the reading pane was still reached by Tab.**
+  The pane covers the screen, and the list, the address, the header and the
+  bar at the bottom behind it took the focus and were read by a screen
+  reader. Everything around the pane is inert while it is open; dialogs and
+  messages are not.
+- **The original of a mail was a window opened by script**, which the
+  blocker of pop-ups stops unless it is a plain click. It is a link that
+  downloads, named by the day the mail came; an attachment downloads with
+  its own name.
+- **The setup wizard**: a switch of language asked the server again whether
+  the instance was set up; what the server found wrong with what was given
+  came as raw JSON (it is a sentence now, field by field).
+- **A test on the API page that got no answer left every "test" button
+  waiting for good** (each waits for the one on its way). It is given up
+  after twenty seconds, where the browser can.
+- **In the admin panel:**
+  - **A change could be asked for twice.** Two clicks on "add" added the
+    domain twice, and the switches of a domain (on, private) could be sent
+    in both directions at once. A change on its way is not asked for again
+    until its answer is in.
+  - **"Refresh" on the settings and on the rate limits threw away what was
+    changed on the page**, without a word. It asks first when there is
+    such a change.
+  - **The rate limits**: a field that was refused was said in a line above
+    the form; it is marked at the field, with the reason.
+  - **"0 = unlimited" in a sentence that did not say so**: with no storage
+    cap, the cleanup page said "the storage cap (0 MB)". It says that no
+    cap is set.
+  - **The categories of the short domains were told apart by their place**,
+    so a row that was moved took what was typed in the row of its new
+    place. Each row keeps a name of its own.
+  - **On a narrow phone the column of a domain in the short domains was
+    squeezed to a few pixels** wide, a letter on each line. It keeps a
+    least width, and the table scrolls inside its frame.
+  - **The page of the mails had a heading of the fourth level under one of
+    the first**, and four tables had column heads that did not say they
+    were.
+
+### Changed
+
+- **The admin panel has a shell of its own.** The pages stand in four groups
+  (Overview, Mail, Domains, System) in a sidebar that folds to a row of
+  icons - as it was left, it is remembered - and the bar above the page
+  says which page it is. On a phone the navigation is a drawer from the side
+  of the page that reads first, in place of the strip that scrolled
+  sideways.
+- **The seventeen questions of the panel** (delete this mail, this address,
+  this token, this mailbox, these domains; disable; make private; run the
+  cleanup; make the key again) are asked in the panel's own dialog, in the
+  language of the page, to be left with Escape, and the focus goes back to
+  what asked. They were the browser's `confirm()`.
+- **One table, one search, one set of pages on every list**: the same frame,
+  a head that stays over the rows, bars while the list is on its way, a way
+  of saying that there is nothing; a search box whose Enter asks and whose
+  cross clears; pages with chevrons. The browser's selects and checkboxes
+  are the panel's own.
+- **The dashboard**: the numbers roll to their values; the two charts are
+  pictures (SVG) whose columns grow from the ground with round tops, are
+  said by the pointer, by a finger and by the arrow keys, and read from the
+  right in a language that does; the bars of the server's use have the
+  colour of how full they are and say their share.
+- **The short domains are in four parts**: the numbers, the settings and the
+  categories, adding and the lookup of a mailbox, and the list of domains
+  with its filters above it. The domains page has its forms beside its
+  table from xl on.
+- **The page of the maintenance notice** is in the colours of the panel, in
+  both themes, with the sign on the tile of the brand; it asks nothing of
+  anywhere.
+- **Twenty-five new texts, in the sixteen languages.**
+
+### Unchanged
+
+- No request to the API changed, and none of the security properties (mail
+  sandbox, HTML sanitizing, blocked remote images, CSP, nginx configuration,
+  access-log redaction). The change is in `web/`, apart from the version.
+- No per-IP limit and no `create_per_minute` limit is enabled on any
+  installation by this release.
+
 ## [1.7.2] - 2026-12-06
 
 The mail takes the room it has, the three mailboxes have a colour each, and

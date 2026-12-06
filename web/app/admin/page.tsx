@@ -2,11 +2,13 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { KeyRound, ShieldCheck } from "lucide-react"
+import { Eye, EyeOff, KeyRound, ShieldCheck } from "lucide-react"
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { IconButton } from "@/components/ui/icon-button"
+import { cn } from "@/lib/utils"
 import { adminApi, ApiError, clearAdminToken, getAdminToken, setAdminToken } from "@/lib/admin-api"
 import { toneOf } from "@/components/tones"
 import { useDocumentTitle } from "@/hooks/use-document-title"
@@ -16,6 +18,9 @@ export default function AdminLogin() {
   const router = useRouter()
   const { t } = useI18n()
   const [token, setToken] = useState("")
+  // Whether the token is shown as typed: it is a key, and a wrong one pasted
+  // in is easier to see than to guess at behind dots.
+  const [shown, setShown] = useState(false)
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   // The same request running twice in the same instant is refused here
@@ -92,7 +97,7 @@ export default function AdminLogin() {
           <div className="relative">
             <KeyRound className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
-              type="password"
+              type={shown ? "text" : "password"}
               aria-label={t("admin.loginPlaceholder")}
               placeholder={t("admin.loginPlaceholder")}
               value={token}
@@ -104,12 +109,24 @@ export default function AdminLogin() {
               }}
               autoComplete="off"
               spellCheck={false}
-              className="ps-9"
+              className={cn("ps-9 pe-10", error && "border-destructive")}
+              aria-invalid={error ? true : undefined}
               autoFocus
             />
+            <IconButton
+              type="button"
+              size="icon-sm"
+              label={shown ? t("admin.hideToken") : t("admin.showToken")}
+              aria-pressed={shown}
+              onClick={() => setShown((current) => !current)}
+              className="absolute end-1 top-1/2 -translate-y-1/2"
+            >
+              {shown ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+            </IconButton>
           </div>
+          {/* Refused: the reason comes with a shake, and it stays. */}
           {error && (
-            <Alert variant="destructive" className="animate-fade-down">
+            <Alert variant="destructive" key={error} className="animate-shake">
               {error}
             </Alert>
           )}

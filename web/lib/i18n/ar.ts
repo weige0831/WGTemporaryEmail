@@ -56,6 +56,8 @@ export const ar: Partial<Dict> = {
     usernameLabel: "اسم المستخدم",
     domainLabel: "النطاق",
     unreadCount: "غير مقروءة: {n}",
+    loadMore: "تحميل الرسائل الأقدم",
+    loadMoreFailed: "تعذّر تحميل الرسائل الأقدم.",
   },
   about: {
     aboutTitle: "حول WGTemporaryEmail",
@@ -162,6 +164,7 @@ export const ar: Partial<Dict> = {
     usernameTaken: "اسم المستخدم هذا مستخدم بالفعل",
     needUsername: "أدخل اسم مستخدم",
     usernameInvalid: "لا يمكن استخدام هذا الاسم: 3–64 حرفًا أو رقمًا أو نقطة أو شرطة أو شرطة سفلية، وليس اسمًا يحجزه الخادم.",
+    logoutConfirm: "بعد الخروج، سيتوقف هذا المتصفح عن حفظ رمز الوصول لهذا البريد. دون الرمز لن تتمكن من الدخول إليه مرة أخرى.",
   },
   mailView: {
     remoteBlocked: "لا تُعرض الصور من خوادم أخرى: تحميلها سيُعلم المرسل بأن هذه الرسالة فُتحت.",
@@ -186,6 +189,7 @@ export const ar: Partial<Dict> = {
     toDark: "التبديل إلى السمة الداكنة",
     reload: "إعادة التحميل",
     copyFailed: "تعذّر النسخ. حدّد النص وانسخه يدويًا.",
+    confirm: "تأكيد",
   },
   ui: {
     clickToCopy: "انقر للنسخ",

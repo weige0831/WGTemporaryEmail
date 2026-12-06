@@ -3,15 +3,18 @@
 import { useEffect, useId, useRef, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { Save, RefreshCw, KeyRound, ShieldCheck, Copy, Gauge } from "lucide-react"
+import { Save, RefreshCw, KeyRound, ShieldCheck, Copy, Gauge, LoaderCircle } from "lucide-react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { CopyButton } from "@/components/ui/copy-button"
 import { Input } from "@/components/ui/input"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
+import { Alert } from "@/components/ui/alert"
+import { PageHeader } from "@/components/admin/page-header"
+import { useConfirm } from "@/components/admin/confirm-provider"
 import { Checkbox } from "@/components/ui/checkbox"
 import { adminApi, ApiError, clearAdminToken, type TlsStatus } from "@/lib/admin-api"
-import { copyToClipboard } from "@/lib/utils"
+import { copyToClipboard, cn } from "@/lib/utils"
 import { useI18n } from "@/lib/i18n"
 import { toast } from "@/lib/notify"
 
@@ -99,11 +102,15 @@ function getValue(config: ConfigData, section: keyof ConfigData, key: string): s
 export default function AdminConfig() {
   const router = useRouter()
   const { t } = useI18n()
+  const confirm = useConfirm()
   const [config, setConfig] = useState<ConfigData | null>(null)
   const [form, setForm] = useState<Record<string, string | boolean>>({})
   // What the form showed when it was filled: a boolean is written only where
   // the visitor turned it since.
   const loaded = useRef<Record<string, string | boolean>>({})
+  // The lists in their boxes as they were filled too: what differs
+  // from all of that is a change that was not saved.
+  const loadedLists = useRef({ corsOrigins: "", corsMethods: "", corsHeaders: "", reservedUsernames: "" })
   const [corsOrigins, setCorsOrigins] = useState("")
   const [corsMethods, setCorsMethods] = useState("")
   const [corsHeaders, setCorsHeaders] = useState("")
@@ -124,6 +131,13 @@ export default function AdminConfig() {
   const apiKey = typeof apiKeyStatus === "object" ? apiKeyStatus : null
   const [apiKeyNew, setApiKeyNew] = useState("")
   const [apiKeyBusy, setApiKeyBusy] = useState(false)
+  const dirty =
+    adminTokenInput.trim().length > 0 ||
+    Object.keys(loaded.current).some((name) => form[name] !== loaded.current[name]) ||
+    corsOrigins !== loadedLists.current.corsOrigins ||
+    corsMethods !== loadedLists.current.corsMethods ||
+    corsHeaders !== loadedLists.current.corsHeaders ||
+    reservedUsernames !== loadedLists.current.reservedUsernames
 
   const fetchConfig = async () => {
     setError("")
@@ -154,6 +168,12 @@ export default function AdminConfig() {
       setCorsMethods((cfg.cors?.allow_methods || []).join("\n"))
       setCorsHeaders((cfg.cors?.allow_headers || []).join("\n"))
       setReservedUsernames((cfg.tempmail?.reserved_usernames || []).join("\n"))
+      loadedLists.current = {
+        corsOrigins: (cfg.cors?.allow_origins || []).join("\n"),
+        corsMethods: (cfg.cors?.allow_methods || []).join("\n"),
+        corsHeaders: (cfg.cors?.allow_headers || []).join("\n"),
+        reservedUsernames: (cfg.tempmail?.reserved_usernames || []).join("\n"),
+      }
     } catch (e) {
       if (e instanceof ApiError) setError(e.message)
       else setError(t("admin.loadFailed"))
@@ -176,8 +196,19 @@ export default function AdminConfig() {
     }
   }
 
+  // Asking again for what the server has puts back what it has: said
+  // before, when something was changed on the page and not saved.
+  const refresh = async () => {
+    if (dirty) {
+      const goOn = await confirm({ title: t("admin.discardChanges"), description: t("admin.discardChangesConfirm"), confirmLabel: t("admin.refresh") })
+      if (!goOn) return
+    }
+    await fetchConfig()
+  }
+
   const handleRegenerateApiKey = async () => {
-    if (!confirm(t("admin.apiKeyConfirm"))) return
+    const yes = await confirm({ title: t("admin.apiKeyRegenerate"), description: t("admin.apiKeyConfirm"), confirmLabel: t("admin.apiKeyRegenerate") })
+    if (!yes) return
     setApiKeyBusy(true)
     setError("")
     setApiKeyNew("")
@@ -365,32 +396,31 @@ export default function AdminConfig() {
 
   return (
     <div className="space-y-5">
-      <header className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-xl sm:text-2xl font-bold">{t("admin.configTitle")}</h1>
-          <p className="text-sm text-muted-foreground mt-1">{t("admin.configHotReloadNote")}</p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button variant="outline" size="icon"
-              aria-label={t("admin.refresh")} onClick={fetchConfig} disabled={loading} title={t("admin.refresh")}>
-            <RefreshCw className="h-4 w-4" />
-          </Button>
-          <Button onClick={handleSave} disabled={loading || !config}>
-            <Save className="h-4 w-4 mr-2" />
-            {loading ? t("admin.saving") : t("admin.saveReload")}
-          </Button>
-        </div>
-      </header>
+      <PageHeader
+        title={t("admin.configTitle")}
+        description={t("admin.configHotReloadNote")}
+        actions={
+          <>
+            <Button variant="outline" size="icon" aria-label={t("admin.refresh")} onClick={refresh} disabled={loading}>
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
+            </Button>
+            <Button onClick={handleSave} disabled={loading || !config}>
+              {loading ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Save className="me-2 h-4 w-4" aria-hidden />}
+              {loading ? t("admin.saving") : t("admin.saveReload")}
+            </Button>
+          </>
+        }
+      />
 
       {error && (
-        <p role="alert" className="text-sm text-destructive">
+        <Alert variant="destructive" role="alert">
           {error}
-        </p>
+        </Alert>
       )}
       {notice && (
-        <p role="status" className="text-sm text-primary">
+        <Alert variant="success" role="status">
           {notice}
-        </p>
+        </Alert>
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">

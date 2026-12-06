@@ -29,6 +29,7 @@ export const en = {
     toDark: "Switch to the dark theme",
     reload: "Reload",
     copyFailed: "Could not copy. Select the text and copy it by hand.",
+    confirm: "Confirm",
   },
   // The mailbox itself: its address, its list and the reading of a mail.
   ui: {
@@ -100,6 +101,8 @@ export const en = {
     expiredNewAddress: "{old} has expired. New address: {new}",
     expiredNow: "Expired - generating a new address...",
     unreadCount: "Unread: {n}",
+    loadMore: "Load older emails",
+    loadMoreFailed: "The older emails did not load.",
   },
   about: {
     aboutTitle: "About WGTemporaryEmail",
@@ -789,6 +792,21 @@ export const en = {
     autoCleanupBuild: "Docker build cache: cleaned weekly",
     autoCleanupApt: "apt cache: cleaned monthly",
     autoCleanupJournald: "System logs (journald): capped at 200 MB",
+    pagination: "Pages",
+    openMenu: "Open the menu",
+    expandSidebar: "Show the sidebar",
+    collapseSidebar: "Sidebar to icons only",
+    groupOverview: "Overview",
+    groupMail: "Mail",
+    groupDomains: "Domains",
+    groupSystem: "System",
+    cleanupSub: "What the server does by itself, and what can be done by hand.",
+    autoCleanupMailOff: "Mail data: expired addresses (every {h}h); no storage cap is set",
+    cleanupDescOff: "The system cleans up automatically every {h} hours: expired addresses. No storage cap is set, so no email is deleted to make room. You can also run it once now.",
+    discardChanges: "Throw away your changes?",
+    discardChangesConfirm: "Something was changed on this page and not saved. Asking again for what the server has puts that back.",
+    showToken: "Show the token",
+    hideToken: "Hide the token",
   },
   setup: {
     setupTitle: "First-Time Setup",
@@ -833,6 +851,11 @@ export const en = {
     openSite: "Open user site",
     openAdmin: "Open admin panel",
     backendUnreachable: "Cannot reach the backend. Please make sure the service is running.",
+    stepAccess: "Access",
+    stepAccessDesc: "Who may finish the setup, and the key of the panel.",
+    stepMail: "Mail",
+    stepMailDesc: "The domains that take mail here, and the name of the mail server.",
+    stepsLabel: "Steps",
   },
   mailbox: {
     title: "Permanent Mailbox",
@@ -864,6 +887,7 @@ export const en = {
     usernameTaken: "This username is already taken",
     needUsername: "Please enter a username",
     usernameInvalid: "This name cannot be used: 3-64 letters, digits, dots, hyphens or underscores, and not a name the server keeps for itself.",
+    logoutConfirm: "This browser stops keeping the access token of this mailbox. Without the token there is no way back into it.",
   },
   short: {
     title: "Short-domain mailbox",
@@ -900,6 +924,7 @@ export const en = {
     introTitle: "A mailbox on a domain of its own",
     introLead: "An ordinary temporary mailbox is one more address on a domain that everybody shares. Here it is different: the pool is made up of independent domains, and their suffixes are listed in the Public Suffix List (PSL), so to a browser each of them is a site of its own. Every mailbox you create is therefore an address on an independent domain.",
     introQueue: "No account and nothing to name: one click, and the queue assigns the domain and the address. You may narrow the pick to a category, to a suffix, or to the domains in no category.",
+    newMailboxConfirm: "Take a new mailbox? The access token of the open one is dropped: there is no way back to it (it stays until it expires).",
   },
   api: {
     apiTitle: "API Documentation",

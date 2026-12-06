@@ -1,8 +1,9 @@
 "use client"
 
 import { memo, useEffect, useState, type KeyboardEvent } from "react"
-import { Mail, Paperclip, RefreshCw, Search, X } from "lucide-react"
+import { LoaderCircle, Mail, Paperclip, RefreshCw, Search, X } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Button } from "@/components/ui/button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -214,6 +215,10 @@ export function EmailList({
   onRefresh,
   onRetry,
   onOpen,
+  hasMore,
+  loadingMore,
+  moreFailed,
+  onLoadMore,
 }: {
   emails: EmailSummary[]
   selectedId: string | null
@@ -235,6 +240,12 @@ export function EmailList({
   onRefresh: () => void
   onRetry: () => void
   onOpen: (email: EmailSummary) => void
+  // The server has a page after the last one on screen ("load more"), that
+  // page is on its way, or it did not come.
+  hasMore: boolean
+  loadingMore: boolean
+  moreFailed: boolean
+  onLoadMore: () => void
 }) {
   const { t } = useI18n()
   // What is typed; it becomes the search on Enter.
@@ -393,6 +404,21 @@ export function EmailList({
               onOpen={onOpen}
             />
           ))
+        )}
+        {rows.length > 0 && hasMore && (
+          // Not an option of the list: the way to the mails before the
+          // oldest one on screen.
+          <li role="presentation" className="border-b border-border/60 p-3">
+            {moreFailed && (
+              <p role="alert" className="mb-2 text-center text-xs text-destructive">
+                {t("home.loadMoreFailed")}
+              </p>
+            )}
+            <Button variant="outline" size="sm" className="w-full" onClick={onLoadMore} disabled={loadingMore}>
+              {loadingMore && <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden />}
+              {moreFailed ? t("home.retry") : t("home.loadMore")}
+            </Button>
+          </li>
         )}
       </ul>
 

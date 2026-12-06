@@ -119,6 +119,9 @@ export default function ShortMailboxPage() {
   const [loginToken, setLoginToken] = useState("")
   // "Delete this mailbox and all its mail?" is being asked.
   const [confirmDelete, setConfirmDelete] = useState(false)
+  // "Take a new mailbox?" is being asked while one is open: the token of the
+  // open one goes, and with it the way back in.
+  const [confirmNew, setConfirmNew] = useState(false)
 
   const forget = () => {
     try {
@@ -381,7 +384,13 @@ export default function ShortMailboxPage() {
               ) : undefined
             }
           >
-            <Button variant="outline" onClick={handleCreate} loading={busy}>
+            <Button
+              variant="outline"
+              onClick={() => setConfirmNew(true)}
+              loading={busy}
+              onPointerEnter={ConfirmDialog.preload}
+              onFocus={ConfirmDialog.preload}
+            >
               {!busy && <Plus className="h-4 w-4" aria-hidden />}
               {t("short.newMailbox")}
             </Button>
@@ -490,6 +499,18 @@ export default function ShortMailboxPage() {
         </div>
       )}
 
+      <ConfirmDialog
+        open={confirmNew}
+        onOpenChange={setConfirmNew}
+        title={t("short.newMailbox")}
+        description={t("short.newMailboxConfirm")}
+        confirmLabel={t("short.newMailbox")}
+        cancelLabel={t("common.cancel")}
+        onConfirm={() => {
+          setConfirmNew(false)
+          void handleCreate()
+        }}
+      />
       <ConfirmDialog
         open={confirmDelete}
         onOpenChange={setConfirmDelete}

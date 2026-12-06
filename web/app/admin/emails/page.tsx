@@ -1,10 +1,14 @@
 "use client"
 
 import { useEffect, useRef, useState } from "react"
-import { Search, Trash2, Eye, RefreshCw, LoaderCircle } from "lucide-react"
+import { Trash2, Eye, RefreshCw, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Card, CardContent } from "@/components/ui/card"
+import { IconButton } from "@/components/ui/icon-button"
+import { DataTable, Td, Th } from "@/components/admin/data-table"
+import { Pagination } from "@/components/admin/pagination"
+import { SearchInput } from "@/components/admin/search-input"
+import { PageHeader } from "@/components/admin/page-header"
+import { useConfirm } from "@/components/admin/confirm-provider"
 import { Badge } from "@/components/ui/badge"
 import {
   Dialog,
@@ -23,12 +27,13 @@ import {
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
 import { toast } from "@/lib/notify"
-import { formatBytes } from "@/lib/utils"
+import { cn, formatBytes } from "@/lib/utils"
 
 const PER_PAGE = 20
 
 export default function AdminEmails() {
   const { t } = useI18n()
+  const confirm = useConfirm()
   const [data, setData] = useState<AdminEmailList | null>(null)
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState("")
@@ -114,7 +119,8 @@ export default function AdminEmails() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm(t("admin.deleteEmailConfirm"))) return
+    const yes = await confirm({ title: t("common.delete"), description: t("admin.deleteEmailConfirm"), confirmLabel: t("common.delete") })
+    if (!yes) return
     try {
       await adminApi.deleteEmail(id)
       if (viewing === id) closeDetail()
@@ -126,33 +132,22 @@ export default function AdminEmails() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl sm:text-2xl font-bold">{t("admin.emailsTitle")}</h1>
-
-      <div className="flex gap-2">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder={t("admin.searchEmailsPlaceholder")}
-            aria-label={t("admin.searchEmailsPlaceholder")}
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            // Not the Enter that ends an IME composition (Safari sends it as
-            // a plain one).
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) handleSearch()
-            }}
-            className="pl-8"
-          />
-        </div>
-        <Button onClick={handleSearch} variant="outline">
-          {t("admin.search")}
-        </Button>
-        <Button onClick={() => fetchEmails()} variant="ghost" size="icon"
-              aria-label={t("admin.refresh")}
-              title={t("admin.refresh")} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      <PageHeader
+        title={t("admin.emailsTitle")}
+        actions={
+          <>
+            <SearchInput
+              value={searchInput}
+              onChange={setSearchInput}
+              onSearch={handleSearch}
+              placeholder={t("admin.searchEmailsPlaceholder")}
+            />
+            <IconButton label={t("admin.refresh")} onClick={() => fetchEmails()} disabled={loading}>
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
+            </IconButton>
+          </>
+        }
+      />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -160,102 +155,67 @@ export default function AdminEmails() {
         </p>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[640px]">
-            <thead>
-              <tr className="border-b text-left text-muted-foreground">
-                <th scope="col" className="p-3 font-medium">{t("admin.subject")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.fromCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.toCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.timeCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.sizeCol")}</th>
-                <th scope="col" className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+      <DataTable
+        loading={loading && !data}
+        columns={6}
+        minWidth={720}
+        empty={data && data.items.length === 0 ? (search ? t("ui.noMatches") : t("admin.noEmails")) : null}
+      >
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/40 text-muted-foreground">
+              <Th>{t("admin.subject")}</Th>
+              <Th>{t("admin.fromCol")}</Th>
+              <Th>{t("admin.toCol")}</Th>
+              <Th className="whitespace-nowrap">{t("admin.timeCol")}</Th>
+              <Th className="whitespace-nowrap">{t("admin.sizeCol")}</Th>
+              <Th className="text-end">{t("admin.actionsCol")}</Th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {data?.items.map((e) => (
+              <tr key={e.id} className="transition-colors duration-fast hover:bg-accent/50">
+                <Td className="max-w-[280px]">
+                  <div className="flex items-center gap-2">
+                    {!e.is_read && <Badge variant="default">{t("admin.new")}</Badge>}
+                    <span className="truncate">{e.subject || t("admin.noSubject")}</span>
+                  </div>
+                </Td>
+                <Td className="max-w-[18rem] truncate font-mono text-xs">{e.from_address}</Td>
+                <Td className="max-w-[18rem] truncate text-muted-foreground">{e.addresses.join(", ")}</Td>
+                <Td className="whitespace-nowrap text-muted-foreground tabular-nums">{formatDateTime(e.received_at)}</Td>
+                <Td className="whitespace-nowrap text-muted-foreground tabular-nums">{formatBytes(e.size_bytes)}</Td>
+                <Td className="whitespace-nowrap text-end">
+                  <Button size="sm" variant="ghost" onClick={() => handleView(e.id)}>
+                    <Eye className="h-4 w-4" aria-hidden />
+                    {t("admin.view")}
+                  </Button>
+                  <IconButton
+                    size="icon-sm"
+                    label={t("admin.deleteThisEmail")}
+                    onClick={() => handleDelete(e.id)}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </IconButton>
+                </Td>
               </tr>
-            </thead>
-            <tbody className="divide-y">
-              {data?.items.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="p-6 text-center text-muted-foreground">
-                    {search ? t("ui.noMatches") : t("admin.noEmails")}
-                  </td>
-                </tr>
-              )}
-              {data?.items.map((e) => (
-                <tr key={e.id} className="hover:bg-accent/50">
-                  <td className="p-3 max-w-[260px]">
-                    <div className="flex items-center gap-2">
-                      {!e.is_read && <Badge variant="default">{t("admin.new")}</Badge>}
-                      <span className="truncate">{e.subject || t("admin.noSubject")}</span>
-                    </div>
-                  </td>
-                  <td className="p-3 max-w-[18rem] truncate">{e.from_address}</td>
-                  <td className="p-3 max-w-[18rem] truncate text-muted-foreground">
-                    {e.addresses.join(", ")}
-                  </td>
-                  <td className="p-3 whitespace-nowrap text-muted-foreground">
-                    {formatDateTime(e.received_at)}
-                  </td>
-                  <td className="p-3 whitespace-nowrap text-muted-foreground">
-                    {formatBytes(e.size_bytes)}
-                  </td>
-                  <td className="p-3 text-right whitespace-nowrap">
-                    <Button size="sm" variant="ghost" onClick={() => handleView(e.id)}>
-                      <Eye className="h-4 w-4 mr-1" />
-                      {t("admin.view")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleDelete(e.id)}
-                      aria-label={t("admin.deleteThisEmail")}
-                      title={t("admin.deleteThisEmail")}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </CardContent>
-      </Card>
+            ))}
+          </tbody>
+        </table>
+      </DataTable>
 
-      {/* 分页 */}
-      {data && data.total > 0 && (
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <span>
-            {t("admin.totalItems", { n: data.total })} · {t("admin.pageOf", { p: data.page, n: Math.max(1, Math.ceil(data.total / PER_PAGE)) })}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page <= 1}
-              onClick={() => {
-                const p = page - 1
-                setPage(p)
-                fetchEmails(p)
-              }}
-            >
-              {t("admin.prev")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!data.has_next}
-              onClick={() => {
-                const p = page + 1
-                setPage(p)
-                fetchEmails(p)
-              }}
-            >
-              {t("admin.next")}
-            </Button>
-          </div>
-        </div>
+      {data && (
+        <Pagination
+          page={page}
+          perPage={PER_PAGE}
+          total={data.total}
+          hasNext={data.has_next}
+          onPage={(p) => {
+            setPage(p)
+            fetchEmails(p)
+          }}
+        />
       )}
 
       {/* 邮件详情 */}
@@ -293,7 +253,7 @@ export default function AdminEmails() {
 
                 {detail.attachments.length > 0 && (
                   <div>
-                    <h4 className="font-semibold mb-2">{t("admin.attachments")}</h4>
+                    <h3 className="mb-2 font-semibold">{t("admin.attachments")}</h3>
                     <ul className="space-y-1">
                       {detail.attachments.map((a) => (
                         <li key={a.id} className="text-muted-foreground">
@@ -330,7 +290,7 @@ export default function AdminEmails() {
                   onClick={() => handleDelete(detail.id)}
                   className="w-full"
                 >
-                  <Trash2 className="h-4 w-4 mr-2" />
+                  <Trash2 className="h-4 w-4 me-2" aria-hidden />
                   {t("admin.deleteThisEmail")}
                 </Button>
               </div>

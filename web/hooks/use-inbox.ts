@@ -25,12 +25,17 @@ function sameMail(a: EmailSummary, b: EmailSummary): boolean {
   )
 }
 
+// How many mails a page of the list holds (the first page is the newest 50,
+// as it always was; "load more" takes the page after it).
+export const PAGE_SIZE = 50
+
 // Merge a poll's new messages into the existing list by id, keeping what is
 // there for the mails that did not change: the old array itself when nothing
 // did, so that the rows are not all rendered again on every 15s tick. (A
 // poll asks "at or after the newest", so the newest mail came back every
-// time as a new object, and with it a new array.)
-export function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[]): EmailSummary[] {
+// time as a new object, and with it a new array.) The list keeps at most
+// `limit` mails: what is on screen, and the pages asked for.
+export function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[], limit = PAGE_SIZE): EmailSummary[] {
   let changed = false
   const byId = new Map(prev.map((e) => [e.id, e]))
   for (const e of incoming) {
@@ -44,7 +49,7 @@ export function mergeEmailLists(prev: EmailSummary[], incoming: EmailSummary[]):
     changed = true
   }
   if (!changed) return prev
-  return [...byId.values()].sort(newestFirst).slice(0, 50)
+  return [...byId.values()].sort(newestFirst).slice(0, limit)
 }
 
 export interface UseInboxOptions {
@@ -106,10 +111,23 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
   const openSeq = useRef(0)
   // A request for the list is on its way: the quiet polls wait for it.
   const inFlight = useRef(false)
+  // "Load more": how many mails the list may hold (a page more for every
+  // page asked for), whether the server has a next page, whether that one is
+  // on its way, and how many mails are on screen (the page is counted from
+  // it: the first 50 of the server's list, as far as this page knows).
+  const limit = useRef(PAGE_SIZE)
+  const count = useRef(0)
+  count.current = emails.length
+  const moreSeq = useRef(0)
+  const moreInFlight = useRef(false)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [moreFailed, setMoreFailed] = useState(false)
 
   // The current values for functions that outlive a render (timers, toasts).
-  const live = useRef({ t, onGone, onExpired, open: (_email: EmailSummary) => {} })
+  const live = useRef({ t, onGone, onExpired, search: "", open: (_email: EmailSummary) => {} })
   live.current.t = t
+  live.current.search = searchQuery
   live.current.onGone = onGone
   live.current.onExpired = onExpired
 
@@ -145,6 +163,18 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     })
   }, [])
 
+  // Takes one page of the list beyond the first (see loadMore): notes what
+  // it brought, lets the list hold a page more, and says whether anything in
+  // it was new.
+  const takePage = async (tok: string, page: number, search: string) => {
+    const data = await mailApi.listEmails(tok, { page, per_page: PAGE_SIZE, search: search || undefined })
+    const fresh = data.emails.some((e) => !knownRef.current.has(e.id))
+    limit.current = PAGE_SIZE * (page + 1)
+    setEmails((prev) => mergeEmailLists(prev, data.emails, limit.current))
+    for (const e of data.emails) knownRef.current.add(e.id)
+    return { data, fresh }
+  }
+
   const fetchEmails = useCallback(
     async (silent = false, since?: string, search = searchQuery) => {
       const tok = tokenRef.current
@@ -167,10 +197,22 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
         const first = knownRef.current.size === 0
         if (incremental) {
           const fresh = data.emails.filter((e) => !knownRef.current.has(e.id))
-          setEmails((prev) => mergeEmailLists(prev, data.emails))
+          setEmails((prev) => mergeEmailLists(prev, data.emails, limit.current))
           if (fresh.length > 0) noteArrival(fresh)
         } else {
+          // The whole list again (a refresh, a search): what was asked for
+          // before is asked for again - the pages beyond the first.
+          const wanted = limit.current
           setEmails(data.emails)
+          knownRef.current = new Set(data.emails.map((e) => e.id))
+          limit.current = PAGE_SIZE
+          let more = data.has_next
+          for (let page = 2; more && page * PAGE_SIZE <= wanted; page++) {
+            const got = await takePage(tok, page, search)
+            if (tokenRef.current !== tok || listSeq.current !== mine) return
+            more = got.data.has_next && (got.fresh || got.data.emails.length === PAGE_SIZE)
+          }
+          setHasMore(more)
         }
         for (const e of data.emails) knownRef.current.add(e.id)
         if (first && !incremental && data.emails.length > 0) {
@@ -215,6 +257,9 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     setEmails([])
     setSelectedEmail(null)
     setOpening(false)
+    limit.current = PAGE_SIZE
+    setHasMore(false)
+    setMoreFailed(false)
     setLoadFailed(false)
     setLastRefresh(null)
     setArrivedIds(new Set())
@@ -325,6 +370,38 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     [mailApi, confirmGone],
   )
 
+  // The page after what is on screen. It starts at or before the end of
+  // what is on screen (counted from the mails there are), so it overlaps:
+  // a mail that arrived or was deleted meanwhile may come twice - the merge
+  // by id leaves one out - but none is left out. A page with nothing new
+  // means the overlap was the whole page: the next one is taken then.
+  const loadMore = useCallback(async () => {
+    const tok = tokenRef.current
+    if (!tok || moreInFlight.current) return
+    const mine = ++moreSeq.current
+    moreInFlight.current = true
+    setLoadingMore(true)
+    setMoreFailed(false)
+    let page = Math.floor(count.current / PAGE_SIZE) + 1
+    try {
+      for (let taken = 0; taken < 5; taken++) {
+        const got = await takePage(tok, page, live.current.search)
+        if (tokenRef.current !== tok || moreSeq.current !== mine) return
+        setHasMore(got.data.has_next)
+        if (!got.data.has_next || got.fresh) break
+        page += 1
+      }
+    } catch {
+      if (tokenRef.current !== tok || moreSeq.current !== mine) return
+      setMoreFailed(true)
+    } finally {
+      if (tokenRef.current === tok && moreSeq.current === mine) {
+        moreInFlight.current = false
+        setLoadingMore(false)
+      }
+    }
+  }, [mailApi])
+
   // Search now, for this text: Enter, the button, or clearing the field (a
   // clear must not wait for the state update to re-render first).
   const runSearch = useCallback(
@@ -354,6 +431,10 @@ export function useInbox({ mailApi, token, onGone, expiresAt, onExpired }: UseIn
     unseen,
     staggerIds,
     unreadCount,
+    hasMore,
+    loadingMore,
+    moreFailed,
+    loadMore,
     refresh: useCallback(() => fetchEmails(), [fetchEmails]),
     runSearch,
     openEmail,

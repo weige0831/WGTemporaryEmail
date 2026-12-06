@@ -56,6 +56,8 @@ export const hi: Partial<Dict> = {
     usernameLabel: "उपयोगकर्ता नाम",
     domainLabel: "डोमेन",
     unreadCount: "अपठित: {n}",
+    loadMore: "पुराने ईमेल लोड करें",
+    loadMoreFailed: "पुराने ईमेल लोड नहीं हो सके।",
   },
   about: {
     aboutTitle: "WGTemporaryEmail के बारे में",
@@ -162,6 +164,7 @@ export const hi: Partial<Dict> = {
     usernameTaken: "यह उपयोगकर्ता नाम पहले से लिया गया है",
     needUsername: "उपयोगकर्ता नाम दर्ज करें",
     usernameInvalid: "यह नाम इस्तेमाल नहीं हो सकता: 3–64 अक्षर, अंक, बिंदु, हाइफ़न या अंडरस्कोर, और वह नाम नहीं जो सर्वर ने रखा है।",
+    logoutConfirm: "साइन आउट करने पर यह ब्राउज़र इस मेलबॉक्स का एक्सेस टोकन नहीं रखेगा। टोकन नोट न करने पर आप इसमें दोबारा नहीं आ सकते।",
   },
   mailView: {
     remoteBlocked: "दूसरे सर्वर की छवियाँ नहीं दिखाई जातीं: उन्हें लोड करने से भेजने वाले को पता चल जाएगा कि यह मेल खोला गया है।",
@@ -186,6 +189,7 @@ export const hi: Partial<Dict> = {
     toDark: "गहरी थीम पर जाएँ",
     reload: "फिर से लोड करें",
     copyFailed: "कॉपी नहीं हो सका। टेक्स्ट चुनकर इसे हाथ से कॉपी करें।",
+    confirm: "पुष्टि करें",
   },
   ui: {
     clickToCopy: "कॉपी करने के लिए क्लिक करें",

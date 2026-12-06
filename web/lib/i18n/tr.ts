@@ -56,6 +56,8 @@ export const tr: Partial<Dict> = {
     usernameLabel: "Kullanıcı adı",
     domainLabel: "Alan adı",
     unreadCount: "Okunmamış: {n}",
+    loadMore: "Daha eski e-postaları yükle",
+    loadMoreFailed: "Daha eski e-postalar yüklenemedi.",
   },
   about: {
     aboutTitle: "WGTemporaryEmail Hakkında",
@@ -162,6 +164,7 @@ export const tr: Partial<Dict> = {
     usernameTaken: "Bu kullanıcı adı zaten alınmış",
     needUsername: "Bir kullanıcı adı girin",
     usernameInvalid: "Bu ad kullanılamaz: 3-64 harf, rakam, nokta, kısa çizgi veya alt çizgi; sunucunun ayırdığı bir ad olmamalı.",
+    logoutConfirm: "Çıkış yapınca bu tarayıcı bu kutunun erişim jetonunu tutmayı bırakır. Jetonu not almadıysanız kutuya geri dönemezsiniz.",
   },
   mailView: {
     remoteBlocked: "Diğer sunuculardaki görseller gösterilmiyor: yüklenmeleri, gönderene bu e-postanın açıldığını bildirir.",
@@ -186,6 +189,7 @@ export const tr: Partial<Dict> = {
     toDark: "Koyu temaya geç",
     reload: "Yeniden yükle",
     copyFailed: "Kopyalanamadı. Metni seçip elle kopyalayın.",
+    confirm: "Onayla",
   },
   ui: {
     clickToCopy: "Kopyalamak için tıkla",

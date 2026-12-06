@@ -56,6 +56,8 @@ export const zhTW: Partial<Dict> = {
     usernameLabel: "使用者名稱",
     domainLabel: "網域",
     unreadCount: "未讀 {n} 封",
+    loadMore: "載入更早的郵件",
+    loadMoreFailed: "更早的郵件沒有載入出來。",
   },
   about: {
     aboutTitle: "關於 WGTemporaryEmail",
@@ -162,6 +164,7 @@ export const zhTW: Partial<Dict> = {
     usernameTaken: "該使用者名稱已被使用",
     needUsername: "請輸入使用者名稱",
     usernameInvalid: "這個使用者名稱不可用：請使用 3–64 個字母、數字、點、連字號或底線，且不能是伺服器保留的名稱。",
+    logoutConfirm: "登出後，這個瀏覽器不再保存這個信箱的存取權杖。如果沒有記下權杖，就無法再進入它。",
   },
   mailView: {
     remoteBlocked: "未顯示來自其他伺服器的圖片：載入圖片會讓寄件者知道這封郵件已被開啟。",
@@ -186,6 +189,7 @@ export const zhTW: Partial<Dict> = {
     toDark: "切換至深色主題",
     reload: "重新載入",
     copyFailed: "複製失敗，請手動選取文字複製。",
+    confirm: "確定",
   },
   ui: {
     clickToCopy: "點擊複製",

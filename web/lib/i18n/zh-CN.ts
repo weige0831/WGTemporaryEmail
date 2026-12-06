@@ -20,6 +20,7 @@ export const zhCN: Partial<Dict> = {
     toDark: "切换到深色主题",
     reload: "重新加载",
     copyFailed: "复制失败，请手动选中文字复制。",
+    confirm: "确定",
   },
   ui: {
     clickToCopy: "点击复制",
@@ -87,6 +88,8 @@ export const zhCN: Partial<Dict> = {
     expiredNewAddress: "{old} 已过期。新地址：{new}",
     expiredNow: "已过期，正在为你生成新地址…",
     unreadCount: "未读 {n} 封",
+    loadMore: "加载更早的邮件",
+    loadMoreFailed: "更早的邮件没有加载出来。",
   },
   about: {
     aboutTitle: "关于 WGTemporaryEmail",
@@ -193,6 +196,7 @@ export const zhCN: Partial<Dict> = {
     usernameTaken: "该用户名已被占用",
     needUsername: "请输入用户名",
     usernameInvalid: "这个用户名不可用：请使用 3–64 个字母、数字、点、连字符或下划线，且不能是服务器保留的名称。",
+    logoutConfirm: "退出后，这个浏览器不再保存这个邮箱的访问令牌。如果没有记下令牌，就无法再进入它。",
   },
   mailView: {
     remoteBlocked: "未显示来自其他服务器的图片：加载图片会让发件人知道这封邮件已被打开。",

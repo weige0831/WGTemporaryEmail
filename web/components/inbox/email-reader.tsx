@@ -18,6 +18,7 @@ import {
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { IconButton } from "@/components/ui/icon-button"
+import { buttonVariants } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { EmailHtmlFrame } from "@/components/email-html"
@@ -52,8 +53,11 @@ function attachmentKind(name: string): { Icon: ComponentType<{ className?: strin
 function AttachmentCard({ attachment, href }: { attachment: AttachmentInfo; href: string }) {
   const { Icon, tile } = attachmentKind(attachment.filename)
   return (
+    // A download, with the name of the file (it opened a tab with the
+    // picture or the sheet in it, under the browser's own name for it).
     <a
       href={href}
+      download={attachment.filename}
       target="_blank"
       rel="noopener noreferrer"
       className="group flex min-h-11 items-center gap-3 rounded-lg border bg-background px-3 py-2 text-sm transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-px hover:border-ring hover:shadow-xs active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -216,15 +220,20 @@ export function EmailReader({
                     <ToggleGroupItem value="plain">{t("home.plain")}</ToggleGroupItem>
                   </ToggleGroup>
                 )}
-                <IconButton
-                  label={t("ui.downloadRaw")}
-                  tipSide="bottom"
-                  onClick={() =>
-                    token && window.open(mailApi.getRawEmailUrl(token, email.id), "_blank", "noopener,noreferrer")
-                  }
-                >
-                  <Download className="h-4 w-4" />
-                </IconButton>
+                {/* A link that downloads, not a window opened by script (which
+                    the blocker of pop-ups stops unless it is a plain click). */}
+                {token && (
+                  <a
+                    href={mailApi.getRawEmailUrl(token, email.id)}
+                    download={`mail-${email.received_at.slice(0, 10)}.eml`}
+                    aria-label={t("ui.downloadRaw")}
+                    data-tip={t("ui.downloadRaw")}
+                    data-tip-side="bottom"
+                    className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "tip text-muted-foreground hover:text-foreground")}
+                  >
+                    <Download className="h-4 w-4" aria-hidden />
+                  </a>
+                )}
                 <IconButton
                   label={t("common.delete")}
                   tipSide="bottom"

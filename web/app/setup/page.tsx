@@ -1,9 +1,9 @@
 "use client"
 
-import { useEffect, useState, type ComponentType, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
 import { useRouter } from "next/navigation"
 import Link from "next/link"
-import { Globe, KeyRound, LoaderCircle, Plus, Rocket, Server, Settings2, ShieldCheck, Trash2 } from "lucide-react"
+import { Check, Globe, KeyRound, LoaderCircle, Plus, Rocket, Server, Settings2, ShieldCheck, Trash2 } from "lucide-react"
 import { Brand } from "@/components/brand"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { ThemeToggle } from "@/components/theme-toggle"
@@ -34,40 +34,79 @@ function looksLikeIP(value: string): boolean {
   return /^(\d{1,3}\.){3}\d{1,3}$/.test(value)
 }
 
-// One thing to fill in on the first-run page: what it is, and the fields. The
-// colour of the tile is the step's (tone: which of the TONES), so that the
-// five are told apart at a glance.
-function Section({
-  icon: Icon,
+// What the server says when it refuses the whole request as badly formed (a
+// list of what was wrong with what was given), as one sentence to read.
+function refusalOf(data: unknown, fallback: string): string {
+  const detail = (data as { detail?: unknown } | null)?.detail
+  if (typeof detail === "string" && detail.trim()) return detail
+  if (Array.isArray(detail)) {
+    const parts = detail.map((item) => {
+      const where = Array.isArray(item?.loc) ? item.loc.filter((part: unknown) => part !== "body").join(".") : ""
+      return [where, typeof item?.msg === "string" ? item.msg : ""].filter(Boolean).join(": ")
+    })
+    if (parts.some(Boolean)) return parts.filter(Boolean).join("; ")
+  }
+  return fallback
+}
+
+// One step of the first-run page: its number in the tint of the step, what
+// it is about, and what is filled in there.
+function Step({
+  id,
+  n,
   tone,
   title,
   description,
   children,
 }: {
-  icon: ComponentType<{ className?: string }>
+  id: string
+  n: number
   tone: number
   title: string
   description: string
   children: ReactNode
 }) {
   return (
-    <section className="space-y-3">
+    <section id={id} aria-labelledby={`${id}-title`} className="scroll-mt-28 space-y-5">
       <div className="flex items-start gap-3">
-        <span className={cn("grid h-9 w-9 shrink-0 place-items-center rounded-lg", toneOf(tone))}>
-          <Icon className="h-4 w-4" aria-hidden />
+        <span className={cn("grid h-10 w-10 shrink-0 place-items-center rounded-xl text-base font-semibold tabular-nums", toneOf(tone))}>
+          {n}
         </span>
-        <div>
-          <h2 className="text-base font-semibold leading-6">{title}</h2>
+        <div className="min-w-0">
+          <h2 id={`${id}-title`} className="text-lg font-semibold leading-6">
+            {title}
+          </h2>
           <p className="mt-0.5 text-sm leading-relaxed text-muted-foreground">{description}</p>
         </div>
       </div>
-      <div className="sm:ps-12">{children}</div>
+      <div className="space-y-5 sm:ps-[3.25rem]">{children}</div>
     </section>
   )
 }
 
-// The first-run page: the six things a new installation needs, then what to
-// write down and what to tell DNS.
+// One thing to fill in inside a step: what it is, and the field.
+function Field({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="space-y-2">
+      <h3 className="text-sm font-medium leading-5">{title}</h3>
+      {description && <p className="-mt-1 text-xs leading-relaxed text-muted-foreground">{description}</p>}
+      {children}
+    </div>
+  )
+}
+
+// The first-run page, in three steps: who may set this up, what it receives
+// mail for, and what can be left as it is. A list of the steps stands beside
+// them (over them on a phone): each says whether what it needs is there, and
+// goes to its step.
 export default function SetupWizard() {
   const router = useRouter()
   const { t } = useI18n()
@@ -88,17 +127,27 @@ export default function SetupWizard() {
   const [lifetime, setLifetime] = useState("24")
   const [maxStorage, setMaxStorage] = useState("1024")
   const [allowCustom, setAllowCustom] = useState(true)
+  // The step that is being looked at (or was gone to last).
+  const [current, setCurrent] = useState(0)
 
   useDocumentTitle(t("setup.setupTitle"))
 
+  // The message of an unreachable backend is in the language of the moment
+  // it is shown in; the status is asked for once, however often that changes.
+  const tRef = useRef(t)
+  tRef.current = t
+
   useEffect(() => {
+    let live = true
     ;(async () => {
       try {
         const res = await fetch(`${API_URL}/api/v1/setup/status`)
+        if (!live) return
         if (!res.ok) {
           throw new Error(`setup status ${res.status}`)
         }
         const data = await res.json()
+        if (!live) return
         if (data.initialized === true) {
           router.replace("/")
           return
@@ -111,11 +160,15 @@ export default function SetupWizard() {
         }
         setLoading(false)
       } catch {
-        setError(t("setup.backendUnreachable"))
+        if (!live) return
+        setError(tRef.current("setup.backendUnreachable"))
         setLoading(false)
       }
     })()
-  }, [router, t])
+    return () => {
+      live = false
+    }
+  }, [router])
 
   const updateDomain = (index: number, value: string) => {
     const next = [...domains]
@@ -167,8 +220,9 @@ export default function SetupWizard() {
       })
       const data = await res.json()
       if (!res.ok) {
-        const detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data)
-        setError(detail || `Setup failed (${res.status})`)
+        // A sentence, whoever says it: the server's own word, or what it
+        // found wrong with what was given (which came as raw JSON).
+        setError(refusalOf(data, `Setup failed (${res.status})`))
         return
       }
       setResult(data)
@@ -179,18 +233,95 @@ export default function SetupWizard() {
     }
   }
 
+  const steps = [
+    {
+      id: "setup-access",
+      n: 1,
+      tone: 1,
+      icon: KeyRound,
+      title: t("setup.stepAccess"),
+      // A token to give, or one made here.
+      done: adminToken.trim() !== "",
+    },
+    {
+      id: "setup-mail",
+      n: 2,
+      tone: 7,
+      icon: Globe,
+      title: t("setup.stepMail"),
+      done: domains.some((d) => d.trim()) && Boolean(hostname.trim()),
+    },
+    {
+      id: "setup-options",
+      n: 3,
+      tone: 4,
+      icon: Settings2,
+      title: t("setup.optionalSection"),
+      done: null,
+    },
+  ]
+
+  // The step in view is the current one.
+  useEffect(() => {
+    if (typeof IntersectionObserver === "undefined") return
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) setCurrent(steps.findIndex((step) => step.id === entry.target.id))
+        }
+      },
+      { rootMargin: "-25% 0px -60% 0px" },
+    )
+    for (const step of steps) {
+      const el = document.getElementById(step.id)
+      if (el) observer.observe(el)
+    }
+    return () => observer.disconnect()
+    // The steps are the same three; their "done" is not what is watched.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, result])
+
+  const stepList = (
+    <nav aria-label={t("setup.stepsLabel")}>
+      <ol className="flex gap-1.5 overflow-x-auto lg:flex-col lg:gap-1">
+        {steps.map((step, index) => {
+          const Icon = step.icon
+          const on = index === current
+          return (
+            <li key={step.id} className="shrink-0 lg:shrink">
+              <a
+                href={`#${step.id}`}
+                aria-current={on ? "step" : undefined}
+                onClick={() => setCurrent(index)}
+                className={cn(
+                  "flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors duration-fast lg:w-full",
+                  on ? "border-transparent bg-accent font-medium text-accent-foreground" : "border-transparent text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
+                )}
+              >
+                <span className={cn("grid h-7 w-7 shrink-0 place-items-center rounded-md", toneOf(step.tone))}>
+                  {step.done ? <Check className="h-4 w-4" aria-hidden /> : <Icon className="h-4 w-4" aria-hidden />}
+                </span>
+                <span className="whitespace-nowrap">{step.title}</span>
+              </a>
+            </li>
+          )
+        })}
+      </ol>
+    </nav>
+  )
+
   const frame = (children: ReactNode) => (
     <div className="relative flex min-h-screen flex-col items-center px-4 py-6 sm:py-10">
       {/* A soft tint of the accent at the very top of the page. */}
       <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
-      <header className="flex w-full max-w-2xl items-center justify-between">
+      <header className="flex w-full max-w-4xl items-center justify-between">
         <Brand />
         <div className="flex items-center gap-0.5">
           <LanguageSwitcher />
           <ThemeToggle />
         </div>
       </header>
-      <main className="flex w-full max-w-2xl flex-1 flex-col justify-center py-8">{children}</main>
+      <main className="flex w-full max-w-4xl flex-1 flex-col justify-center py-8">{children}</main>
     </div>
   )
 
@@ -205,7 +336,7 @@ export default function SetupWizard() {
 
   if (result) {
     return frame(
-      <Card className="w-full animate-fade-up">
+      <Card className="mx-auto w-full max-w-2xl animate-fade-up">
         <CardHeader className="items-center text-center sm:p-8">
           {/* The tick draws itself: the page's one moment of motion. */}
           <span className="mb-4 grid h-16 w-16 animate-scale-in place-items-center rounded-full bg-success/10 text-success">
@@ -237,13 +368,11 @@ export default function SetupWizard() {
             <h3 className="text-sm font-medium">{t("setup.dnsLabel")}</h3>
             <div className="mt-2 space-y-3 rounded-lg border bg-muted/40 p-4 font-mono text-xs leading-relaxed dark:bg-muted/20">
               <div>
-                <span className="text-muted-foreground">{t("setup.aRecord")}</span> {result.hostname}. →{" "}
-                {serverIp || t("setup.yourServerIp")}
+                <span className="text-muted-foreground">{t("setup.aRecord")}</span> {result.hostname}. → {serverIp || t("setup.yourServerIp")}
               </div>
               {result.domains.map((d) => (
                 <div key={d}>
-                  <span className="text-muted-foreground">{t("setup.mxRecord", { domain: d })}</span> {d}. → MX 10{" "}
-                  {result.hostname}.
+                  <span className="text-muted-foreground">{t("setup.mxRecord", { domain: d })}</span> {d}. → MX 10 {result.hostname}.
                 </div>
               ))}
             </div>
@@ -268,103 +397,108 @@ export default function SetupWizard() {
   }
 
   return frame(
-    <Card className="animate-fade-up">
-      <CardHeader className="border-b border-border/60 sm:p-6">
-        <div className="flex items-center gap-3">
-          <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${toneOf(5)}`}>
-            <Rocket className="h-5 w-5" aria-hidden />
-          </span>
-          <div>
-            <CardTitle className="text-xl">{t("setup.setupTitle")}</CardTitle>
-            <CardDescription>{t("setup.setupIntro")}</CardDescription>
+    <div className="grid w-full gap-5 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start">
+      {/* The steps: over the card on a phone, beside it from lg on, where
+          they stay in view while the card is scrolled. */}
+      <aside className="lg:sticky lg:top-10">{stepList}</aside>
+      <Card className="min-w-0 animate-fade-up">
+        <CardHeader className="border-b border-border/60 sm:p-6">
+          <div className="flex items-center gap-3">
+            <span className={cn("grid h-11 w-11 shrink-0 place-items-center rounded-xl", toneOf(5))}>
+              <Rocket className="h-5 w-5" aria-hidden />
+            </span>
+            <div>
+              <CardTitle className="text-xl">{t("setup.setupTitle")}</CardTitle>
+              <CardDescription>{t("setup.setupIntro")}</CardDescription>
+            </div>
           </div>
-        </div>
-      </CardHeader>
-      {error && (
-        <div className="px-6 pt-4">
-          <Alert variant="destructive" className="animate-fade-down">
-            {error}
-          </Alert>
-        </div>
-      )}
-      <CardContent className="space-y-8 p-6">
-        <Section icon={KeyRound} tone={1} title={t("setup.setupKeySection")} description={t("setup.setupKeyDesc")}>
-          <Input
-            value={setupKey}
-            aria-label={t("setup.setupKeySection")}
-            placeholder={t("setup.setupKeyPlaceholder")}
-            onChange={(e) => setSetupKey(e.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            className="font-mono"
-          />
-        </Section>
-
-        <Section icon={Globe} tone={7} title={t("setup.domainsSection")} description={t("setup.domainsDesc")}>
-          <div className="space-y-2">
-            {domains.map((d, i) => (
-              <div key={i} className="flex gap-2">
+        </CardHeader>
+        {error && (
+          <div className="px-6 pt-4">
+            <Alert variant="destructive" className="animate-fade-down">
+              {error}
+            </Alert>
+          </div>
+        )}
+        <CardContent className="space-y-10 p-6">
+          <Step id="setup-access" n={1} tone={1} title={t("setup.stepAccess")} description={t("setup.stepAccessDesc")}>
+            <Field title={t("setup.setupKeySection")} description={t("setup.setupKeyDesc")}>
+              <Input
+                value={setupKey}
+                aria-label={t("setup.setupKeySection")}
+                placeholder={t("setup.setupKeyPlaceholder")}
+                onChange={(e) => setSetupKey(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                className="font-mono"
+              />
+            </Field>
+            <Field title={t("setup.tokenSection")} description={t("setup.tokenDesc")}>
+              <div className="flex gap-2">
                 <Input
-                  value={d}
-                  aria-label={`${t("setup.domainsSection")} ${i + 1}`}
-                  placeholder={i === 0 ? "example.com" : "temp.example.com"}
-                  onChange={(e) => updateDomain(i, e.target.value)}
+                  value={adminToken}
+                  aria-label={t("setup.tokenSection")}
+                  placeholder={t("setup.tokenPlaceholder")}
+                  onChange={(e) => setAdminToken(e.target.value)}
+                  autoComplete="off"
                   spellCheck={false}
-                  className="font-mono"
+                  className="min-w-0 font-mono"
                 />
-                <IconButton
-                  label={t("common.delete")}
-                  size="icon"
-                  variant="outline"
-                  tipSide="bottom"
-                  onClick={() => setDomains(domains.filter((_, j) => j !== i))}
-                  disabled={domains.length <= 1}
-                  className="shrink-0 hover:bg-destructive/10 hover:text-destructive"
-                >
-                  <Trash2 className="h-4 w-4" aria-hidden />
-                </IconButton>
+                <Button variant="outline" onClick={generateToken} className="shrink-0">
+                  {t("setup.generate")}
+                </Button>
               </div>
-            ))}
-            <Button variant="outline" size="sm" onClick={() => setDomains([...domains, ""])}>
-              <Plus className="h-4 w-4" aria-hidden />
-              {t("setup.addDomain")}
-            </Button>
-          </div>
-        </Section>
+            </Field>
+          </Step>
 
-        <Section icon={Server} tone={0} title={t("setup.hostnameSection")} description={t("setup.hostnameDesc")}>
-          <Input
-            value={hostname}
-            aria-label={t("setup.hostnameSection")}
-            placeholder={t("setup.webHostnamePlaceholder")}
-            onChange={(e) => {
-              setHostname(e.target.value)
-              setHostnameTouched(true)
-            }}
-            spellCheck={false}
-            className="font-mono"
-          />
-        </Section>
+          <Step id="setup-mail" n={2} tone={7} title={t("setup.stepMail")} description={t("setup.stepMailDesc")}>
+            <Field title={t("setup.domainsSection")} description={t("setup.domainsDesc")}>
+              <div className="space-y-2">
+                {domains.map((d, i) => (
+                  <div key={i} className="flex gap-2">
+                    <Input
+                      value={d}
+                      aria-label={`${t("setup.domainsSection")} ${i + 1}`}
+                      placeholder={i === 0 ? "example.com" : "temp.example.com"}
+                      onChange={(e) => updateDomain(i, e.target.value)}
+                      spellCheck={false}
+                      className="font-mono"
+                    />
+                    <IconButton
+                      label={t("common.delete")}
+                      size="icon"
+                      variant="outline"
+                      tipSide="bottom"
+                      onClick={() => setDomains(domains.filter((_, j) => j !== i))}
+                      disabled={domains.length <= 1}
+                      className="shrink-0 hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                  </div>
+                ))}
+                <Button variant="outline" size="sm" onClick={() => setDomains([...domains, ""])}>
+                  <Plus className="h-4 w-4" aria-hidden />
+                  {t("setup.addDomain")}
+                </Button>
+              </div>
+            </Field>
+            <Field title={t("setup.hostnameSection")} description={t("setup.hostnameDesc")}>
+              <Input
+                value={hostname}
+                aria-label={t("setup.hostnameSection")}
+                placeholder={t("setup.webHostnamePlaceholder")}
+                onChange={(e) => {
+                  setHostname(e.target.value)
+                  setHostnameTouched(true)
+                }}
+                spellCheck={false}
+                className="font-mono"
+              />
+            </Field>
+          </Step>
 
-        <Section icon={ShieldCheck} tone={6} title={t("setup.tokenSection")} description={t("setup.tokenDesc")}>
-          <div className="flex gap-2">
-            <Input
-              value={adminToken}
-              aria-label={t("setup.tokenSection")}
-              placeholder={t("setup.tokenPlaceholder")}
-              onChange={(e) => setAdminToken(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              className="min-w-0 font-mono"
-            />
-            <Button variant="outline" onClick={generateToken} className="shrink-0">
-              {t("setup.generate")}
-            </Button>
-          </div>
-        </Section>
-
-        <Section icon={Settings2} tone={4} title={t("setup.optionalSection")} description={t("setup.optionalDesc")}>
-          <div className="space-y-4">
+          <Step id="setup-options" n={3} tone={4} title={t("setup.optionalSection")} description={t("setup.optionalDesc")}>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <FormField label={t("setup.lifetimeLabel")} htmlFor="setup-lifetime">
                 <Input id="setup-lifetime" type="number" min={1} value={lifetime} onChange={(e) => setLifetime(e.target.value)} />
@@ -379,11 +513,7 @@ export default function SetupWizard() {
               </Label>
               <Switch id="setup-allow-custom" checked={allowCustom} onCheckedChange={setAllowCustom} />
             </div>
-            <FormField
-              label={t("setup.webHostnameLabel")}
-              htmlFor="setup-web-hostname"
-              description={t("setup.webHostnameHint")}
-            >
+            <FormField label={t("setup.webHostnameLabel")} htmlFor="setup-web-hostname" description={t("setup.webHostnameHint")}>
               <Input
                 id="setup-web-hostname"
                 value={webHostname}
@@ -403,13 +533,13 @@ export default function SetupWizard() {
                 className="font-mono"
               />
             </FormField>
-          </div>
-        </Section>
+          </Step>
 
-        <Button onClick={handleSave} loading={saving} className="h-11 w-full text-base">
-          {saving ? t("setup.saving") : t("setup.saveBtn")}
-        </Button>
-      </CardContent>
-    </Card>
+          <Button onClick={handleSave} loading={saving} className="h-11 w-full text-base">
+            {saving ? t("setup.saving") : t("setup.saveBtn")}
+          </Button>
+        </CardContent>
+      </Card>
+    </div>
   )
 }

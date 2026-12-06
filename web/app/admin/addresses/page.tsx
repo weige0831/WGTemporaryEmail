@@ -2,10 +2,15 @@
 
 import { useEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
-import { Search, Trash2, Eye, RefreshCw, LoaderCircle } from "lucide-react"
+import { Trash2, Eye, RefreshCw, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Card, CardContent } from "@/components/ui/card"
+import { IconButton } from "@/components/ui/icon-button"
+import { DataTable, Td, Th } from "@/components/admin/data-table"
+import { Pagination } from "@/components/admin/pagination"
+import { SearchInput } from "@/components/admin/search-input"
+import { PageHeader } from "@/components/admin/page-header"
+import { useConfirm } from "@/components/admin/confirm-provider"
+import { cn } from "@/lib/utils"
 import { Badge } from "@/components/ui/badge"
 import {
   Dialog,
@@ -28,6 +33,7 @@ const PER_PAGE = 20
 
 export default function AdminAddresses() {
   const { t } = useI18n()
+  const confirm = useConfirm()
   const router = useRouter()
   const [data, setData] = useState<AdminAddressList | null>(null)
   const [page, setPage] = useState(1)
@@ -106,7 +112,8 @@ export default function AdminAddresses() {
   }
 
   const handleDelete = async (id: string) => {
-    if (!confirm(t("admin.deleteAddressConfirm"))) return
+    const yes = await confirm({ title: t("common.delete"), description: t("admin.deleteAddressConfirm"), confirmLabel: t("common.delete") })
+    if (!yes) return
     try {
       await adminApi.deleteAddress(id)
       if (viewing === id) closeDetail()
@@ -127,33 +134,22 @@ export default function AdminAddresses() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-xl sm:text-2xl font-bold">{t("admin.addressesTitle")}</h1>
-
-      <div className="flex gap-2">
-        <div className="relative flex-1 max-w-md">
-          <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-          <Input
-            placeholder={t("admin.searchAddressesPlaceholder")}
-            aria-label={t("admin.searchAddressesPlaceholder")}
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            // Not the Enter that ends an IME composition (Safari sends it as
-            // a plain one).
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.nativeEvent.isComposing) handleSearch()
-            }}
-            className="pl-8"
-          />
-        </div>
-        <Button onClick={handleSearch} variant="outline">
-          {t("admin.search")}
-        </Button>
-        <Button onClick={() => fetchAddresses()} variant="ghost" size="icon"
-              aria-label={t("admin.refresh")}
-              title={t("admin.refresh")} disabled={loading}>
-          <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      <PageHeader
+        title={t("admin.addressesTitle")}
+        actions={
+          <>
+            <SearchInput
+              value={searchInput}
+              onChange={setSearchInput}
+              onSearch={handleSearch}
+              placeholder={t("admin.searchAddressesPlaceholder")}
+            />
+            <IconButton label={t("admin.refresh")} onClick={() => fetchAddresses()} disabled={loading}>
+              <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
+            </IconButton>
+          </>
+        }
+      />
 
       {error && (
         <p role="alert" className="text-sm text-destructive">
@@ -161,102 +157,66 @@ export default function AdminAddresses() {
         </p>
       )}
 
-      <Card>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-          <table className="w-full text-sm min-w-[720px]">
-            <thead>
-              <tr className="border-b text-left text-muted-foreground">
-                <th scope="col" className="p-3 font-medium">{t("admin.emailCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.statusCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.emailCountCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.unreadCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.createdCol")}</th>
-                <th scope="col" className="p-3 font-medium">{t("admin.expiresCol")}</th>
-                <th scope="col" className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+      <DataTable
+        loading={loading && !data}
+        columns={7}
+        minWidth={720}
+        empty={data && data.items.length === 0 ? (search ? t("ui.noMatches") : t("admin.noAddresses")) : null}
+      >
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b bg-muted/40 text-muted-foreground">
+              <Th>{t("admin.emailCol")}</Th>
+              <Th>{t("admin.statusCol")}</Th>
+              <Th>{t("admin.emailCountCol")}</Th>
+              <Th>{t("admin.unreadCol")}</Th>
+              <Th className="whitespace-nowrap">{t("admin.createdCol")}</Th>
+              <Th className="whitespace-nowrap">{t("admin.expiresCol")}</Th>
+              <Th className="text-end">{t("admin.actionsCol")}</Th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {data?.items.map((a) => (
+              <tr key={a.id} className="transition-colors duration-fast hover:bg-accent/50">
+                <Td className="max-w-[260px] truncate font-mono text-xs">{a.email}</Td>
+                <Td>{statusBadge(a)}</Td>
+                <Td className="tabular-nums">{a.email_count}</Td>
+                <Td className="tabular-nums">{a.unread_count > 0 ? <Badge variant="default">{a.unread_count}</Badge> : "0"}</Td>
+                <Td className="whitespace-nowrap text-muted-foreground tabular-nums">{formatDateTime(a.created_at)}</Td>
+                <Td className="whitespace-nowrap text-muted-foreground tabular-nums">
+                  {a.address_type === "permanent" ? t("admin.neverExpires") : formatDateTime(a.expires_at)}
+                </Td>
+                <Td className="whitespace-nowrap text-end">
+                  <Button size="sm" variant="ghost" onClick={() => handleView(a.id)}>
+                    <Eye className="me-1 h-4 w-4" aria-hidden />
+                    {t("admin.view")}
+                  </Button>
+                  <IconButton
+                    size="icon-sm"
+                    label={t("admin.deleteAddressBtn")}
+                    onClick={() => handleDelete(a.id)}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </IconButton>
+                </Td>
               </tr>
-            </thead>
-            <tbody className="divide-y">
-              {data?.items.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="p-6 text-center text-muted-foreground">
-                    {search ? t("ui.noMatches") : t("admin.noAddresses")}
-                  </td>
-                </tr>
-              )}
-              {data?.items.map((a) => (
-                <tr key={a.id} className="hover:bg-accent/50">
-                  <td className="p-3 font-mono max-w-[260px] truncate">{a.email}</td>
-                  <td className="p-3">{statusBadge(a)}</td>
-                  <td className="p-3">{a.email_count}</td>
-                  <td className="p-3">
-                    {a.unread_count > 0 ? (
-                      <Badge variant="default">{a.unread_count}</Badge>
-                    ) : (
-                      "0"
-                    )}
-                  </td>
-                  <td className="p-3 whitespace-nowrap text-muted-foreground">
-                    {formatDateTime(a.created_at)}
-                  </td>
-                  <td className="p-3 whitespace-nowrap text-muted-foreground">
-                    {a.address_type === "permanent" ? t("admin.neverExpires") : formatDateTime(a.expires_at)}
-                  </td>
-                  <td className="p-3 text-right whitespace-nowrap">
-                    <Button size="sm" variant="ghost" onClick={() => handleView(a.id)}>
-                      <Eye className="h-4 w-4 mr-1" />
-                      {t("admin.view")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleDelete(a.id)}
-                      aria-label={t("admin.deleteAddressBtn")}
-                      title={t("admin.deleteAddressBtn")}
-                    >
-                      <Trash2 className="h-4 w-4 text-destructive" />
-                    </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          </div>
-        </CardContent>
-      </Card>
+            ))}
+          </tbody>
+        </table>
+      </DataTable>
 
-      {data && data.total > 0 && (
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <span>
-            {t("admin.totalItems", { n: data.total })} · {t("admin.pageOf", { p: data.page, n: Math.max(1, Math.ceil(data.total / PER_PAGE)) })}
-          </span>
-          <div className="flex gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={page <= 1}
-              onClick={() => {
-                const p = page - 1
-                setPage(p)
-                fetchAddresses(p)
-              }}
-            >
-              {t("admin.prev")}
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!data.has_next}
-              onClick={() => {
-                const p = page + 1
-                setPage(p)
-                fetchAddresses(p)
-              }}
-            >
-              {t("admin.next")}
-            </Button>
-          </div>
-        </div>
+      {data && (
+        <Pagination
+          page={page}
+          perPage={PER_PAGE}
+          total={data.total}
+          hasNext={data.has_next}
+          onPage={(p) => {
+            setPage(p)
+            fetchAddresses(p)
+          }}
+        />
       )}
 
       <Dialog open={viewing !== null} onOpenChange={(open) => !open && closeDetail()}>
@@ -317,7 +277,7 @@ export default function AdminAddresses() {
                   onClick={() => handleDelete(detail.id)}
                   className="w-full"
                 >
-                  <Trash2 className="h-4 w-4 mr-2" />
+                  <Trash2 className="h-4 w-4 me-2" aria-hidden />
                   {t("admin.deleteAddressBtn")}
                 </Button>
               </div>

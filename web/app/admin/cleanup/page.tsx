@@ -1,14 +1,20 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { Trash2, CircleCheck, CircleAlert, Mail, FileText, HardDrive, Package, ScrollText } from "lucide-react"
+import { Trash2, CircleCheck, Mail, FileText, HardDrive, Package, ScrollText, LoaderCircle } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { adminApi, ApiError, type AdminStats, formatDateTime, formatBytesZh } from "@/lib/admin-api"
+import { Alert } from "@/components/ui/alert"
+import { PageHeader } from "@/components/admin/page-header"
+import { useConfirm } from "@/components/admin/confirm-provider"
+import { toneOf } from "@/components/tones"
+import { adminApi, ApiError, type AdminStats, formatDateTime } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
+import { formatBytes } from "@/lib/utils"
 
 export default function AdminCleanup() {
   const { t } = useI18n()
+  const confirm = useConfirm()
   const [stats, setStats] = useState<AdminStats | null>(null)
   const [running, setRunning] = useState(false)
   const [result, setResult] = useState<{
@@ -35,7 +41,8 @@ export default function AdminCleanup() {
   }, [])
 
   const handleRun = async () => {
-    if (!confirm(t("admin.cleanupConfirm"))) return
+    const yes = await confirm({ title: t("admin.runNow"), description: t("admin.cleanupConfirm"), confirmLabel: t("admin.runNow") })
+    if (!yes) return
     setRunning(true)
     setError("")
     setResult(null)
@@ -59,33 +66,34 @@ export default function AdminCleanup() {
     }
   }
 
+  // 0 is a setting (no cap), not a number of megabytes: said so, in place
+  // of "0 MB" and of "30" before the figures are in.
+  const hours = stats?.cleanup_interval_hours
+  const capOn = stats != null && stats.max_storage_mb > 0
+  const hourText = hours == null ? "-" : String(hours)
+
   // 自动清理机制清单
   const autoItems = [
     {
       icon: Mail,
-      text: t("admin.autoCleanupMail", {
-        h: stats?.cleanup_interval_hours ?? "-",
-        m: stats?.max_storage_mb ?? "-",
-      }),
+      tone: toneOf(2),
+      text: stats == null || capOn ? t("admin.autoCleanupMail", { h: hourText, m: stats?.max_storage_mb ?? "-" }) : t("admin.autoCleanupMailOff", { h: hourText }),
     },
-    { icon: FileText, text: t("admin.autoCleanupLogs") },
+    { icon: ScrollText, tone: toneOf(8), text: t("admin.autoCleanupLogs") },
     {
-      icon: Mail,
+      icon: FileText,
+      tone: toneOf(6),
       // 0 is a setting, not a missing number: nothing is deleted by age.
-      text:
-        // "-" until the figures are in: 30 was shown, whatever the server had.
-        stats?.permanent_email_retention_days === 0
-          ? t("admin.autoCleanupRetentionOff")
-          : t("admin.autoCleanupRetention", { d: stats?.permanent_email_retention_days ?? "-" }),
+      text: stats?.permanent_email_retention_days === 0 ? t("admin.autoCleanupRetentionOff") : t("admin.autoCleanupRetention", { d: stats?.permanent_email_retention_days ?? "-" }),
     },
-    { icon: HardDrive, text: t("admin.autoCleanupBuild") },
-    { icon: Package, text: t("admin.autoCleanupApt") },
-    { icon: ScrollText, text: t("admin.autoCleanupJournald") },
+    { icon: HardDrive, tone: toneOf(5), text: t("admin.autoCleanupBuild") },
+    { icon: Package, tone: toneOf(4), text: t("admin.autoCleanupApt") },
+    { icon: ScrollText, tone: "bg-secondary text-muted-foreground", text: t("admin.autoCleanupJournald") },
   ]
 
   return (
-    <div className="space-y-4 max-w-2xl">
-      <h1 className="text-xl sm:text-2xl font-bold">{t("admin.cleanupTitle")}</h1>
+    <div className="max-w-3xl space-y-4">
+      <PageHeader title={t("admin.cleanupTitle")} description={t("admin.cleanupSub")} />
 
       {/* 自动清理机制总览 */}
       <Card>
@@ -93,13 +101,15 @@ export default function AdminCleanup() {
           <CardTitle className="text-base">{t("admin.autoCleanupTitle")}</CardTitle>
         </CardHeader>
         <CardContent>
-          <ul className="space-y-2">
-            {autoItems.map((item) => {
+          <ul className="space-y-3">
+            {autoItems.map((item, index) => {
               const Icon = item.icon
               return (
-                <li key={item.text} className="flex items-start gap-2 text-sm">
-                  <Icon className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                  <span className="text-muted-foreground">{item.text}</span>
+                <li key={index} className="flex items-start gap-3 text-sm">
+                  <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${item.tone}`}>
+                    <Icon className="h-4 w-4" aria-hidden />
+                  </span>
+                  <span className="pt-1.5 text-muted-foreground">{item.text}</span>
                 </li>
               )
             })}
@@ -110,55 +120,43 @@ export default function AdminCleanup() {
       {/* 手动清理 */}
       <Card>
         <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Trash2 className="h-4 w-4" />
+          <CardTitle className="flex items-center gap-2 text-base">
+            <Trash2 className="h-4 w-4" aria-hidden />
             {t("admin.cleanupCardTitle")}
           </CardTitle>
           <CardDescription>
-            {t("admin.cleanupDesc", {
-              h: stats?.cleanup_interval_hours ?? "-",
-              m: stats?.max_storage_mb ?? "-",
-            })}
+            {stats != null && !capOn ? t("admin.cleanupDescOff", { h: hourText }) : t("admin.cleanupDesc", { h: hourText, m: stats?.max_storage_mb ?? "-" })}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="text-sm text-muted-foreground">
-            {t("admin.currentAddresses", {
-              total: stats?.total_addresses ?? "-",
-              active: stats?.active_addresses ?? "-",
-            })}
-          </div>
+          <p className="text-sm text-muted-foreground">
+            {t("admin.currentAddresses", { total: stats?.total_addresses ?? "-", active: stats?.active_addresses ?? "-" })}
+          </p>
           <Button onClick={handleRun} disabled={running} variant="destructive">
-            <Trash2 className="h-4 w-4 mr-2" />
+            {running ? <LoaderCircle className="h-4 w-4 animate-spin" aria-hidden /> : <Trash2 className="me-2 h-4 w-4" aria-hidden />}
             {running ? t("admin.cleaning") : t("admin.runNow")}
           </Button>
 
           {error && (
-            <p role="alert" className="text-sm text-destructive flex items-center gap-2">
-              <CircleAlert className="h-4 w-4" />
+            <Alert variant="destructive" role="alert">
               {error}
-            </p>
+            </Alert>
           )}
           {result && (
-            <div role="status" className="text-sm text-primary space-y-1">
-              <p className="flex items-center gap-2">
-                <CircleCheck className="h-4 w-4" />
+            <Alert variant="success" role="status">
+              <p className="flex items-center gap-2 font-medium">
+                <CircleCheck className="h-4 w-4 shrink-0" aria-hidden />
                 {t("admin.cleanupDone", { time: result.at })}
               </p>
-              <ul className="text-xs text-muted-foreground pl-6 space-y-0.5">
+              <ul className="mt-2 list-disc space-y-0.5 ps-5 text-xs text-muted-foreground">
                 <li>{t("admin.deletedAddresses", { n: result.deleted })}</li>
                 <li>{t("admin.deletedEmails", { n: result.emails })}</li>
-                {result.retention > 0 && (
-                  <li>{t("admin.retentionDeletedEmails", { n: result.retention })}</li>
-                )}
+                {result.retention > 0 && <li>{t("admin.retentionDeletedEmails", { n: result.retention })}</li>}
                 <li>
-                  {t("admin.storageChanged", {
-                    a: formatBytesZh(result.before),
-                    b: formatBytesZh(result.after),
-                  })}
+                  {t("admin.storageChanged", { a: formatBytes(result.before), b: formatBytes(result.after) })}
                 </li>
               </ul>
-            </div>
+            </Alert>
           )}
         </CardContent>
       </Card>

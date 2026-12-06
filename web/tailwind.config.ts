@@ -167,6 +167,18 @@ const config: Config = {
           from: { strokeDashoffset: "48" },
           to: { strokeDashoffset: "0" },
         },
+        // A column of a chart, from the ground up (the column's own box is
+        // what scales: transform-box fill-box on it).
+        grow: {
+          from: { transform: "scaleY(0)" },
+          to: { transform: "scaleY(1)" },
+        },
+        // A form that was refused: what was given shakes, once, as a head does.
+        shake: {
+          "0%, 100%": { transform: "translateX(0)" },
+          "20%, 60%": { transform: "translateX(-6px)" },
+          "40%, 80%": { transform: "translateX(6px)" },
+        },
         // An icon that takes the place of another one: a small overshoot.
         pop: {
           "0%": { transform: "scale(0.4)", opacity: "0" },
@@ -193,6 +205,8 @@ const config: Config = {
         page: "fade-in 240ms var(--ease-out)",
         arrive: "arrive 2.5s var(--ease-out) backwards",
         "draw-check": "draw-check 600ms 120ms var(--ease-out) backwards",
+        grow: "grow 480ms var(--ease-out) backwards",
+        shake: "shake 360ms var(--ease-out)",
         pop: "pop 280ms var(--ease-out) backwards",
       },
     },

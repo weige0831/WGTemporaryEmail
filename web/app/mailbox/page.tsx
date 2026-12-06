@@ -12,6 +12,7 @@ import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { CopyButton } from "@/components/ui/copy-button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { FormField } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { api } from "@/lib/api"
@@ -47,6 +48,9 @@ export default function MailboxPage() {
   // signs out, since it is shown only once.
   const [created, setCreated] = useState<{ email: string; token: string } | null>(null)
   const [showToken, setShowToken] = useState(false)
+  // "Leave this mailbox?" is being asked: the token goes with the answer yes,
+  // and without it there is no way back in.
+  const [leaving, setLeaving] = useState(false)
   const [busy, setBusy] = useState(false)
   // The same, for two calls in the same instant (Enter twice, before the
   // page had drawn the busy button).
@@ -239,7 +243,9 @@ export default function MailboxPage() {
             <CopyButton value={email} label={t("home.copy")} />
             <Button
               variant="ghost"
-              onClick={logout}
+              onClick={() => setLeaving(true)}
+              onPointerEnter={ConfirmDialog.preload}
+              onFocus={ConfirmDialog.preload}
               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             >
               <LogOut className="h-4 w-4" aria-hidden />
@@ -248,6 +254,15 @@ export default function MailboxPage() {
           </AddressBar>
 
           <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={api} token={token} />
+          <ConfirmDialog
+            open={leaving}
+            onOpenChange={setLeaving}
+            title={t("mailbox.logout")}
+            description={t("mailbox.logoutConfirm")}
+            confirmLabel={t("mailbox.logout")}
+            cancelLabel={t("common.cancel")}
+            onConfirm={logout}
+          />
         </>
       ) : (
         /* 未登录：创建 / 登录 */

@@ -56,6 +56,8 @@ export const vi: Partial<Dict> = {
     usernameLabel: "Tên người dùng",
     domainLabel: "Tên miền",
     unreadCount: "Chưa đọc: {n}",
+    loadMore: "Tải email cũ hơn",
+    loadMoreFailed: "Không tải được các email cũ hơn.",
   },
   about: {
     aboutTitle: "Giới thiệu về WGTemporaryEmail",
@@ -162,6 +164,7 @@ export const vi: Partial<Dict> = {
     usernameTaken: "Tên người dùng này đã được dùng",
     needUsername: "Nhập tên người dùng",
     usernameInvalid: "Không thể dùng tên này: 3–64 chữ cái, chữ số, dấu chấm, gạch nối hoặc gạch dưới, và không phải tên máy chủ dành riêng.",
+    logoutConfirm: "Khi đăng xuất, trình duyệt này không còn lưu mã truy cập của hộp thư này. Nếu chưa ghi lại mã, bạn sẽ không vào lại được.",
   },
   mailView: {
     remoteBlocked: "Không hiển thị hình ảnh từ máy chủ khác: tải chúng lên sẽ cho người gửi biết thư này đã được mở.",
@@ -186,6 +189,7 @@ export const vi: Partial<Dict> = {
     toDark: "Chuyển sang giao diện tối",
     reload: "Tải lại",
     copyFailed: "Không thể sao chép. Hãy chọn văn bản và sao chép thủ công.",
+    confirm: "Xác nhận",
   },
   ui: {
     clickToCopy: "Nhấn để sao chép",

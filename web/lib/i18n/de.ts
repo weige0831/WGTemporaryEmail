@@ -56,6 +56,8 @@ export const de: Partial<Dict> = {
     usernameLabel: "Benutzername",
     domainLabel: "Domain",
     unreadCount: "Ungelesen: {n}",
+    loadMore: "Ältere E-Mails laden",
+    loadMoreFailed: "Die älteren E-Mails konnten nicht geladen werden.",
   },
   about: {
     aboutTitle: "Über WGTemporaryEmail",
@@ -162,6 +164,7 @@ export const de: Partial<Dict> = {
     usernameTaken: "Dieser Benutzername ist bereits vergeben",
     needUsername: "Bitte einen Benutzernamen eingeben",
     usernameInvalid: "Dieser Name kann nicht verwendet werden: 3–64 Buchstaben, Ziffern, Punkte, Bindestriche oder Unterstriche, und kein vom Server reservierter Name.",
+    logoutConfirm: "Beim Abmelden vergisst dieser Browser das Zugriffstoken dieses Postfachs. Ohne das Token gibt es keinen Weg zurück hinein.",
   },
   mailView: {
     remoteBlocked: "Bilder von anderen Servern werden nicht angezeigt: Ihr Laden würde dem Absender verraten, dass diese Mail geöffnet wurde.",
@@ -186,6 +189,7 @@ export const de: Partial<Dict> = {
     toDark: "Zum dunklen Design wechseln",
     reload: "Neu laden",
     copyFailed: "Kopieren fehlgeschlagen. Markieren Sie den Text und kopieren Sie ihn von Hand.",
+    confirm: "Bestätigen",
   },
   ui: {
     clickToCopy: "Zum Kopieren anklicken",

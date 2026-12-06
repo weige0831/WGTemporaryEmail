@@ -577,10 +577,15 @@ export default function ApiDocsPage() {
         }
         headers[h.name] = v
       }
+      // A test that gets no answer is given up after a while (where the
+      // browser can): every "test" button waits for the one on its way, and
+      // one that stalled left them all waiting for good.
+      const limit = typeof AbortSignal !== "undefined" && typeof (AbortSignal as unknown as { timeout?: unknown }).timeout === "function" ? AbortSignal.timeout(20000) : undefined
       const res = await fetch(url, {
         method: ep.method,
         headers,
         body: ["POST", "PUT", "PATCH"].includes(ep.method) && body ? body : undefined,
+        signal: limit,
       })
       const contentType = res.headers.get("content-type") || ""
       const isTextual = /json|text|xml|rfc822|html/i.test(contentType)

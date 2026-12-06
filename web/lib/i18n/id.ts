@@ -56,6 +56,8 @@ export const id: Partial<Dict> = {
     usernameLabel: "Nama pengguna",
     domainLabel: "Domain",
     unreadCount: "Belum dibaca: {n}",
+    loadMore: "Muat email yang lebih lama",
+    loadMoreFailed: "Email yang lebih lama gagal dimuat.",
   },
   about: {
     aboutTitle: "Tentang WGTemporaryEmail",
@@ -162,6 +164,7 @@ export const id: Partial<Dict> = {
     usernameTaken: "Nama pengguna ini sudah dipakai",
     needUsername: "Masukkan nama pengguna",
     usernameInvalid: "Nama ini tidak dapat digunakan: 3–64 huruf, angka, titik, tanda hubung, atau garis bawah, dan bukan nama yang disimpan server.",
+    logoutConfirm: "Setelah keluar, peramban ini berhenti menyimpan token akses kotak surat ini. Tanpa token, Anda tidak bisa masuk kembali.",
   },
   mailView: {
     remoteBlocked: "Gambar dari server lain tidak ditampilkan: memuatnya akan memberi tahu pengirim bahwa email ini telah dibuka.",
@@ -186,6 +189,7 @@ export const id: Partial<Dict> = {
     toDark: "Beralih ke tema gelap",
     reload: "Muat ulang",
     copyFailed: "Gagal menyalin. Pilih teks dan salin secara manual.",
+    confirm: "Konfirmasi",
   },
   ui: {
     clickToCopy: "Klik untuk menyalin",

@@ -65,6 +65,10 @@ export function InboxPanel({
             onRefresh={inbox.refresh}
             onRetry={inbox.refresh}
             onOpen={inbox.openEmail}
+            hasMore={inbox.hasMore}
+            loadingMore={inbox.loadingMore}
+            moreFailed={inbox.moreFailed}
+            onLoadMore={inbox.loadMore}
           />
         }
         reader={

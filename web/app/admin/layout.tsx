@@ -3,26 +3,67 @@
 import { useEffect, useState } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import Link from "next/link"
-import { LayoutDashboard, Mail, Users, Globe, Settings, Gauge, Trash2, LogOut, ExternalLink, ShieldCheck, Inbox, KeyRound, Layers } from "lucide-react"
+import {
+  LayoutDashboard, Mail, Users, Globe, Settings, Gauge, Trash2, LogOut, ExternalLink, ShieldCheck, Inbox, KeyRound, Layers,
+  Menu, PanelLeftClose, PanelLeftOpen,
+} from "lucide-react"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { LanguageSwitcher } from "@/components/language-switcher"
 import { DomainBanner } from "@/components/domain-banner"
+import { IconButton } from "@/components/ui/icon-button"
+import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet"
+import { ConfirmProvider } from "@/components/admin/confirm-provider"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { getAdminToken, clearAdminToken, API_URL } from "@/lib/admin-api"
 import { useDocumentTitle } from "@/hooks/use-document-title"
 import { useI18n } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
 
-const NAV_ITEMS = [
-  { href: "/admin/dashboard", key: "admin.dashboard", icon: LayoutDashboard },
-  { href: "/admin/emails", key: "admin.emails", icon: Mail },
-  { href: "/admin/addresses", key: "admin.addresses", icon: Users },
-  { href: "/admin/mailboxes", key: "admin.mailboxes", icon: Inbox },
-  { href: "/admin/domains", key: "admin.domains", icon: Globe },
-  { href: "/admin/short-domains", key: "admin.shortDomains", icon: Layers },
-  { href: "/admin/tokens", key: "admin.apiTokens", icon: KeyRound },
-  { href: "/admin/config", key: "admin.config", icon: Settings },
-  { href: "/admin/rate-limits", key: "admin.rateLimits", icon: Gauge },
-  { href: "/admin/cleanup", key: "admin.cleanup", icon: Trash2 },
+const DASHBOARD = { href: "/admin/dashboard", key: "admin.dashboard", icon: LayoutDashboard }
+
+// The pages by what they are about; the group is named over its items when
+// the sidebar is open, and left out when it is only icons.
+const NAV_GROUPS = [
+  { key: "admin.groupOverview", items: [DASHBOARD] },
+  {
+    key: "admin.groupMail",
+    items: [
+      { href: "/admin/emails", key: "admin.emails", icon: Mail },
+      { href: "/admin/addresses", key: "admin.addresses", icon: Users },
+      { href: "/admin/mailboxes", key: "admin.mailboxes", icon: Inbox },
+    ],
+  },
+  {
+    key: "admin.groupDomains",
+    items: [
+      { href: "/admin/domains", key: "admin.domains", icon: Globe },
+      { href: "/admin/short-domains", key: "admin.shortDomains", icon: Layers },
+    ],
+  },
+  {
+    key: "admin.groupSystem",
+    items: [
+      { href: "/admin/tokens", key: "admin.apiTokens", icon: KeyRound },
+      { href: "/admin/config", key: "admin.config", icon: Settings },
+      { href: "/admin/rate-limits", key: "admin.rateLimits", icon: Gauge },
+      { href: "/admin/cleanup", key: "admin.cleanup", icon: Trash2 },
+    ],
+  },
 ]
+const NAV_ITEMS = NAV_GROUPS.flatMap((group) => group.items)
+
+// Whether the sidebar was left as a rail of icons.
+const RAIL_KEY = "wgtempemail_admin_rail"
+
+function PanelName() {
+  const { t } = useI18n()
+  return (
+    <span className="flex items-center gap-2 min-w-0">
+      <ShieldCheck className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+      <span className="truncate font-bold">{t("admin.adminPanel")}</span>
+    </span>
+  )
+}
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
@@ -31,9 +72,12 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const [ready, setReady] = useState(false)
   const [webHostname, setWebHostname] = useState("")
   const [maintenanceOn, setMaintenanceOn] = useState(false)
+  const [rail, setRail] = useState(false)
+  // The navigation of a phone, drawn over the page from its side.
+  const [drawer, setDrawer] = useState(false)
 
   const isLoginPage = pathname === "/admin"
-  // The name of the page that is open, for the browser tab.
+  // The name of the page that is open, for the browser tab and for the bar above the page.
   const openItem = NAV_ITEMS.find((item) => pathname.startsWith(item.href))
   useDocumentTitle(t(openItem?.key ?? "admin.adminPanel"))
 
@@ -47,6 +91,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       router.replace("/admin")
     }
   }, [isLoginPage, router])
+
+  // The sidebar as it was left, and the dialog of the questions fetched
+  // ahead of the first one.
+  useEffect(() => {
+    try {
+      setRail(localStorage.getItem(RAIL_KEY) === "1")
+    } catch (e) {
+      // Left as it is: expanded.
+    }
+    const idle = window.setTimeout(() => ConfirmDialog.preload(), 1500)
+    return () => window.clearTimeout(idle)
+  }, [])
 
   // Whether the instance has been set up at all is asked once, when the
   // panel opens; an answer that says it has not sends the visitor to the
@@ -108,133 +164,193 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     return () => window.removeEventListener("tempmail-admin-unauthorized", onUnauthorized)
   }, [router])
 
+  // Another page: the drawer of a phone goes.
+  useEffect(() => {
+    setDrawer(false)
+  }, [pathname])
+
+  const toggleRail = () => {
+    setRail((current) => {
+      const next = !current
+      try {
+        localStorage.setItem(RAIL_KEY, next ? "1" : "0")
+      } catch (e) {
+        // Kept for this visit only.
+      }
+      return next
+    })
+  }
+
+  const logout = () => {
+    clearAdminToken()
+    router.replace("/admin")
+  }
+
   if (!ready) {
     return <div className="min-h-screen bg-background" />
   }
 
   if (isLoginPage) {
-    return <>{children}</>
+    return (
+      <ConfirmProvider>
+        <>{children}</>
+      </ConfirmProvider>
+    )
   }
 
-  return (
-    // A column from md on: the banner (when there is one) above, the sidebar
-    // and the page taking the rest of the screen. The sidebar was a whole
-    // screen high on its own, so with a banner above it every short page
-    // scrolled by the height of the banner.
-    <div className="min-h-screen bg-background md:flex md:flex-col">
-      {maintenanceOn && (
-        <div
-          role="status"
-          data-testid="maintenance-banner"
-          className="border-b border-warning/40 bg-warning/10 px-4 py-2 text-center text-sm leading-6 text-warning"
-        >
-          {t("admin.maintenanceOn")}
-        </div>
-      )}
-      <DomainBanner webHostname={webHostname} />
-      {/* 移动端顶部导航 */}
-      <div className="md:hidden border-b">
-        <div className="flex items-center justify-between px-3 py-2">
-          <Link href="/admin/dashboard" className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-primary" />
-            <span className="font-bold text-sm">{t("admin.adminPanel")}</span>
-          </Link>
-          <div className="flex items-center gap-1">
-            <LanguageSwitcher />
-            <ThemeToggle />
-            <button
-              onClick={() => {
-                clearAdminToken()
-                router.replace("/admin")
-              }}
-              className="flex items-center gap-1 px-2 py-1 rounded-md text-xs text-muted-foreground hover:bg-accent"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              {t("admin.logout")}
-            </button>
-          </div>
-        </div>
-        <nav className="flex gap-1 overflow-x-auto px-2 pb-2">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon
-            const active = pathname.startsWith(item.href)
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs whitespace-nowrap ${
-                  active
-                    ? "bg-accent text-accent-foreground font-medium"
-                    : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {t(item.key)}
-              </Link>
-            )
-          })}
-        </nav>
-      </div>
+  const pageName = t(openItem?.key ?? "admin.adminPanel")
 
-      <div className="flex flex-1">
-        {/* 侧边导航（桌面端） */}
-        <aside className="hidden md:flex w-56 shrink-0 border-r flex-col">
-          <Link href="/admin/dashboard" className="p-4 border-b flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-primary" />
-            <span className="font-bold">{t("admin.adminPanel")}</span>
-          </Link>
-          <nav className="flex-1 p-2 space-y-1">
-            {NAV_ITEMS.map((item) => {
+  const navList = (
+    <nav className="flex-1 space-y-4 p-2" aria-label={t("common.mainNav")}>
+      {NAV_GROUPS.map((group) => (
+        <div key={group.key}>
+          {/* The name of the group: read by everyone, seen when there is the room. */}
+          <p id={`nav-${group.key}`} className={cn("px-3 pb-1 text-xs font-medium text-muted-foreground/80", rail && "sr-only")}>
+            {t(group.key)}
+          </p>
+          <ul className="space-y-0.5">
+            {group.items.map((item) => {
               const Icon = item.icon
               const active = pathname.startsWith(item.href)
               return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-md text-sm ${
-                    active
-                      ? "bg-accent text-accent-foreground font-medium"
-                      : "text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {t(item.key)}
-                </Link>
+                <li key={item.href}>
+                  <Link
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    title={rail ? t(item.key) : undefined}
+                    className={cn(
+                      "relative flex items-center gap-3 rounded-md text-sm transition-colors duration-fast",
+                      rail ? "justify-center px-0 py-2.5" : "px-3 py-2",
+                      active
+                        ? "bg-accent font-medium text-accent-foreground before:absolute before:inset-y-2 before:start-0 before:w-0.5 before:rounded-full before:bg-primary"
+                        : "text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
+                    )}
+                  >
+                    <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                    <span className={cn("truncate", rail && "sr-only")}>{t(item.key)}</span>
+                  </Link>
+                </li>
               )
             })}
-          </nav>
-          <div className="p-3 border-t space-y-1">
-            <Link
-              href="/"
-              className="flex items-center gap-2 px-3 py-2 rounded-md text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-            >
-              <ExternalLink className="h-4 w-4" />
-              {t("admin.userSite")}
-            </Link>
-            <button
-              onClick={() => {
-                clearAdminToken()
-                router.replace("/admin")
-              }}
-              className="w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm text-muted-foreground hover:bg-accent hover:text-accent-foreground"
-            >
-              <LogOut className="h-4 w-4" />
-              {t("admin.logout")}
-            </button>
-          </div>
-        </aside>
+          </ul>
+        </div>
+      ))}
+    </nav>
+  )
 
-        {/* 主区域 */}
-        <div className="flex-1 flex flex-col min-w-0">
-          <header className="hidden md:flex border-b h-14 items-center justify-end px-4 gap-2">
-            <LanguageSwitcher />
-            <ThemeToggle />
-          </header>
-          <main className="flex-1 p-3 sm:p-6 overflow-auto">{children}</main>
+  const links = (
+    <div className="space-y-0.5 border-t p-2">
+      <Link
+        href="/"
+        className={cn(
+          "flex items-center gap-3 rounded-md text-sm text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
+          rail ? "justify-center px-0 py-2.5" : "px-3 py-2",
+        )}
+        title={rail ? t("admin.userSite") : undefined}
+      >
+        <ExternalLink className="h-4 w-4 shrink-0 rtl:-scale-x-100" aria-hidden />
+        <span className={cn(rail && "sr-only")}>{t("admin.userSite")}</span>
+      </Link>
+      <button
+        type="button"
+        onClick={logout}
+        title={rail ? t("admin.logout") : undefined}
+        className={cn(
+          "flex w-full items-center gap-3 rounded-md text-sm text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground",
+          rail ? "justify-center px-0 py-2.5" : "px-3 py-2",
+        )}
+      >
+        <LogOut className="h-4 w-4 shrink-0 rtl:-scale-x-100" aria-hidden />
+        <span className={cn(rail && "sr-only")}>{t("admin.logout")}</span>
+      </button>
+    </div>
+  )
+
+  return (
+    <ConfirmProvider>
+      {/* A column from md on: the banner (when there is one) above, the sidebar
+          and the page taking the rest of the screen. The sidebar was a whole
+          screen high on its own, so with a banner above it every short page
+          scrolled by the height of the banner. */}
+      <div className="min-h-screen bg-background md:flex md:flex-col">
+        {maintenanceOn && (
+          <div
+            role="status"
+            data-testid="maintenance-banner"
+            className="border-b border-warning/40 bg-warning/10 px-4 py-2 text-center text-sm leading-6 text-warning"
+          >
+            {t("admin.maintenanceOn")}
+          </div>
+        )}
+        <DomainBanner webHostname={webHostname} />
+
+        {/* The bar of a phone: the way into the navigation, the name of the
+            panel, the language and the theme. From md on the sidebar is
+            always there. */}
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b bg-background/85 px-3 backdrop-blur md:static md:z-auto md:bg-background md:px-4 md:backdrop-blur-none">
+          <Sheet open={drawer} onOpenChange={setDrawer}>
+            <SheetTrigger asChild>
+              <IconButton label={t("admin.openMenu")} className="md:hidden">
+                <Menu className="h-5 w-5" aria-hidden />
+              </IconButton>
+            </SheetTrigger>
+            <SheetContent side="start" className="flex w-72 flex-col gap-0 p-0">
+              <div className="flex h-14 items-center border-b px-4">
+                <SheetTitle className="font-bold">
+                  <PanelName />
+                </SheetTitle>
+              </div>
+              {navList}
+              {links}
+            </SheetContent>
+          </Sheet>
+          <div className="min-w-0 flex-1 md:hidden">
+            <PanelName />
+          </div>
+          <div className="ms-auto hidden min-w-0 flex-1 truncate text-base font-semibold md:block">{pageName}</div>
+          <IconButton
+            label={rail ? t("admin.expandSidebar") : t("admin.collapseSidebar")}
+            className="hidden md:inline-flex"
+            onClick={toggleRail}
+            aria-pressed={rail}
+          >
+            {rail ? <PanelLeftOpen className="h-4 w-4 rtl:-scale-x-100" aria-hidden /> : <PanelLeftClose className="h-4 w-4 rtl:-scale-x-100" aria-hidden />}
+          </IconButton>
+          <LanguageSwitcher />
+          <ThemeToggle />
+          <IconButton label={t("admin.logout")} className="hidden md:inline-flex" onClick={logout}>
+            <LogOut className="h-4 w-4 rtl:-scale-x-100" aria-hidden />
+          </IconButton>
+        </header>
+
+        <div className="flex flex-1">
+          {/* 侧边导航（桌面端）：展开是 15rem，收起是一列图标；上次留下的样子被记住 */}
+          <aside
+            className={cn(
+              "sticky top-0 hidden h-screen shrink-0 flex-col self-start border-r transition-[width] duration-slow md:flex",
+              rail ? "w-[4.25rem]" : "w-60",
+            )}
+          >
+            <Link
+              href={DASHBOARD.href}
+              className={cn("flex h-14 shrink-0 items-center gap-2 border-b font-bold", rail ? "justify-center px-0" : "px-4")}
+              title={rail ? t("admin.adminPanel") : undefined}
+            >
+              <ShieldCheck className={cn("h-5 w-5 shrink-0 text-primary", !rail && "ms-2")} aria-hidden />
+              <span className={cn("truncate", rail && "sr-only")}>{t("admin.adminPanel")}</span>
+            </Link>
+            {navList}
+            {links}
+          </aside>
+
+          {/* 主区域 */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <main id="main" className="flex-1 p-3 sm:p-6">
+              {children}
+            </main>
+          </div>
         </div>
       </div>
-    </div>
+    </ConfirmProvider>
   )
 }

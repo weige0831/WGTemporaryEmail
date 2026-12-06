@@ -1,6 +1,8 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useRef, type ReactNode } from "react"
+import { useMediaQuery } from "@/hooks/use-media-query"
+import { useInertAround } from "@/hooks/use-inert-around"
 
 // The mailbox as one window: the list on the left, the mail on the right, a
 // hairline between them. On a desktop the window takes the height the page
@@ -40,6 +42,12 @@ export function InboxWindow({
   list: ReactNode
   reader: ReactNode
 }) {
+  const pane = useRef<HTMLDivElement>(null)
+  // Under lg the pane covers the screen when a mail is open: what is under
+  // it is not to be reached (hooks/use-inert-around.ts). From lg on the
+  // list stays next to it and both are used.
+  const covering = useMediaQuery("(max-width: 1023px)")
+  useInertAround(pane, open && covering)
   return (
     <section
       aria-label={label}
@@ -53,6 +61,7 @@ export function InboxWindow({
         <div className="flex max-h-[62vh] min-h-0 flex-col lg:max-h-none lg:flex-1">{list}</div>
       </div>
       <div
+        ref={pane}
         data-open={open || undefined}
         className="reading-pane fixed inset-0 z-40 flex flex-col bg-card shadow-drawer invisible transition-[transform,visibility] duration-300 ease-out data-[open]:visible lg:static lg:z-auto lg:visible lg:min-h-0 lg:flex-1 lg:shadow-none lg:transition-none lg:[contain:size]"
       >

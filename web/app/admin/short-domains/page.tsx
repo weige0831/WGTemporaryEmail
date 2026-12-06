@@ -17,6 +17,18 @@ import {
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Alert } from "@/components/ui/alert"
+import { Checkbox } from "@/components/ui/checkbox"
+import { FormField } from "@/components/ui/field"
+import { IconButton } from "@/components/ui/icon-button"
+import { Textarea } from "@/components/ui/textarea"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { DataTable, Td, Th } from "@/components/admin/data-table"
+import { Pagination } from "@/components/admin/pagination"
+import { PageHeader } from "@/components/admin/page-header"
+import { StatCard } from "@/components/admin/stat-card"
+import { useConfirm } from "@/components/admin/confirm-provider"
+import { toneOf } from "@/components/tones"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
@@ -37,6 +49,7 @@ import {
   type ShortStats,
 } from "@/lib/admin-api"
 import { useI18n } from "@/lib/i18n"
+import { cn } from "@/lib/utils"
 
 const PER_PAGE = 50
 // The server takes this many names in one request, so thousands of domains
@@ -78,7 +91,18 @@ type Filters = {
 const NO_FILTERS: Filters = { page: 1, status: "", search: "", exact: false, category: "", suffix: "" }
 
 // A category while it is edited: the suffixes as typed.
-type CategoryRow = { name: string; suffixes: string }
+type CategoryRow = { id: number; name: string; suffixes: string }
+
+// Each row of the categories keeps a number of its own while it is on the
+// page: the boxes are React's by it, so one that is moved takes what was
+// typed in it along (they were told apart by their place, which moves).
+let rowSeq = 0
+const nextRowId = () => ++rowSeq
+// What is compared and saved: the rows without those numbers.
+const withoutIds = (rows: CategoryRow[]) => rows.map(({ name, suffixes }) => ({ name, suffixes }))
+// The choice that is none of a list, for the panel's select (which has no
+// empty value).
+const ALL = "__all"
 
 // What a suffix of a category may look like (the server checks the same).
 const SUFFIX_RE = /^(?=.*[a-z0-9])[a-z0-9.-]{1,63}$/
@@ -126,6 +150,7 @@ function withTimeout<T>(work: Promise<T>, ms: number, message: string): Promise<
 
 export default function AdminShortDomains() {
   const { t } = useI18n()
+  const confirm = useConfirm()
   const [stats, setStats] = useState<ShortStats | null>(null)
   const [data, setData] = useState<ShortDomainList | null>(null)
   // The filters of the list on screen.
@@ -325,11 +350,12 @@ export default function AdminShortDomains() {
           // A list saved by 1.6.20 calls the suffixes "keywords".
           const list = Array.isArray(item?.suffixes) ? item.suffixes : item?.keywords
           return {
+            id: nextRowId(),
             name: String(item?.name ?? ""),
             suffixes: Array.isArray(list) ? list.join(", ") : String(list ?? ""),
           }
         })
-        rowsSaved.current = JSON.stringify(rows)
+        rowsSaved.current = JSON.stringify(withoutIds(rows))
         setCategoryRows(rows)
         setSettingsLoaded(true)
       } catch (e) {
@@ -411,7 +437,10 @@ export default function AdminShortDomains() {
 
   const handleToggle = async (row: ShortDomain) => {
     const enable = !row.enabled
-    if (!enable && !confirm(t("admin.shortDisableConfirm", { domain: row.domain }))) return
+    if (!enable) {
+      const yes = await confirm({ title: t("admin.shortDisable"), description: t("admin.shortDisableConfirm", { domain: row.domain }) })
+      if (!yes) return
+    }
     setBusyId(row.id)
     setError("")
     setNotice("")
@@ -440,7 +469,8 @@ export default function AdminShortDomains() {
   }
 
   const handleDelete = async (row: ShortDomain) => {
-    if (!confirm(t("admin.shortDeleteConfirm", { domain: row.domain }))) return
+    const yes = await confirm({ title: t("common.delete"), description: t("admin.shortDeleteConfirm", { domain: row.domain }), confirmLabel: t("common.delete") })
+    if (!yes) return
     setBusyId(row.id)
     setError("")
     setNotice("")
@@ -458,10 +488,16 @@ export default function AdminShortDomains() {
   const handleBatch = async (action: "enable" | "disable" | "check" | "delete") => {
     const ids = [...selected]
     if (ids.length === 0) return
-    if (action === "delete" && !confirm(t("admin.shortBatchDeleteConfirm", { n: ids.length }))) return
+    if (action === "delete") {
+      const yes = await confirm({ title: t("admin.shortBatchDelete"), description: t("admin.shortBatchDeleteConfirm", { n: ids.length }), confirmLabel: t("common.delete") })
+      if (!yes) return
+    }
     // Stopping the selected domains is a change the queue acts on at once:
     // nothing is handed out from them until they are switched on again.
-    if (action === "disable" && !confirm(t("admin.shortBatchDisableConfirm", { n: ids.length }))) return
+    if (action === "disable") {
+      const yes = await confirm({ title: t("admin.shortDisable"), description: t("admin.shortBatchDisableConfirm", { n: ids.length }) })
+      if (!yes) return
+    }
     setBatchBusy(true)
     setError("")
     setNotice("")
@@ -483,7 +519,8 @@ export default function AdminShortDomains() {
   }
 
   const handleCleanup = async () => {
-    if (!confirm(t("admin.shortCleanupConfirm"))) return
+    const yes = await confirm({ title: t("admin.runNow"), description: t("admin.shortCleanupConfirm"), confirmLabel: t("admin.runNow") })
+    if (!yes) return
     setError("")
     setNotice("")
     try {
@@ -542,7 +579,7 @@ export default function AdminShortDomains() {
     setNotice("")
     try {
       await adminApi.updateConfig({ shortmail: { categories: edited } })
-      rowsSaved.current = JSON.stringify(categoryRows)
+      rowsSaved.current = JSON.stringify(withoutIds(categoryRows))
       setNotice(t("admin.shortCategorySaved"))
       // Domains may have moved between categories, and the one the list is
       // narrowed to may be gone.
@@ -595,7 +632,8 @@ export default function AdminShortDomains() {
   }
 
   const deleteMailbox = async (id: string, email: string) => {
-    if (!confirm(t("admin.shortDeleteMailboxConfirm", { email }))) return
+    const yes = await confirm({ title: t("common.delete"), description: t("admin.shortDeleteMailboxConfirm", { email }), confirmLabel: t("common.delete") })
+    if (!yes) return
     setError("")
     setNotice("")
     try {
@@ -630,7 +668,7 @@ export default function AdminShortDomains() {
   const filtered = !!(filters.search || filters.status || filters.category || filters.suffix)
   // The category the list is narrowed to, with its counts.
   const category = stats?.categories.find((item) => item.name === filters.category)
-  const categoriesEdited = JSON.stringify(categoryRows) !== rowsSaved.current
+  const categoriesEdited = JSON.stringify(withoutIds(categoryRows)) !== rowsSaved.current
 
   const statusBadge = (row: ShortDomain) => {
     switch (row.status) {
@@ -653,616 +691,535 @@ export default function AdminShortDomains() {
   }
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold">{t("admin.shortTitle")}</h1>
-        <p className="text-sm text-muted-foreground mt-1">{t("admin.shortDesc")}</p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader
+        title={t("admin.shortTitle")}
+        description={t("admin.shortDesc")}
+        actions={
+          <IconButton label={t("admin.refresh")} onClick={() => refreshAll()}>
+            <RefreshCw className={cn("h-4 w-4", loading && "animate-spin")} aria-hidden />
+          </IconButton>
+        }
+      />
 
-      {needsMigration && (
-        <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm flex gap-2">
-          <TriangleAlert className="h-4 w-4 shrink-0 text-warning" />
-          <span>{t("admin.shortNeedsMigration")}</span>
-        </div>
+      {needsMigration && <Alert variant="warning">{t("admin.shortNeedsMigration")}</Alert>}
+      {error && (
+        <Alert variant="destructive" role="alert">
+          {error}
+        </Alert>
+      )}
+      {notice && (
+        <Alert variant="success" role="status">
+          {notice}
+        </Alert>
       )}
 
       {/* Counts */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: t("admin.shortStatTotal"), value: stats?.domains_total ?? "…" },
-          { label: t("admin.shortStatReady"), value: stats?.domains_ready ?? "…" },
-          { label: t("admin.shortStatPending"), value: stats?.domains_pending ?? "…" },
-          { label: t("admin.shortStatMxFailed"), value: stats?.domains_mx_failed ?? "…" },
-          { label: t("admin.shortStatDisabled"), value: stats?.domains_disabled ?? "…" },
+          { label: t("admin.shortStatTotal"), value: stats?.domains_total, text: null },
+          { label: t("admin.shortStatReady"), value: stats?.domains_ready, text: null },
+          { label: t("admin.shortStatPending"), value: stats?.domains_pending, text: null },
+          { label: t("admin.shortStatMxFailed"), value: stats?.domains_mx_failed, text: null },
+          { label: t("admin.shortStatDisabled"), value: stats?.domains_disabled, text: null },
           {
             label: t("admin.shortStatQuota"),
-            value: stats ? t("admin.shortStatQuotaValue", { used: stats.takes_used, capacity: stats.takes_capacity }) : "…",
+            value: null,
+            text: stats ? t("admin.shortStatQuotaValue", { used: stats.takes_used, capacity: stats.takes_capacity }) : null,
           },
-          { label: t("admin.shortStatMailboxes"), value: stats?.mailboxes_active ?? "…" },
-          { label: t("admin.shortStatMailHour"), value: stats?.emails_last_hour ?? "…" },
-        ].map((item) => (
-          <Card key={item.label}>
-            <CardContent className="p-3 sm:p-4">
-              <p className="text-xs sm:text-sm text-muted-foreground">{item.label}</p>
-              <p className="text-lg sm:text-2xl font-semibold break-words">{item.value}</p>
-            </CardContent>
-          </Card>
+          { label: t("admin.shortStatMailboxes"), value: stats?.mailboxes_active, text: null },
+          { label: t("admin.shortStatMailHour"), value: stats?.emails_last_hour, text: null },
+        ].map((item, index) => (
+          <StatCard
+            key={item.label}
+            label={item.label}
+            value={item.text ?? item.value ?? null}
+            tone={index === 5 ? "bg-secondary text-muted-foreground" : toneOf(index)}
+            className="p-3 sm:p-4"
+          />
         ))}
       </div>
 
-      {/* Settings */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Layers className="h-4 w-4" />
-            {t("admin.shortSettingsTitle")}
-          </CardTitle>
-          <CardDescription>{t("admin.shortSettingsDesc")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {INT_SETTINGS.map((field) => (
-              <div key={field.key} className="space-y-1">
-                <label htmlFor={`short-setting-${field.key.replace(/[^a-zA-Z0-9]/g, "-")}`} className="text-xs sm:text-sm font-medium">{t(field.labelKey)}</label>
-                <Input
-                  id={`short-setting-${field.key.replace(/[^a-zA-Z0-9]/g, "-")}`}
-                  type="number"
-                  min={field.min}
-                  max={field.max}
-                  value={String(settings[field.key] ?? "")}
-                  onChange={(e) => setSettings((cur) => ({ ...cur, [field.key]: e.target.value }))}
-                  className="font-mono"
-                />
+      <div className="grid gap-5 xl:grid-cols-2">
+        <div className="space-y-5">
+          {/* Settings */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Layers className="h-4 w-4" aria-hidden />
+                {t("admin.shortSettingsTitle")}
+              </CardTitle>
+              <CardDescription>{t("admin.shortSettingsDesc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {INT_SETTINGS.map((field) => (
+                  <FormField key={field.key} label={t(field.labelKey)} htmlFor={`short-setting-${field.key}`}>
+                    <Input
+                      type="number"
+                      min={field.min}
+                      max={field.max}
+                      value={String(settings[field.key] ?? "")}
+                      onChange={(e) => setSettings((cur) => ({ ...cur, [field.key]: e.target.value }))}
+                      className="font-mono"
+                    />
+                  </FormField>
+                ))}
               </div>
-            ))}
-          </div>
-          <p className="text-xs leading-5 text-muted-foreground break-words">{t("admin.shortSettingMxCheckHint")}</p>
-          <div className="space-y-1">
-            <label htmlFor="short-mx-nameservers" className="text-xs sm:text-sm font-medium">
-              {t("admin.shortSettingResolvers")}
-            </label>
-            <Input
-              id="short-mx-nameservers"
-              value={resolvers}
-              onChange={(e) => setResolvers(e.target.value)}
-              className="font-mono"
-              spellCheck={false}
-            />
-            <p className="text-xs leading-5 text-muted-foreground break-words">{t("admin.shortSettingResolversHint")}</p>
-          </div>
-          <label className="flex items-start gap-2 text-sm">
-            <input
-              type="checkbox"
-              checked={settings.allow_api_creation !== false}
-              onChange={(e) => setSettings((cur) => ({ ...cur, allow_api_creation: e.target.checked }))}
-              className="mt-0.5 h-4 w-4 rounded border-input"
-            />
-            <span>
-              <span className="font-medium">{t("admin.shortSettingAllowApi")}</span>
-              <span className="block text-xs text-muted-foreground">{t("admin.shortSettingAllowApiHint")}</span>
-            </span>
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={handleSaveSettings} disabled={saving || !settingsLoaded}>
-              {saving ? t("admin.saving") : t("admin.shortSave")}
-            </Button>
-            {settingsError && (
-              <p role="alert" className="w-full text-sm text-destructive">
-                {settingsError}
-              </p>
-            )}
-            <Button variant="outline" onClick={handleCleanup}>{t("admin.shortCleanupBtn")}</Button>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("admin.shortCleanupHint")}</p>
-        </CardContent>
-      </Card>
-
-      {/* Categories */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Tags className="h-4 w-4" />
-            {t("admin.shortCategoriesTitle")}
-          </CardTitle>
-          <CardDescription>{t("admin.shortCategoriesDesc")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {categoryRows.map((row, index) => (
-            <div key={index} className="flex flex-wrap items-center gap-2">
-              <div className="flex gap-1">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={index === 0}
-                  onClick={() => moveCategory(index, -1)}
-                  title={t("admin.shortMoveUp")}
-                  aria-label={t("admin.shortMoveUp")}
-                >
-                  <ArrowUp className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  disabled={index === categoryRows.length - 1}
-                  onClick={() => moveCategory(index, 1)}
-                  title={t("admin.shortMoveDown")}
-                  aria-label={t("admin.shortMoveDown")}
-                >
-                  <ArrowDown className="h-4 w-4" />
-                </Button>
-              </div>
-              <Input
-                aria-label={t("admin.shortCategoryName")}
-                placeholder={t("admin.shortCategoryName")}
-                value={row.name}
-                onChange={(e) =>
-                  setCategoryRows((rows) => rows.map((item, i) => (i === index ? { ...item, name: e.target.value } : item)))
-                }
-                className="w-36 font-mono"
-                spellCheck={false}
-              />
-              <Input
-                aria-label={t("admin.shortCategorySuffixes")}
-                placeholder={t("admin.shortCategorySuffixes")}
-                value={row.suffixes}
-                onChange={(e) =>
-                  setCategoryRows((rows) => rows.map((item, i) => (i === index ? { ...item, suffixes: e.target.value } : item)))
-                }
-                className="min-w-[240px] flex-1 font-mono"
-                spellCheck={false}
-              />
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={() => setCategoryRows((rows) => rows.filter((_, i) => i !== index))}
-                title={t("admin.shortCategoryRemove")}
-                aria-label={t("admin.shortCategoryRemove")}
+              <FormField
+                label={t("admin.shortSettingResolvers")}
+                htmlFor="short-mx-nameservers"
+                description={t("admin.shortSettingMxCheckHint")}
               >
-                <Trash2 className="h-4 w-4 text-destructive" />
-              </Button>
-            </div>
-          ))}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" onClick={() => setCategoryRows((rows) => [...rows, { name: "", suffixes: "" }])}>
-              <Plus className="h-4 w-4 mr-2" />
-              {t("admin.shortCategoryAdd")}
-            </Button>
-            <Button onClick={handleSaveCategories} disabled={savingCategories || !categoriesEdited}>
-              {savingCategories ? t("admin.saving") : t("admin.shortCategorySave")}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+                <Input value={resolvers} onChange={(e) => setResolvers(e.target.value)} className="font-mono" spellCheck={false} />
+              </FormField>
+              <p className="text-xs leading-5 text-muted-foreground">{t("admin.shortSettingResolversHint")}</p>
+              <FormField htmlFor="short-allow-api" label={t("admin.shortSettingAllowApi")} description={t("admin.shortSettingAllowApiHint")}>
+                <Checkbox
+                  id="short-allow-api"
+                  checked={settings.allow_api_creation !== false}
+                  onCheckedChange={(value) => setSettings((cur) => ({ ...cur, allow_api_creation: value === true }))}
+                />
+              </FormField>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={handleSaveSettings} disabled={saving || !settingsLoaded}>
+                  {saving ? t("admin.saving") : t("admin.shortSave")}
+                </Button>
+                <Button variant="outline" onClick={handleCleanup}>
+                  {t("admin.shortCleanupBtn")}
+                </Button>
+              </div>
+              {settingsError && (
+                <Alert variant="destructive" role="alert">
+                  {settingsError}
+                </Alert>
+              )}
+              <p className="text-xs text-muted-foreground">{t("admin.shortCleanupHint")}</p>
+            </CardContent>
+          </Card>
 
-      {/* Add */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Plus className="h-4 w-4" />
-            {t("admin.shortAddTitle")}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex gap-2">
-            <Input
-              placeholder={t("admin.shortAddPlaceholder")}
-              aria-label={t("admin.shortAddTitle")}
-              value={newDomain}
-              onChange={(e) => setNewDomain(e.target.value)}
-              // Not the Enter that ends an IME composition (Safari sends it
-              // as a plain one), and not while one is being added.
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing && !adding && newDomain.trim()) void handleAdd()
-              }}
-              className="max-w-md font-mono"
-            />
-            <Button onClick={handleAdd} disabled={adding || !newDomain.trim()}>
-              {adding ? t("admin.shortAdding") : t("admin.add")}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">{t("admin.shortAddHint")}</p>
+          {/* Categories */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Tags className="h-4 w-4" aria-hidden />
+                {t("admin.shortCategoriesTitle")}
+              </CardTitle>
+              <CardDescription>{t("admin.shortCategoriesDesc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              {categoryRows.map((row, index) => (
+                <div key={row.id} className="flex flex-wrap items-center gap-2">
+                  <div className="flex gap-1">
+                    <IconButton size="icon-sm" label={t("admin.shortMoveUp")} disabled={index === 0} onClick={() => moveCategory(index, -1)}>
+                      <ArrowUp className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                    <IconButton
+                      size="icon-sm"
+                      label={t("admin.shortMoveDown")}
+                      disabled={index === categoryRows.length - 1}
+                      onClick={() => moveCategory(index, 1)}
+                    >
+                      <ArrowDown className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                  </div>
+                  <Input
+                    aria-label={t("admin.shortCategoryName")}
+                    placeholder={t("admin.shortCategoryName")}
+                    value={row.name}
+                    onChange={(e) => setCategoryRows((rows) => rows.map((item) => (item.id === row.id ? { ...item, name: e.target.value } : item)))}
+                    className="w-36 font-mono"
+                    spellCheck={false}
+                  />
+                  <Input
+                    aria-label={t("admin.shortCategorySuffixes")}
+                    placeholder={t("admin.shortCategorySuffixes")}
+                    value={row.suffixes}
+                    onChange={(e) => setCategoryRows((rows) => rows.map((item) => (item.id === row.id ? { ...item, suffixes: e.target.value } : item)))}
+                    className="min-w-[240px] flex-1 font-mono"
+                    spellCheck={false}
+                  />
+                  <IconButton
+                    size="icon-sm"
+                    label={t("admin.shortCategoryRemove")}
+                    onClick={() => setCategoryRows((rows) => rows.filter((item) => item.id !== row.id))}
+                    className="text-destructive hover:text-destructive"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden />
+                  </IconButton>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" onClick={() => setCategoryRows((rows) => [...rows, { id: nextRowId(), name: "", suffixes: "" }])}>
+                  <Plus className="me-2 h-4 w-4" aria-hidden />
+                  {t("admin.shortCategoryAdd")}
+                </Button>
+                <Button onClick={handleSaveCategories} disabled={savingCategories || !categoriesEdited}>
+                  {savingCategories ? t("admin.saving") : t("admin.shortCategorySave")}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </div>
 
-          <div className="space-y-2 pt-2 border-t">
-            <label htmlFor="short-bulk-domains" className="text-sm font-medium flex items-center gap-2">
-              <ListPlus className="h-4 w-4" />
-              {t("admin.shortBulkTitle")}
-            </label>
-            <textarea
-              id="short-bulk-domains"
-              value={bulkText}
-              onChange={(e) => setBulkText(e.target.value)}
-              placeholder={t("admin.shortBulkPlaceholder")}
-              spellCheck={false}
-              rows={6}
-              className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm font-mono shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-            />
-            <div className="flex flex-wrap items-center gap-3">
-              <Button onClick={handleBulk} disabled={bulkBusy || bulkText.trim().length === 0}>
-                <ListPlus className="h-4 w-4 mr-2" />
-                {bulkBusy ? t("admin.shortImporting") : t("admin.shortBulkBtn")}
-              </Button>
-              <span className="text-xs text-muted-foreground">
-                {t("admin.shortBulkCount", { n: splitNames(bulkText).length, max: MAX_BULK })}
-              </span>
-            </div>
+        <div className="space-y-5">
+          {/* Add */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Plus className="h-4 w-4" aria-hidden />
+                {t("admin.shortAddTitle")}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex gap-2">
+                <Input
+                  placeholder={t("admin.shortAddPlaceholder")}
+                  aria-label={t("admin.shortAddTitle")}
+                  value={newDomain}
+                  onChange={(e) => setNewDomain(e.target.value)}
+                  // Not the Enter that ends an IME composition (Safari sends it
+                  // as a plain one), and not while one is being added.
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing && !adding && newDomain.trim()) void handleAdd()
+                  }}
+                  className="min-w-0 font-mono"
+                />
+                <Button onClick={handleAdd} disabled={adding || !newDomain.trim()} className="shrink-0">
+                  {adding ? t("admin.shortAdding") : t("admin.add")}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">{t("admin.shortAddHint")}</p>
 
-            {addResult && (
-              <div className="rounded-md border p-3 text-sm space-y-1">
-                <p className="text-primary">{t("admin.shortResultAdded", { n: addResult.added })}</p>
-                {addResult.duplicates > 0 && (
-                  <p className="text-muted-foreground">{t("admin.shortResultDuplicates", { n: addResult.duplicates })}</p>
-                )}
-                {addResult.limited > 0 && (
-                  <p className="text-warning">{t("admin.shortResultLimited", { n: addResult.limited })}</p>
-                )}
-                {addResult.invalid_count > 0 && (
-                  <p className="text-destructive">
-                    {t("admin.shortResultInvalid", { n: addResult.invalid_count })}:{" "}
-                    <span className="font-mono break-all">{addResult.invalid.map((i) => i.domain).join(", ")}</span>
-                  </p>
-                )}
-                {addResult.added > 0 && (
-                  <p className="text-xs text-muted-foreground">{t("admin.shortResultPending")}</p>
+              <div className="space-y-2 border-t pt-3">
+                <FormField
+                  label={
+                    <span className="flex items-center gap-2">
+                      <ListPlus className="h-4 w-4" aria-hidden />
+                      {t("admin.shortBulkTitle")}
+                    </span>
+                  }
+                  htmlFor="short-bulk-domains"
+                >
+                  <Textarea
+                    id="short-bulk-domains"
+                    value={bulkText}
+                    onChange={(e) => setBulkText(e.target.value)}
+                    placeholder={t("admin.shortBulkPlaceholder")}
+                    spellCheck={false}
+                    rows={6}
+                    className="font-mono text-xs"
+                  />
+                </FormField>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button onClick={handleBulk} disabled={bulkBusy || bulkText.trim().length === 0}>
+                    <ListPlus className="me-2 h-4 w-4" aria-hidden />
+                    {bulkBusy ? t("admin.shortImporting") : t("admin.shortBulkBtn")}
+                  </Button>
+                  <span className="text-xs text-muted-foreground">{t("admin.shortBulkCount", { n: splitNames(bulkText).length, max: MAX_BULK })}</span>
+                </div>
+
+                {addResult && (
+                  <Alert variant="info" className="space-y-1 [&_p]:text-sm">
+                    <p className="font-medium">{t("admin.shortResultAdded", { n: addResult.added })}</p>
+                    {addResult.duplicates > 0 && <p className="text-muted-foreground">{t("admin.shortResultDuplicates", { n: addResult.duplicates })}</p>}
+                    {addResult.limited > 0 && <p className="text-warning">{t("admin.shortResultLimited", { n: addResult.limited })}</p>}
+                    {addResult.invalid_count > 0 && (
+                      <p className="text-destructive">
+                        {t("admin.shortResultInvalid", { n: addResult.invalid_count })}:{" "}
+                        <span className="break-all font-mono text-xs">{addResult.invalid.map((i) => i.domain).join(", ")}</span>
+                      </p>
+                    )}
+                    {addResult.added > 0 && <p className="text-xs text-muted-foreground">{t("admin.shortResultPending")}</p>}
+                  </Alert>
                 )}
               </div>
-            )}
-          </div>
-        </CardContent>
-      </Card>
+            </CardContent>
+          </Card>
 
-      {error && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="text-sm text-primary">
-          {notice}
-        </p>
-      )}
+          {/* Mailbox lookup */}
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="flex items-center gap-2 text-base">
+                <Search className="h-4 w-4" aria-hidden />
+                {t("admin.shortLookupTitle")}
+              </CardTitle>
+              <CardDescription>{t("admin.shortLookupDesc")}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <div className="flex gap-2">
+                <Input
+                  placeholder={t("admin.shortLookupPlaceholder")}
+                  aria-label={t("admin.shortLookupPlaceholder")}
+                  value={mailboxQuery}
+                  onChange={(e) => setMailboxQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    // Not the Enter that ends an IME composition (Safari sends
+                    // it as a plain one).
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) void searchMailboxes()
+                  }}
+                  className="min-w-0 font-mono"
+                />
+                <Button onClick={() => searchMailboxes()} disabled={mailboxSearching || !mailboxQuery.trim()} className="shrink-0">
+                  {mailboxSearching ? t("admin.shortSearching") : t("admin.shortLookupBtn")}
+                </Button>
+              </div>
+
+              {mailboxes && (
+                <DataTable minWidth={720} columns={5} empty={mailboxes.items.length === 0 ? t("admin.shortLookupEmpty") : null}>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b bg-muted/40 text-muted-foreground">
+                        <Th>{t("admin.shortColEmail")}</Th>
+                        <Th>{t("admin.shortColDomain")}</Th>
+                        <Th className="whitespace-nowrap">{t("admin.shortColExpires")}</Th>
+                        <Th className="text-end">{t("admin.shortColMails")}</Th>
+                        <Th className="text-end">{t("admin.actionsCol")}</Th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y">
+                      {mailboxes.items.map((mb) => (
+                        <tr key={mb.id} className="transition-colors duration-fast hover:bg-accent/50">
+                          <Td className="break-all font-mono text-xs">{mb.email}</Td>
+                          <Td className="break-all font-mono text-xs">{mb.domain}</Td>
+                          <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">{formatDateTime(mb.expires_at)}</Td>
+                          <Td className="text-end text-xs tabular-nums">{mb.email_count}</Td>
+                          <Td className="whitespace-nowrap text-end">
+                            <Button size="sm" variant="ghost" onClick={() => openMailbox(mb.id)}>
+                              {t("admin.view")}
+                            </Button>
+                          </Td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </DataTable>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      </div>
 
       {/* Domain table */}
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <CardTitle className="text-base flex items-center gap-2">
-              <Globe className="h-4 w-4" />
-              {t("admin.shortListTitle", { n: data?.total ?? 0 })}
-            </CardTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => handleCheck()}>{t("admin.shortCheckAll")}</Button>
-              <Button onClick={() => refreshAll()} variant="ghost" size="icon"
-              aria-label={t("admin.refresh")} title={t("admin.refresh")}>
-                <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-              </Button>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pt-2">
-            <div className="relative flex-1 min-w-[200px] max-w-sm">
-              <Search className="absolute left-2 top-2.5 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder={t("admin.shortSearchPlaceholder")}
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") submitSearch(searchInput.trim())
-                }}
-                className="pl-8 pr-8"
-                spellCheck={false}
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    submitted.current = ""
-                    setSearchInput("")
-                    fetchDomains({ ...latest.current, page: 1, search: "", exact: false })
-                  }}
-                  title={t("admin.shortClearSearch")}
-                  aria-label={t("admin.shortClearSearch")}
-                  className="absolute right-2 top-2.5 text-muted-foreground hover:text-foreground"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-            <select
-              aria-label={t("admin.shortFilterCategory")}
-              value={filters.category}
-              onChange={(e) => pickCategory(e.target.value)}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-            >
-              <option value="">{t("admin.shortFilterCategory")}</option>
-              {stats?.categories.map((item) => (
-                <option key={item.name} value={item.name}>
-                  {item.name} ({item.total})
-                </option>
-              ))}
-              <option value={NO_CATEGORY}>
-                {t("admin.shortCategoryNone")} ({stats?.uncategorized ?? 0})
-              </option>
-            </select>
-            {category && (
-              <select
-                aria-label={t("admin.shortFilterSuffix")}
-                value={filters.suffix}
-                onChange={(e) => pickSuffix(e.target.value)}
-                className="h-10 rounded-md border border-input bg-background px-3 text-sm font-mono"
-              >
-                <option value="">{t("admin.shortFilterSuffix")}</option>
-                {category.suffix_counts.map((item) => (
-                  <option key={item.suffix} value={item.suffix}>
-                    {item.suffix} ({item.total})
-                  </option>
-                ))}
-              </select>
-            )}
-            <select
-              aria-label={t("admin.shortStatusAll")}
-              value={filters.status}
-              onChange={(e) => {
-                const next = e.target.value as "" | ShortDomainStatus
-                fetchDomains({ ...latest.current, page: 1, status: next })
-              }}
-              className="h-10 rounded-md border border-input bg-background px-3 text-sm"
-            >
-              <option value="">{t("admin.shortStatusAll")}</option>
-              {STATUSES.map((value) => (
-                <option key={value} value={value}>{t(STATUS_LABEL[value])}</option>
-              ))}
-            </select>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={loading}
-              onClick={() => submitSearch(searchInput.trim())}
-            >
-              {loading ? t("admin.shortSearching") : t("admin.search")}
-            </Button>
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-0">
-          {selected.size > 0 && (
-            <div className="flex flex-wrap items-center gap-2 p-3 border-b text-sm">
-              <span className="text-muted-foreground">{t("admin.shortSelected", { n: selected.size })}</span>
-              <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("enable")}>
-                {t("admin.shortEnable")}
-              </Button>
-              <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("disable")}>
-                {t("admin.shortDisable")}
-              </Button>
-              <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("check")}>
-                {t("admin.shortCheckNow")}
-              </Button>
-              <Button size="sm" variant="destructive" disabled={batchBusy} onClick={() => handleBatch("delete")}>
-                {t("admin.shortBatchDelete")}
-              </Button>
-            </div>
-          )}
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[960px]">
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="p-3 w-8">
-                    <input
-                      type="checkbox"
-                      checked={allOnPageSelected}
-                      onChange={togglePage}
-                      aria-label={t("admin.shortSelectAll")}
-                      className="h-4 w-4"
-                    />
-                  </th>
-                  <th className="p-3 font-medium">{t("admin.shortColDomain")}</th>
-                  <th className="p-3 font-medium">{t("admin.shortColCategory")}</th>
-                  <th className="p-3 font-medium">{t("admin.shortColStatus")}</th>
-                  <th className="p-3 font-medium">{t("admin.shortColMx")}</th>
-                  <th className="p-3 font-medium">{t("admin.shortColChecked")}</th>
-                  <th className="p-3 font-medium text-right">{t("admin.shortColTakes")}</th>
-                  <th className="p-3 font-medium text-right">{t("admin.shortColMailboxes")}</th>
-                  <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {items.length === 0 && !loading && (
-                  <tr>
-                    <td colSpan={9} className="p-6 text-center text-muted-foreground">
-                      {filtered ? t("admin.shortNoMatch") : t("admin.shortNoDomains")}
-                    </td>
-                  </tr>
-                )}
-                {items.map((row) => (
-                  <tr key={row.id} className="hover:bg-accent/50">
-                    <td className="p-3">
-                      <input
-                        type="checkbox"
-                        checked={selected.has(row.id)}
-                        onChange={() => toggleSelected(row.id)}
-                        className="h-4 w-4"
-                      />
-                    </td>
-                    <td className="p-3 font-mono text-xs break-all">
-                      <button
-                        type="button"
-                        className="text-left hover:underline"
-                        title={t("admin.shortOnlyThisDomain")}
-                        onClick={() => showOnly(row.domain)}
-                      >
-                        {row.domain}
-                      </button>
-                    </td>
-                    <td className="p-3 text-xs whitespace-nowrap">
-                      {row.category ? <Badge variant="secondary">{row.category}</Badge> : "—"}
-                    </td>
-                    <td className="p-3 whitespace-nowrap">{statusBadge(row)}</td>
-                    <td className="p-3 text-xs max-w-[260px]">
-                      <span className="break-all font-mono">{row.mx_records || "—"}</span>
-                      {row.check_error && (
-                        <span className="block text-destructive break-all">{row.check_error}</span>
-                      )}
-                    </td>
-                    <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
-                      {row.checked_at ? formatDateTime(row.checked_at) : t("admin.shortNeverChecked")}
-                    </td>
-                    <td className="p-3 text-xs text-right whitespace-nowrap">{row.take_count}</td>
-                    <td className="p-3 text-xs text-right whitespace-nowrap">{row.taken_total}</td>
-                    <td className="p-3 text-right whitespace-nowrap">
-                      <Button size="sm" variant="ghost" disabled={busyId === row.id} onClick={() => handleToggle(row)}>
-                        {row.enabled ? t("admin.shortDisable") : t("admin.shortEnable")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        title={t("admin.shortCheckNow")}
-                        disabled={busyId === row.id}
-                        onClick={() => handleCheck([row.id])}
-                      >
-                        <RefreshCw className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyId === row.id}
-                        onClick={() => handleDelete(row)}
-                        title={t("admin.delete")}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="flex items-center justify-between p-3 text-xs sm:text-sm text-muted-foreground">
-            <span>
-              {t("admin.totalItems", { n: data?.total ?? 0 })} ·{" "}
-              {t("admin.pageOf", { p: filters.page, n: totalPages })}
-            </span>
-            <div className="flex gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={filters.page <= 1 || loading}
-                onClick={() => fetchDomains({ ...latest.current, page: latest.current.page - 1 })}
-              >
-                {t("admin.prev")}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!data?.has_next || loading}
-                onClick={() => fetchDomains({ ...latest.current, page: latest.current.page + 1 })}
-              >
-                {t("admin.next")}
-              </Button>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Mailbox lookup */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base flex items-center gap-2">
-            <Search className="h-4 w-4" />
-            {t("admin.shortLookupTitle")}
-          </CardTitle>
-          <CardDescription>{t("admin.shortLookupDesc")}</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          <div className="flex gap-2">
+      <section className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            <Globe className="h-4 w-4" aria-hidden />
+            {t("admin.shortListTitle", { n: data?.total ?? 0 })}
+          </h2>
+          <Button size="sm" variant="outline" onClick={() => handleCheck()}>
+            {t("admin.shortCheckAll")}
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px] max-w-sm flex-1">
+            <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
-              placeholder={t("admin.shortLookupPlaceholder")}
-              aria-label={t("admin.shortLookupPlaceholder")}
-              value={mailboxQuery}
-              onChange={(e) => setMailboxQuery(e.target.value)}
+              placeholder={t("admin.shortSearchPlaceholder")}
+              aria-label={t("admin.shortSearchPlaceholder")}
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
               onKeyDown={(e) => {
-                // Not the Enter that ends an IME composition (Safari sends
-                // it as a plain one).
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) void searchMailboxes()
+                // Not the Enter that ends an IME composition (Safari sends it
+                // as a plain one).
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) submitSearch(searchInput.trim())
               }}
-              className="max-w-md font-mono"
+              className="ps-9 pe-9"
+              spellCheck={false}
             />
-            <Button onClick={() => searchMailboxes()} disabled={mailboxSearching || !mailboxQuery.trim()}>
-              {mailboxSearching ? t("admin.shortSearching") : t("admin.shortLookupBtn")}
+            {searchInput && (
+              <IconButton
+                size="icon-sm"
+                label={t("admin.shortClearSearch")}
+                onClick={() => {
+                  submitted.current = ""
+                  setSearchInput("")
+                  fetchDomains({ ...latest.current, page: 1, search: "", exact: false })
+                }}
+                className="absolute end-0.5 top-1/2 -translate-y-1/2"
+              >
+                <X className="h-4 w-4" aria-hidden />
+              </IconButton>
+            )}
+          </div>
+          <Select value={filters.category || ALL} onValueChange={(value) => pickCategory(value === ALL ? "" : value)}>
+            <SelectTrigger aria-label={t("admin.shortFilterCategory")} className="w-auto min-w-[10rem] max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>{t("admin.shortFilterCategory")}</SelectItem>
+              {stats?.categories.map((item) => (
+                <SelectItem key={item.name} value={item.name}>
+                  {item.name} ({item.total})
+                </SelectItem>
+              ))}
+              <SelectItem value={NO_CATEGORY}>
+                {t("admin.shortCategoryNone")} ({stats?.uncategorized ?? 0})
+              </SelectItem>
+            </SelectContent>
+          </Select>
+          {category && (
+            <Select value={filters.suffix || ALL} onValueChange={(value) => pickSuffix(value === ALL ? "" : value)}>
+              <SelectTrigger aria-label={t("admin.shortFilterSuffix")} className="w-auto min-w-[10rem] max-w-full font-mono">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>{t("admin.shortFilterSuffix")}</SelectItem>
+                {category.suffix_counts.map((item) => (
+                  <SelectItem key={item.suffix} value={item.suffix}>
+                    {item.suffix} ({item.total})
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <Select
+            value={filters.status || ALL}
+            onValueChange={(value) => {
+              const next = (value === ALL ? "" : value) as "" | ShortDomainStatus
+              fetchDomains({ ...latest.current, page: 1, status: next })
+            }}
+          >
+            <SelectTrigger aria-label={t("admin.shortStatusAll")} className="w-auto min-w-[9rem] max-w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={ALL}>{t("admin.shortStatusAll")}</SelectItem>
+              {STATUSES.map((value) => (
+                <SelectItem key={value} value={value}>
+                  {t(STATUS_LABEL[value])}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button size="sm" variant="outline" disabled={loading} onClick={() => submitSearch(searchInput.trim())}>
+            {loading ? t("admin.shortSearching") : t("admin.search")}
+          </Button>
+        </div>
+
+        {selected.size > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm" role="region" aria-label={t("admin.shortSelected", { n: selected.size })}>
+            <span className="text-muted-foreground">{t("admin.shortSelected", { n: selected.size })}</span>
+            <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("enable")}>
+              {t("admin.shortEnable")}
+            </Button>
+            <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("disable")}>
+              {t("admin.shortDisable")}
+            </Button>
+            <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("check")}>
+              {t("admin.shortCheckNow")}
+            </Button>
+            <Button size="sm" variant="destructive" disabled={batchBusy} onClick={() => handleBatch("delete")}>
+              {t("admin.shortBatchDelete")}
             </Button>
           </div>
+        )}
 
-          {mailboxes && (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm min-w-[720px]">
-                <thead>
-                  <tr className="border-b text-left text-muted-foreground">
-                    <th className="p-3 font-medium">{t("admin.shortColEmail")}</th>
-                    <th className="p-3 font-medium">{t("admin.shortColDomain")}</th>
-                    <th className="p-3 font-medium">{t("admin.shortColExpires")}</th>
-                    <th className="p-3 font-medium text-right">{t("admin.shortColMails")}</th>
-                    <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {mailboxes.items.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="p-6 text-center text-muted-foreground">
-                        {t("admin.shortLookupEmpty")}
-                      </td>
-                    </tr>
-                  )}
-                  {mailboxes.items.map((mb) => (
-                    <tr key={mb.id} className="hover:bg-accent/50">
-                      <td className="p-3 font-mono text-xs break-all">{mb.email}</td>
-                      <td className="p-3 font-mono text-xs break-all">{mb.domain}</td>
-                      <td className="p-3 text-xs text-muted-foreground whitespace-nowrap">
-                        {formatDateTime(mb.expires_at)}
-                      </td>
-                      <td className="p-3 text-xs text-right">{mb.email_count}</td>
-                      <td className="p-3 text-right whitespace-nowrap">
-                        <Button size="sm" variant="ghost" onClick={() => openMailbox(mb.id)}>
-                          {t("admin.view")}
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </CardContent>
-      </Card>
+        <DataTable
+          loading={loading && !data}
+          columns={9}
+          minWidth={960}
+          empty={!loading && items.length === 0 ? (filtered ? t("admin.shortNoMatch") : t("admin.shortNoDomains")) : null}
+        >
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-muted/40 text-muted-foreground">
+                <Th className="w-8">
+                  <Checkbox checked={allOnPageSelected} onCheckedChange={() => togglePage()} aria-label={t("admin.shortSelectAll")} />
+                </Th>
+                <Th>{t("admin.shortColDomain")}</Th>
+                <Th>{t("admin.shortColCategory")}</Th>
+                <Th>{t("admin.shortColStatus")}</Th>
+                <Th>{t("admin.shortColMx")}</Th>
+                <Th className="whitespace-nowrap">{t("admin.shortColChecked")}</Th>
+                <Th className="text-end">{t("admin.shortColTakes")}</Th>
+                <Th className="text-end">{t("admin.shortColMailboxes")}</Th>
+                <Th className="text-end">{t("admin.actionsCol")}</Th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {items.map((row) => (
+                <tr key={row.id} className="transition-colors duration-fast hover:bg-accent/50">
+                  <Td>
+                    <Checkbox checked={selected.has(row.id)} onCheckedChange={() => toggleSelected(row.id)} aria-label={row.domain} />
+                  </Td>
+                  <Td className="min-w-[10rem] break-all font-mono text-xs">
+                    <button
+                      type="button"
+                      className="min-h-6 text-start hover:underline"
+                      title={t("admin.shortOnlyThisDomain")}
+                      onClick={() => showOnly(row.domain)}
+                    >
+                      {row.domain}
+                    </button>
+                  </Td>
+                  <Td className="whitespace-nowrap text-xs">{row.category ? <Badge variant="secondary">{row.category}</Badge> : "—"}</Td>
+                  <Td className="whitespace-nowrap">{statusBadge(row)}</Td>
+                  <Td className="max-w-[260px] text-xs">
+                    <span className="break-all font-mono">{row.mx_records || "—"}</span>
+                    {row.check_error && <span className="block break-all text-destructive">{row.check_error}</span>}
+                  </Td>
+                  <Td className="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
+                    {row.checked_at ? formatDateTime(row.checked_at) : t("admin.shortNeverChecked")}
+                  </Td>
+                  <Td className="whitespace-nowrap text-end text-xs tabular-nums">{row.take_count}</Td>
+                  <Td className="whitespace-nowrap text-end text-xs tabular-nums">{row.taken_total}</Td>
+                  <Td className="whitespace-nowrap text-end">
+                    <Button size="sm" variant="ghost" disabled={busyId === row.id} onClick={() => handleToggle(row)}>
+                      {row.enabled ? t("admin.shortDisable") : t("admin.shortEnable")}
+                    </Button>
+                    <IconButton size="icon-sm" label={t("admin.shortCheckNow")} disabled={busyId === row.id} onClick={() => handleCheck([row.id])}>
+                      <RefreshCw className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                    <IconButton
+                      size="icon-sm"
+                      label={t("admin.delete")}
+                      disabled={busyId === row.id}
+                      onClick={() => handleDelete(row)}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </DataTable>
+
+        <Pagination
+          page={filters.page}
+          perPage={PER_PAGE}
+          total={data?.total ?? 0}
+          hasNext={data?.has_next ?? false}
+          busy={loading}
+          onPage={(p) => fetchDomains({ ...latest.current, page: p })}
+        />
+      </section>
 
       {/* Recent mail of one mailbox */}
       <Dialog open={!!mailboxDetail} onOpenChange={(open) => !open && setMailboxDetail(null)}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle className="text-base break-all">{mailboxDetail?.email}</DialogTitle>
+            <DialogTitle className="break-all text-base">{mailboxDetail?.email}</DialogTitle>
             <DialogDescription className="text-xs">
-              {mailboxDetail &&
-                `${mailboxDetail.domain} · ${t("admin.shortColExpires")} ${formatDateTime(mailboxDetail.expires_at)}`}
+              {mailboxDetail && `${mailboxDetail.domain} · ${t("admin.shortColExpires")} ${formatDateTime(mailboxDetail.expires_at)}`}
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-1 max-h-[360px] overflow-y-auto">
-            {mailboxDetail && mailboxDetail.emails.length === 0 && (
-              <p className="text-sm text-muted-foreground">{t("admin.shortNoMail")}</p>
-            )}
+          <div className="max-h-[360px] space-y-1 overflow-y-auto">
+            {mailboxDetail && mailboxDetail.emails.length === 0 && <p className="text-sm text-muted-foreground">{t("admin.shortNoMail")}</p>}
             {mailboxDetail?.emails.map((mail) => (
-              <div key={mail.id} className="rounded-md border p-2.5 text-xs space-y-0.5">
-                <p className="font-medium break-all">{mail.subject || t("admin.shortNoSubject")}</p>
-                <p className="text-muted-foreground break-all font-mono">{mail.from_address}</p>
+              <div key={mail.id} className="space-y-0.5 rounded-md border p-2.5 text-xs">
+                <p className="break-all font-medium">{mail.subject || t("admin.shortNoSubject")}</p>
+                <p className="break-all font-mono text-muted-foreground">{mail.from_address}</p>
                 <p className="text-muted-foreground">{formatDateTime(mail.received_at)}</p>
               </div>
             ))}
           </div>
           {mailboxDetail && (
             <div className="flex justify-end">
-              <Button
-                size="sm"
-                variant="destructive"
-                onClick={() => deleteMailbox(mailboxDetail.id, mailboxDetail.email)}
-              >
-                <Trash2 className="h-4 w-4 mr-1.5" />
+              <Button size="sm" variant="destructive" onClick={() => deleteMailbox(mailboxDetail.id, mailboxDetail.email)}>
+                <Trash2 className="me-1.5 h-4 w-4" aria-hidden />
                 {t("admin.delete")}
               </Button>
             </div>

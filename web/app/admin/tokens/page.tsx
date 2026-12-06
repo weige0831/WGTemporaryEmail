@@ -5,6 +5,12 @@ import { CircleCheck, KeyRound, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { FormField } from "@/components/ui/field"
+import { IconButton } from "@/components/ui/icon-button"
+import { DataTable, Td, Th } from "@/components/admin/data-table"
+import { PageHeader } from "@/components/admin/page-header"
+import { useConfirm } from "@/components/admin/confirm-provider"
 import { CopyButton } from "@/components/ui/copy-button"
 import { Input } from "@/components/ui/input"
 import {
@@ -28,6 +34,7 @@ const SCOPE_LABELS: Record<string, { label: string; hint: string }> = {
 
 export default function AdminTokens() {
   const { t } = useI18n()
+  const confirm = useConfirm()
   const [tokens, setTokens] = useState<ApiTokenSummary[]>([])
   const [legacyConfigured, setLegacyConfigured] = useState(false)
   const [name, setName] = useState("")
@@ -114,7 +121,8 @@ export default function AdminTokens() {
   }
 
   const handleDelete = async (token: ApiTokenSummary) => {
-    if (!confirm(t("admin.deleteTokenConfirm", { name: token.name }))) return
+    const yes = await confirm({ title: t("admin.deleteToken"), description: t("admin.deleteTokenConfirm", { name: token.name }), confirmLabel: t("common.delete") })
+    if (!yes) return
     setBusyId(token.id)
     setError("")
     setNotice("")
@@ -140,10 +148,7 @@ export default function AdminTokens() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl sm:text-2xl font-bold">{t("admin.apiTokensTitle")}</h1>
-        <p className="text-sm text-muted-foreground mt-1">{t("admin.apiTokensDesc")}</p>
-      </div>
+      <PageHeader title={t("admin.apiTokensTitle")} description={t("admin.apiTokensDesc")} />
 
       <Card>
         <CardHeader className="pb-3">
@@ -153,10 +158,8 @@ export default function AdminTokens() {
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div>
-            <label htmlFor="tokens-field-1" className="text-sm font-medium">{t("admin.tokenNameLabel")}</label>
+          <FormField label={t("admin.tokenNameLabel")} htmlFor="token-name" description={t("admin.tokenNameHint")} className="max-w-md">
             <Input
-              id="tokens-field-1"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={t("admin.tokenNamePlaceholder")}
@@ -165,22 +168,14 @@ export default function AdminTokens() {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) void handleCreate()
               }}
-              className="mt-1 max-w-md"
               maxLength={100}
             />
-            <p className="text-xs text-muted-foreground mt-1">{t("admin.tokenNameHint")}</p>
-          </div>
-
+          </FormField>
           <div>
             <p id="token-scopes-label" className="text-sm font-medium">{t("admin.tokenScopesLabel")}</p>
             <div className="mt-1 space-y-2" role="group" aria-labelledby="token-scopes-label">
               <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={scopes.has(SCOPE_PERMANENT)}
-                  onChange={() => toggleScope(SCOPE_PERMANENT)}
-                  className="mt-0.5 h-4 w-4 rounded border-input"
-                />
+                <Checkbox checked={scopes.has(SCOPE_PERMANENT)} onCheckedChange={() => toggleScope(SCOPE_PERMANENT)} className="mt-0.5" />
                 <span>
                   <span className="font-medium">{t("admin.scopePermanentCreate")}</span>
                   <span className="block text-xs text-muted-foreground">
@@ -189,12 +184,7 @@ export default function AdminTokens() {
                 </span>
               </label>
               <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={scopes.has(SCOPE_TEMP)}
-                  onChange={() => toggleScope(SCOPE_TEMP)}
-                  className="mt-0.5 h-4 w-4 rounded border-input"
-                />
+                <Checkbox checked={scopes.has(SCOPE_TEMP)} onCheckedChange={() => toggleScope(SCOPE_TEMP)} className="mt-0.5" />
                 <span>
                   <span className="font-medium">{t("admin.scopeTempCreate")}</span>
                   <span className="block text-xs text-muted-foreground">
@@ -203,12 +193,7 @@ export default function AdminTokens() {
                 </span>
               </label>
               <label className="flex items-start gap-2 text-sm">
-                <input
-                  type="checkbox"
-                  checked={scopes.has(SCOPE_SHORT_DOMAINS)}
-                  onChange={() => toggleScope(SCOPE_SHORT_DOMAINS)}
-                  className="mt-0.5 h-4 w-4 rounded border-input"
-                />
+                <Checkbox checked={scopes.has(SCOPE_SHORT_DOMAINS)} onCheckedChange={() => toggleScope(SCOPE_SHORT_DOMAINS)} className="mt-0.5" />
                 <span>
                   <span className="font-medium">{t("admin.scopeShortDomains")}</span>
                   <span className="block text-xs text-muted-foreground">
@@ -220,7 +205,7 @@ export default function AdminTokens() {
           </div>
 
           <Button onClick={handleCreate} disabled={creating || !name.trim() || scopes.size === 0}>
-            <KeyRound className="h-4 w-4 mr-2" />
+            <KeyRound className="h-4 w-4 me-2" aria-hidden />
             {creating ? t("admin.creatingToken") : t("admin.createToken")}
           </Button>
 
@@ -252,102 +237,68 @@ export default function AdminTokens() {
         </p>
       )}
 
-      <Card>
-        <CardHeader className="pb-3">
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-base flex items-center gap-2">
-              <KeyRound className="h-4 w-4" />
-              {t("admin.tokenListTitle", { n: tokens.length })}
-            </CardTitle>
-            <Button onClick={fetchTokens} variant="ghost" size="icon"
-              aria-label={t("admin.refresh")}
-              title={t("admin.refresh")}>
-              <RefreshCw className="h-4 w-4" />
-            </Button>
-          </div>
-        </CardHeader>
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm min-w-[720px]">
-              <thead>
-                <tr className="border-b text-left text-muted-foreground">
-                  <th className="p-3 font-medium">{t("admin.tokenNameCol")}</th>
-                  <th className="p-3 font-medium">{t("admin.tokenPrefixCol")}</th>
-                  <th className="p-3 font-medium">{t("admin.tokenScopesCol")}</th>
-                  <th className="p-3 font-medium">{t("admin.tokenStatusCol")}</th>
-                  <th className="p-3 font-medium">{t("admin.tokenCreatedCol")}</th>
-                  <th className="p-3 font-medium">{t("admin.tokenLastUsedCol")}</th>
-                  <th className="p-3 font-medium text-right">{t("admin.actionsCol")}</th>
+      <section className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-base font-semibold">
+            <KeyRound className="h-4 w-4" aria-hidden />
+            {t("admin.tokenListTitle", { n: tokens.length })}
+          </h2>
+          <IconButton label={t("admin.refresh")} onClick={fetchTokens}>
+            <RefreshCw className="h-4 w-4" aria-hidden />
+          </IconButton>
+        </div>
+        <DataTable loading={!loaded} columns={7} minWidth={720} empty={loaded && tokens.length === 0 ? t("admin.noTokens") : null}>
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b bg-muted/40 text-muted-foreground">
+                <Th>{t("admin.tokenNameCol")}</Th>
+                <Th>{t("admin.tokenPrefixCol")}</Th>
+                <Th>{t("admin.tokenScopesCol")}</Th>
+                <Th>{t("admin.tokenStatusCol")}</Th>
+                <Th className="whitespace-nowrap">{t("admin.tokenCreatedCol")}</Th>
+                <Th className="whitespace-nowrap">{t("admin.tokenLastUsedCol")}</Th>
+                <Th className="text-end">{t("admin.actionsCol")}</Th>
+              </tr>
+            </thead>
+            <tbody className="divide-y">
+              {tokens.map((token) => (
+                <tr key={token.id} className="transition-colors duration-fast hover:bg-accent/50">
+                  <Td className="font-medium">{token.name}</Td>
+                  <Td className="font-mono text-xs">{token.prefix}…</Td>
+                  <Td>
+                    <div className="flex flex-wrap gap-1">
+                      {token.scopes.map((scope) => (
+                        <Badge key={scope} variant="outline">
+                          {scopeLabel(scope)}
+                        </Badge>
+                      ))}
+                    </div>
+                  </Td>
+                  <Td>{token.enabled ? <Badge variant="success">{t("admin.tokenEnabled")}</Badge> : <Badge variant="outline">{t("admin.tokenDisabled")}</Badge>}</Td>
+                  <Td className="text-xs text-muted-foreground tabular-nums">{formatDateTime(token.created_at)}</Td>
+                  <Td className="text-xs text-muted-foreground tabular-nums">
+                    {token.last_used_at ? formatDateTime(token.last_used_at) : t("admin.tokenNeverUsed")}
+                  </Td>
+                  <Td className="whitespace-nowrap text-end">
+                    <Button size="sm" variant="ghost" disabled={busyId === token.id} onClick={() => handleToggle(token)}>
+                      {token.enabled ? t("admin.tokenDisable") : t("admin.tokenEnable")}
+                    </Button>
+                    <IconButton
+                      size="icon-sm"
+                      label={t("admin.deleteToken")}
+                      disabled={busyId === token.id}
+                      onClick={() => handleDelete(token)}
+                      className="text-destructive hover:text-destructive"
+                    >
+                      <Trash2 className="h-4 w-4" aria-hidden />
+                    </IconButton>
+                  </Td>
                 </tr>
-              </thead>
-              <tbody className="divide-y">
-                {!loaded && (
-                  <tr>
-                    <td colSpan={7} className="p-6 text-center text-muted-foreground">
-                      {t("admin.loading")}
-                    </td>
-                  </tr>
-                )}
-                {loaded && tokens.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="p-6 text-center text-muted-foreground">
-                      {t("admin.noTokens")}
-                    </td>
-                  </tr>
-                )}
-                {tokens.map((token) => (
-                  <tr key={token.id} className="hover:bg-accent/50">
-                    <td className="p-3 font-medium">{token.name}</td>
-                    <td className="p-3 font-mono text-xs">{token.prefix}…</td>
-                    <td className="p-3">
-                      <div className="flex flex-wrap gap-1">
-                        {token.scopes.map((scope) => (
-                          <Badge key={scope} variant="outline">
-                            {scopeLabel(scope)}
-                          </Badge>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="p-3">
-                      {token.enabled ? (
-                        <Badge variant="success">{t("admin.tokenEnabled")}</Badge>
-                      ) : (
-                        <Badge variant="outline">{t("admin.tokenDisabled")}</Badge>
-                      )}
-                    </td>
-                    <td className="p-3 text-xs text-muted-foreground">
-                      {formatDateTime(token.created_at)}
-                    </td>
-                    <td className="p-3 text-xs text-muted-foreground">
-                      {token.last_used_at ? formatDateTime(token.last_used_at) : t("admin.tokenNeverUsed")}
-                    </td>
-                    <td className="p-3 text-right whitespace-nowrap">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyId === token.id}
-                        onClick={() => handleToggle(token)}
-                      >
-                        {token.enabled ? t("admin.tokenDisable") : t("admin.tokenEnable")}
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyId === token.id}
-                        onClick={() => handleDelete(token)}
-                        aria-label={t("admin.deleteToken")}
-                        title={t("admin.deleteToken")}
-                      >
-                        <Trash2 className="h-4 w-4 text-destructive" />
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+              ))}
+            </tbody>
+          </table>
+        </DataTable>
+      </section>
 
       {legacyConfigured && (
         <Card>

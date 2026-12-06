@@ -662,9 +662,6 @@ export function formatUptime(seconds: number): string {
   return translate('admin.uptimeMinutes', { m })
 }
 
-// Backwards-compatible alias: the shared formatter is language-neutral.
-export const formatBytesZh = formatBytes
-
 // ---------- 短期域名模块（独立于短效/长效邮箱） ----------
 
 export type ShortDomainStatus = 'ready' | 'pending' | 'mx_failed' | 'disabled'

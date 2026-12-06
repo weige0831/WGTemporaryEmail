@@ -6,36 +6,80 @@
 <meta name="robots" content="noindex">
 <title>服务维护中 · Service under maintenance</title>
 <style>
-  :root { color-scheme: light dark; }
+  /* The tokens of the panel (app/globals.css), written out: this page is
+     served by nginx on its own, without the panel's stylesheet. */
+  :root {
+    color-scheme: light dark;
+    --background: hsl(220 27% 98%);
+    --foreground: hsl(220 43% 11%);
+    --card: hsl(0 0% 100%);
+    --border: hsl(218 17% 91%);
+    --muted: hsl(221 13% 44%);
+    --brand: hsl(243 75% 59%);
+    --brand-to: hsl(258 84% 62%);
+    --on-brand: #fff;
+    --glow: hsl(243 75% 59% / 0.12);
+    --glow-left: hsl(200 90% 55% / 0.08);
+    --glow-right: hsl(318 82% 60% / 0.07);
+    --shadow: hsl(220 43% 11% / 0.16);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: hsl(223 24% 6%);
+      --foreground: hsl(220 14% 96%);
+      --card: hsl(222 22% 9%);
+      --border: hsl(230 9% 13%);
+      --muted: hsl(218 15% 65%);
+      --brand: hsl(235 89% 74%);
+      --brand-to: hsl(262 86% 76%);
+      --on-brand: hsl(223 24% 6%);
+      --glow: hsl(235 89% 74% / 0.16);
+      --glow-left: hsl(200 90% 55% / 0.09);
+      --glow-right: hsl(318 82% 60% / 0.08);
+      --shadow: hsl(0 0% 0% / 0.55);
+    }
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-    padding: 24px; background: #f4f4f5; color: #18181b;
+    padding: 24px; background: var(--background); color: var(--foreground);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
       "Microsoft YaHei", "Noto Sans", Roboto, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  /* A soft tint of the accent at the top of the page, as on the panel. */
+  body::before {
+    content: ""; position: fixed; inset: 0 0 auto 0; height: 20rem; pointer-events: none;
+    background:
+      radial-gradient(56rem 24rem at 50% -8rem, var(--glow), transparent 70%),
+      radial-gradient(36rem 18rem at 6% -5rem, var(--glow-left), transparent 70%),
+      radial-gradient(36rem 18rem at 94% -5rem, var(--glow-right), transparent 70%);
   }
   main {
-    max-width: 440px; width: 100%; padding: 40px 32px; text-align: center;
-    background: #fff; border: 1px solid #e4e4e7; border-radius: 12px;
+    position: relative; max-width: 440px; width: 100%; padding: 40px 32px; text-align: center;
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    box-shadow: 0 24px 48px -24px var(--shadow);
   }
-  svg { width: 40px; height: 40px; margin-bottom: 20px; color: #71717a; }
-  h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; line-height: 1.3; }
-  p { margin: 0; font-size: 15px; line-height: 1.7; color: #52525b; }
-  p + p { margin-top: 10px; padding-top: 12px; border-top: 1px solid #f0f0f2; }
-  @media (prefers-color-scheme: dark) {
-    body { background: #09090b; color: #f4f4f5; }
-    main { background: #18181b; border-color: #27272a; }
-    svg { color: #a1a1aa; }
-    p { color: #c4c4cc; }
-    p + p { border-color: #27272a; }
+  /* The sign, on the tile of the brand. */
+  .tile {
+    display: inline-grid; place-items: center; width: 64px; height: 64px; margin-bottom: 20px;
+    border-radius: 20px; color: var(--on-brand);
+    background: linear-gradient(135deg, var(--brand), var(--brand-to));
+    box-shadow: 0 10px 20px -10px var(--brand-to);
   }
+  .tile svg { width: 30px; height: 30px; }
+  h1 { margin: 0 0 12px; font-size: 22px; font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+  p { margin: 0; font-size: 15px; line-height: 1.7; color: var(--muted); }
+  p + p { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--border); }
 </style>
 </head>
 <body>
   <main>
-    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-      <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
-    </svg>
+    <span class="tile">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+      </svg>
+    </span>
     <!-- Served by nginx with HTTP 503 while maintenance.enabled is on (app/maintenance.py keeps
          /web-config/maintenance.on). Shown without scripts in Chinese and English; the script below
          swaps the first part for the visitor's language when it is one of the site's other languages. -->

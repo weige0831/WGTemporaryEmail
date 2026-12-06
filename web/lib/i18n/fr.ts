@@ -56,6 +56,8 @@ export const fr: Partial<Dict> = {
     usernameLabel: "Nom d'utilisateur",
     domainLabel: "Domaine",
     unreadCount: "Non lus : {n}",
+    loadMore: "Charger les e-mails plus anciens",
+    loadMoreFailed: "Les e-mails plus anciens n’ont pas pu être chargés.",
   },
   about: {
     aboutTitle: "À propos de WGTemporaryEmail",
@@ -162,6 +164,7 @@ export const fr: Partial<Dict> = {
     usernameTaken: "Ce nom d'utilisateur est déjà pris",
     needUsername: "Saisissez un nom d'utilisateur",
     usernameInvalid: "Ce nom ne peut pas être utilisé : 3 à 64 lettres, chiffres, points, tirets ou traits de soulignement, et pas un nom réservé par le serveur.",
+    logoutConfirm: "En vous déconnectant, ce navigateur cesse de garder le jeton d’accès de cette boîte. Sans le jeton, il est impossible d’y revenir.",
   },
   mailView: {
     remoteBlocked: "Les images hébergées sur d'autres serveurs ne s'affichent pas : les charger indiquerait à l'expéditeur que ce message a été ouvert.",
@@ -186,6 +189,7 @@ export const fr: Partial<Dict> = {
     toDark: "Passer au thème sombre",
     reload: "Recharger",
     copyFailed: "Impossible de copier. Sélectionnez le texte et copiez-le à la main.",
+    confirm: "Confirmer",
   },
   ui: {
     clickToCopy: "Cliquer pour copier",
