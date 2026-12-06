@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Globe, Inbox, Mail } from "lucide-react"
@@ -71,15 +71,33 @@ export function SiteHeader() {
   // chip was white, and wrong from the day it took the colour of a mailbox.
   const activeIndex = PRIMARY_LINKS.findIndex((link) => link.href === current)
 
+  // Once the page is scrolled under it, the header lifts: a shadow under it
+  // says that the page goes on above what is seen. (Looked at again when the
+  // page changes: a page that comes up starts at the top, where there is
+  // nothing under the header.)
+  const [raised, setRaised] = useState(false)
+  useEffect(() => {
+    const look = () => setRaised(window.scrollY > 6)
+    look()
+    window.addEventListener("scroll", look, { passive: true })
+    return () => window.removeEventListener("scroll", look)
+  }, [current])
+
   return (
-    <header className="sticky top-0 z-30 border-b border-border/70 bg-background/80 backdrop-blur-md supports-[backdrop-filter]:bg-background/65">
+    <header
+      className={cn(
+        "sticky top-0 z-30 border-b bg-background/80 backdrop-blur-md transition-[box-shadow,border-color] duration-slow supports-[backdrop-filter]:bg-background/65",
+        raised ? "border-border shadow-[0_12px_24px_-18px_hsl(223_30%_20%/0.5)] dark:shadow-[0_12px_24px_-18px_hsl(0_0%_0%/0.9)]" : "border-border/70",
+      )}
+    >
       {/* Three columns of which the two at the sides are as wide as each
           other, each at least as wide as what is in it: the mailboxes stand
           on the middle line of the window, between the name and the rest,
           wherever each of them ends. (With the free room shared out among
           the margins of all three, they stood to the left of the middle:
-          118px at 1460.) Where the room is short the name keeps its width,
-          and the mailboxes give way by a few pixels rather than run into it. */}
+          114 pixels at 1440 in Chinese.) Where the room is short the name
+          keeps its width, and the mailboxes give way by a few pixels rather
+          than run into it. */}
       <div className="app-container grid h-14 grid-cols-[minmax(max-content,1fr)_auto_minmax(max-content,1fr)] items-center gap-2 sm:gap-3">
         <Link
           href="/"
@@ -99,6 +117,7 @@ export function SiteHeader() {
           activeIndex={activeIndex}
           className="col-start-2 hidden justify-self-center lg:inline-flex"
           chips={PRIMARY_LINKS.map(({ tone }) => MAILBOX_TONES[tone].solid)}
+          glows={PRIMARY_LINKS.map(({ tone }) => MAILBOX_TONES[tone].glow)}
         >
           {PRIMARY_LINKS.map(({ href, label, icon: Icon }) => (
             <Link

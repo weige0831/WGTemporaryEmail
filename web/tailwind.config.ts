@@ -146,6 +146,24 @@ const config: Config = {
           from: { opacity: "0", transform: "scale(0.96)" },
           to: { opacity: "1", transform: "none" },
         },
+        // A page that comes in from the side the visitor is going to. How
+        // far is --page-from (globals.css turns it round for a page that
+        // reads from the right, where the end of the row of tabs is at the
+        // left).
+        "page-next": {
+          from: { opacity: "0", transform: "translateX(var(--page-from, 2.5rem))" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "page-prev": {
+          from: { opacity: "0", transform: "translateX(calc(var(--page-from, 2.5rem) * -1))" },
+          to: { opacity: "1", transform: "none" },
+        },
+        // A soft spot of colour in the background of the page, that is never
+        // quite still: there and back, slowly (only its transform moves).
+        drift: {
+          "0%, 100%": { transform: "translate3d(0, 0, 0) scale(1)" },
+          "50%": { transform: "translate3d(7%, -9%, 0) scale(1.12)" },
+        },
         "spin-once": {
           to: { transform: "rotate(360deg)" },
         },
@@ -200,9 +218,13 @@ const config: Config = {
         "spin-once": "spin-once 500ms var(--ease-out)",
         shimmer: "shimmer 1.6s linear infinite",
         "pulse-ring": "pulse-ring 2.4s var(--ease-out) infinite",
-        // The page itself only fades (it wraps everything, fixed bars
-        // included); what it holds rises in, each a little later.
+        // The page itself only fades (what it holds rises in, each a little
+        // later); from one mailbox to another it also comes in from the side
+        // the visitor is going to.
         page: "fade-in 240ms var(--ease-out)",
+        "page-next": "page-next 520ms var(--ease-out) backwards",
+        "page-prev": "page-prev 520ms var(--ease-out) backwards",
+        drift: "drift 26s ease-in-out infinite",
         arrive: "arrive 2.5s var(--ease-out) backwards",
         "draw-check": "draw-check 600ms 120ms var(--ease-out) backwards",
         grow: "grow 480ms var(--ease-out) backwards",

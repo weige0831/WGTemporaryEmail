@@ -1,9 +1,6 @@
 "use client"
 
 import type { ReactNode } from "react"
-import { MobileTabBar } from "@/components/mobile-tab-bar"
-import { SiteFooter } from "@/components/site-footer"
-import { SiteHeader } from "@/components/site-header"
 import { toneOf } from "@/components/tones"
 import { cn } from "@/lib/utils"
 import { useDocumentTitle } from "@/hooks/use-document-title"
@@ -24,9 +21,10 @@ const COLUMNS: Record<keyof typeof WIDTHS, string> = {
   full: "mx-auto w-full max-w-[96rem]",
 }
 
-// The page of a text that is read: the header, a title with a line under it,
-// what the page puts below, the footer and - on a phone - the bar at the
-// bottom. On a wide screen text that spanned the whole app width would be too
+// What the page of a text that is read puts in the middle of the shell
+// (site-shell.tsx: the header above, the footer and the bar at the bottom):
+// a title with a line under it, and what the page puts below, in a column to
+// read. On a wide screen text that spanned the whole app width would be too
 // long to read.
 export function TextPageShell({
   title,
@@ -43,21 +41,14 @@ export function TextPageShell({
   useDocumentTitle(title)
 
   return (
-    <div className="relative flex min-h-screen flex-col">
-      {/* A soft tint of the accent at the very top of the page. */}
-      <div aria-hidden className="pointer-events-none fixed inset-x-0 top-0 -z-10 h-80 bg-glow" />
-      <SiteHeader />
-      <main className={`${WIDTHS[width]} flex flex-1 flex-col pb-10 pt-8 sm:pt-12 md:pb-16`}>
-        <div className={COLUMNS[width]}>
-          <header className="animate-fade-up">
-            <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
-            {description && <p className="mt-3 max-w-2xl text-base leading-relaxed text-muted-foreground">{description}</p>}
-          </header>
-          <div className="mt-8 animate-fade-up [animation-delay:80ms] sm:mt-10">{children}</div>
-        </div>
-      </main>
-      <SiteFooter />
-      <MobileTabBar />
+    <div className={cn(WIDTHS[width], "flex flex-1 flex-col pb-10 pt-8 sm:pt-12 md:pb-16")}>
+      <div className={COLUMNS[width]}>
+        <header className="animate-fade-up">
+          <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">{title}</h1>
+          {description && <p className="mt-3 max-w-2xl text-base leading-relaxed text-muted-foreground">{description}</p>}
+        </header>
+        <div className="mt-8 animate-fade-up [animation-delay:80ms] sm:mt-10">{children}</div>
+      </div>
     </div>
   )
 }

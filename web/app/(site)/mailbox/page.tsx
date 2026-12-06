@@ -19,6 +19,7 @@ import { api } from "@/lib/api"
 import { useInbox } from "@/hooks/use-inbox"
 import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { setSiteHostname } from "@/lib/site-hostname"
 
 const STORAGE_KEY = "wgtempemail_permanent"
 
@@ -61,7 +62,6 @@ export default function MailboxPage() {
   const [formError, setFormError] = useState<{ form: "create" | "login"; text: string } | null>(null)
   // Operator-configured retention and official hostname (never hardcode 30).
   const [retentionDays, setRetentionDays] = useState(30)
-  const [webHostname, setWebHostname] = useState("")
 
   const saveSession = (addr: string, tok: string) => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ email: addr, token: tok }))
@@ -93,7 +93,7 @@ export default function MailboxPage() {
           router.replace("/setup")
           return
         }
-        setWebHostname(status.web_hostname || "")
+        setSiteHostname(status.web_hostname || "")
         if (status.permanent_email_retention_days) {
           setRetentionDays(status.permanent_email_retention_days)
         }
@@ -196,12 +196,10 @@ export default function MailboxPage() {
 
   return (
     <MailboxPageShell
-      webHostname={webHostname}
       title={t("nav.permanentMailbox")}
       badge={inbox.unseen}
       error={error || undefined}
       fill={Boolean(token)}
-      kind="permanent"
     >
       {token ? (
         /* 已登录：邮箱信息 + 收件箱 + 阅读区 */
@@ -257,7 +255,7 @@ export default function MailboxPage() {
             </Button>
           </AddressBar>
 
-          <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={api} token={token} />
+          <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={api} token={token} address={email} />
           <ConfirmDialog
             open={leaving}
             onOpenChange={setLeaving}

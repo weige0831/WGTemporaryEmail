@@ -20,6 +20,7 @@ export function InboxPanel({
   inbox,
   mailApi,
   token,
+  address,
   // The mailbox itself is still being made: the list waits for it.
   pending = false,
 }: {
@@ -27,6 +28,8 @@ export function InboxPanel({
   inbox: Inbox
   mailApi: InboxApi
   token: string | null
+  // The address of the mailbox: with no mail yet, the list offers to copy it.
+  address?: string
   pending?: boolean
 }) {
   const deletion = useDeleteRequest()
@@ -58,6 +61,7 @@ export function InboxPanel({
             unreadCount={inbox.unreadCount}
             lastRefreshed={inbox.lastRefresh ? inbox.lastRefresh.toLocaleTimeString(currentLang()) : null}
             title={label}
+            address={address}
             deleting={deletion.deleting}
             onDelete={(email) => inbox.deleteEmail(email.id)}
             onDeleted={deletion.done}
@@ -84,6 +88,7 @@ export function InboxPanel({
             onBack={backToList}
             listEmpty={inbox.emails.length === 0 && !inbox.loading && !pending}
             listLoading={Boolean(inbox.loading && !pending && inbox.emails.length === 0)}
+            autoRefresh={inbox.autoRefresh}
           />
         }
       />

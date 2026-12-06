@@ -49,7 +49,7 @@
 
     /* The three mailboxes, a colour each: the tile by the address, the tab
        that is in use, the tint at the top of the page. Which one is in force
-       is set by data-mailbox on the page (MailboxPageShell); a page that is
+       is set by data-mailbox on the shell of the public pages (site-shell.tsx); a page that is
        not a mailbox has the first. "ink" is deep enough to be read on a card
        (4.5:1 at least), "solid" carries white as well. */
     --kind: 243 75% 59%;
@@ -72,6 +72,19 @@
     --ease-out: cubic-bezier(0.2, 0, 0, 1);
     --ease-in: cubic-bezier(0.4, 0, 1, 1);
     --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    /* How far a page comes in from the side when the page changes
+       (animate-page-next / -prev): from the end of the row of tabs when the
+       visitor goes on to the next - the right in a page that reads from the
+       left, the left in one that reads from the right (turned round below). */
+    --page-from: 2.5rem;
+    /* Which way the mark of the bar at the bottom of a phone goes for the
+       second, the third mailbox: on from the side the page reads from. */
+    --bar-way: 1;
+  }
+
+  [dir="rtl"] {
+    --page-from: -2.5rem;
+    --bar-way: -1;
   }
 
   .dark {
@@ -471,6 +484,127 @@
   z-index: 2;
 }
 
+/* A page that comes in from a side, after another, is not made to wait:
+   what it holds rises in at once (on the first page of a visit each thing
+   comes a little after the one before it), and the whole of it arrives
+   together. Outside the layers: the animation of what it holds is set by
+   its own class. */
+.animate-page-next .animate-fade-up,
+.animate-page-prev .animate-fade-up {
+  animation-delay: 0ms;
+  animation-duration: 300ms;
+}
+
+/* The empty mailbox that listens for mail: rings spread out from its tile
+   (animate-pulse-ring), and every 5.2 seconds a letter comes in from the
+   corner above it (animate-fly-in) and is taken in - the tile dips as it
+   arrives and is back (animate-catch). The tile comes in as any tile does
+   first (empty-in). Only transforms and opacity move; --bar-way turns the
+   corner round where the page reads from the right. */
+@keyframes empty-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes catch {
+  0%,
+  27% {
+    transform: scale(1);
+  }
+  33% {
+    transform: scale(0.92);
+  }
+  44% {
+    transform: scale(1.07);
+  }
+  56%,
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes fly-in {
+  0% {
+    transform: translate(calc(var(--bar-way, 1) * 34px), -30px) rotate(calc(var(--bar-way, 1) * -20deg)) scale(0.9);
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  28% {
+    transform: translate(calc(var(--bar-way, 1) * 3px), -3px) rotate(calc(var(--bar-way, 1) * -6deg)) scale(0.85);
+    opacity: 1;
+  }
+  33%,
+  100% {
+    transform: translate(0, 0) scale(0.4);
+    opacity: 0;
+  }
+}
+
+.animate-catch {
+  animation:
+    empty-in 200ms var(--ease-out) backwards,
+    catch 5.2s 1.6s infinite;
+}
+
+.animate-fly-in {
+  animation: fly-in 5.2s 1.6s var(--ease-in) infinite;
+  opacity: 0;
+}
+
+/* The tile by the address has a breath of colour behind it, in and out
+   (animate-halo): the address is the live thing on the page. */
+@keyframes halo {
+  0%,
+  100% {
+    opacity: 0.3;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 0.75;
+    transform: scale(1.1);
+  }
+}
+
+.animate-halo {
+  opacity: 0.45;
+  animation: halo 3.6s ease-in-out infinite;
+}
+
+/* The main button: a band of light crosses it, once, each time the pointer
+   comes over it (button.tsx). The band is outside the button on either
+   side until it moves. */
+.btn-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.btn-shine::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 35%, rgb(255 255 255 / 0.3) 50%, transparent 65%);
+  transform: translateX(-100%);
+}
+
+.btn-shine:hover::before {
+  animation: shine 900ms var(--ease-out);
+}
+
+@keyframes shine {
+  to {
+    transform: translateX(100%);
+  }
+}
+
 /* Motion. Everything only moves transforms and opacity. Under "reduce
    motion" the movement and the loops are switched off, a spinner stays a
    spinner, and what is left is a short fade. */
@@ -505,7 +639,9 @@
   .animate-fade-up,
   .animate-fade-down,
   .animate-scale-in,
-  .animate-page {
+  .animate-page,
+  .animate-page-next,
+  .animate-page-prev {
     animation-name: fade-in !important;
   }
 
@@ -515,8 +651,21 @@
   .animate-shimmer,
   .animate-float,
   .animate-arrive,
-  .animate-pop {
+  .animate-pop,
+  .animate-drift,
+  .animate-catch,
+  .animate-fly-in,
+  .animate-halo {
     animation: none !important;
+  }
+
+  /* Standing still: the spots of the background, the tile's breath. */
+  .animate-halo {
+    opacity: 0.35;
+  }
+
+  .btn-shine::before {
+    display: none;
   }
 
   .tip::after {

@@ -1,22 +1,49 @@
 "use client"
 
-import { memo, useEffect, useState, type KeyboardEvent } from "react"
+import { Fragment, memo, useEffect, useState, type KeyboardEvent } from "react"
 import { LoaderCircle, Paperclip, RefreshCw, Search, X } from "lucide-react"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
+import { CopyButton } from "@/components/ui/copy-button"
 import { IconButton } from "@/components/ui/icon-button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { EmptyState } from "@/components/inbox/empty-state"
 import type { EmailSummary } from "@/lib/api"
 import { senderOf } from "@/lib/format"
-import { KIND_TILE } from "@/components/tones"
 import { AUTO_REFRESH_SECONDS, newestFirst } from "@/hooks/use-inbox"
-import { useI18n } from "@/lib/i18n"
+import { currentLang, useI18n } from "@/lib/i18n"
 import { cn, formatRelativeTime } from "@/lib/utils"
 
 // How long a deleted row takes to fold up (the CSS transition of .row-fold).
 const FOLD_MS = 240
+
+type Translate = ReturnType<typeof useI18n>["t"]
+
+// The list is in days, each under its name - today, yesterday, then the day
+// of the week, then the date - so that it is not one long run of rows. A
+// day is the visitor's own (the clock of the browser): a name is given only
+// to the days that have one.
+function dayOf(iso: string): string {
+  const date = new Date(iso)
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`
+}
+
+function dayName(iso: string, t: Translate): string {
+  const date = new Date(iso)
+  const now = new Date()
+  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+  const days = Math.round((midnight(now) - midnight(date)) / 86_400_000)
+  // 0 too for a mail dated ahead (a clock that is off): it came today.
+  if (days <= 0) return t("home.today")
+  if (days === 1) return t("home.yesterday")
+  const lang = currentLang()
+  if (days < 7) return new Intl.DateTimeFormat(lang, { weekday: "long" }).format(date)
+  return new Intl.DateTimeFormat(
+    lang,
+    date.getFullYear() === now.getFullYear() ? { month: "long", day: "numeric" } : { year: "numeric", month: "long", day: "numeric" },
+  ).format(date)
+}
 
 // Enter and Space open; the arrow keys walk the list.
 function rowKeys(event: KeyboardEvent<HTMLElement>, onOpen: (email: EmailSummary) => void, email: EmailSummary) {
@@ -91,7 +118,7 @@ const EmailRow = memo(function EmailRow({
     >
       <div
         className={cn(
-          "relative flex w-full gap-3 px-3 py-3 text-start transition-colors duration-fast sm:px-5",
+          "group relative flex w-full gap-3 px-3 py-3 text-start transition-colors duration-fast sm:px-5",
           stagger && "animate-fade-up",
           !selected && email.is_read && "hover:bg-secondary/60",
         )}
@@ -100,8 +127,11 @@ const EmailRow = memo(function EmailRow({
         {/* A mail that has just arrived is washed with the colour of the
             mailbox for a moment (the "arrive" keyframes). */}
         {arrived && <span aria-hidden className="animate-arrive pointer-events-none absolute inset-0" />}
-        {selected && <span aria-hidden className="absolute inset-y-0 start-0 w-0.5 bg-[hsl(var(--kind))]" />}
-        <Avatar className={cn("mt-0.5", sender.tone)}>
+        {/* The bar of the one that is open grows from its top edge as the row is taken. */}
+        {selected && (
+          <span aria-hidden className="absolute inset-y-0 start-0 w-0.5 origin-top bg-[hsl(var(--kind))] [animation:grow_280ms_var(--ease-out)_backwards]" />
+        )}
+        <Avatar className={cn("mt-0.5 transition-transform duration-base ease-out group-hover:scale-105", sender.tone)}>
           <AvatarFallback>{sender.initials}</AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
@@ -204,6 +234,8 @@ export function EmailList({
   unreadCount,
   lastRefreshed,
   title,
+  // The address of this mailbox: with no mail yet, the list offers to copy it.
+  address,
   // The mail the visitor has said yes to deleting: its row folds away while
   // the request is made, and stays until both are done (onDeleted).
   deleting,
@@ -230,6 +262,7 @@ export function EmailList({
   // "10:32:05" in the visitor's clock, or null before the first load.
   lastRefreshed: string | null
   title: string
+  address?: string
   deleting: EmailSummary | null
   onDelete: (email: EmailSummary) => Promise<boolean>
   // The row is folded up and the request is over, for this mail.
@@ -315,8 +348,10 @@ export function EmailList({
                 // Says what the number is: it is the unread ones when there
                 // are any, and all the mail otherwise - which only its colour said.
                 aria-label={unreadCount > 0 ? t("home.unreadCount", { n: count }) : undefined}
+                // key: a new number is a new pill, which pops in its place.
+                key={count}
                 className={cn(
-                  "rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
+                  "animate-pop rounded-full px-2 py-0.5 text-xs font-medium tabular-nums",
                   unreadCount > 0
                     ? "bg-[hsl(var(--kind)/0.14)] text-kind-ink"
                     : "bg-secondary text-muted-foreground",
@@ -375,7 +410,8 @@ export function EmailList({
         aria-label={title}
         className={cn(
           "relative min-h-0 flex-1 overflow-y-auto lg:static",
-          !loading && !loadFailed && rows.length === 0 && "min-h-[15rem]",
+          // Taller where the empty state offers to copy the address: room for the button under its lines.
+          !loading && !loadFailed && rows.length === 0 && (address ? "min-h-[19rem]" : "min-h-[15rem]"),
         )}
       >
         {loadFailed && (
@@ -404,21 +440,45 @@ export function EmailList({
               title={searchQuery ? t("ui.noMatches") : t("home.noEmailsYet")}
               hint={!searchQuery && autoRefresh ? t("home.autoRefreshingEvery", { sec: AUTO_REFRESH_SECONDS }) : undefined}
               pulse={!searchQuery && autoRefresh}
+              // The one thing to do until the first mail comes: the address
+              // is up on the page, and here it is at hand.
+              action={
+                !searchQuery && address ? <CopyButton variant="outline" size="sm" label={t("home.copy")} value={address} /> : undefined
+              }
             />
           )
         ) : (
-          rows.map((email, index) => (
-            <EmailRow
-              key={email.id}
-              email={email}
-              index={index}
-              selected={selectedId === email.id}
-              arrived={arrivedIds.has(email.id)}
-              closing={Boolean(leaving[email.id])}
-              stagger={Boolean(staggerIds?.has(email.id))}
-              onOpen={onOpen}
-            />
-          ))
+          rows.map((email, index) => {
+            // The name stands over the first mail of its day. A row that is
+            // folding away keeps its place until it is gone: the name stays
+            // over it, and goes to the next mail of that day when it does.
+            const before = rows[index - 1]
+            const day = dayOf(email.received_at)
+            const firstOfDay = !before || dayOf(before.received_at) !== day
+            return (
+              <Fragment key={email.id}>
+                {firstOfDay && (
+                  // Not an option of the list: the name of the day, which
+                  // stays at the top of the list while its mails go under it.
+                  <li
+                    role="presentation"
+                    className="sticky top-0 z-[5] border-b border-border/60 bg-card/85 px-3 py-1.5 text-xs font-medium text-muted-foreground backdrop-blur-md sm:px-5 lg:bg-[hsl(var(--muted)/0.9)]"
+                  >
+                    {dayName(email.received_at, t)}
+                  </li>
+                )}
+                <EmailRow
+                  email={email}
+                  index={index}
+                  selected={selectedId === email.id}
+                  arrived={arrivedIds.has(email.id)}
+                  closing={Boolean(leaving[email.id])}
+                  stagger={Boolean(staggerIds?.has(email.id))}
+                  onOpen={onOpen}
+                />
+              </Fragment>
+            )
+          })
         )}
         {rows.length > 0 && hasMore && (
           // Not an option of the list: the way to the mails before the

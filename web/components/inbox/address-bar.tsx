@@ -66,15 +66,26 @@ export function AddressBar({
   return (
     <section
       aria-label={label}
-      className="animate-fade-up rounded-xl border bg-card bg-gradient-to-br from-card via-card to-[hsl(var(--kind)/0.1)] p-4 shadow-card sm:p-5"
+      className="animate-fade-up relative isolate overflow-hidden rounded-xl border bg-card bg-gradient-to-br from-card via-card to-[hsl(var(--kind)/0.1)] p-4 shadow-card sm:p-5"
     >
+      {/* The sign of a mail, large and faint, at the end of the card: there
+          is something to see where the card is only an address. Behind what
+          is on the card (the card is a layer of its own: isolate). */}
+      <Mail
+        aria-hidden
+        strokeWidth={0.75}
+        className="pointer-events-none absolute -bottom-14 end-10 -z-10 hidden h-48 w-48 text-[hsl(var(--kind)/0.08)] sm:block"
+      />
       <div className="flex flex-col gap-4 xl:flex-row xl:items-center">
         <div className="flex min-w-0 flex-1 items-center gap-3">
-          <div
-            aria-hidden
-            className={cn("hidden h-12 w-12 shrink-0 place-items-center rounded-xl sm:grid", KIND_TILE)}
-          >
-            <Mail className="h-5 w-5" />
+          <div aria-hidden className="relative hidden h-12 w-12 shrink-0 sm:block">
+            {/* A breath of the colour of the mailbox behind the tile, in and
+                out: the address is the one live thing on the page. Off under
+                "reduce motion" (globals.css). */}
+            <span className="animate-halo absolute -inset-2 rounded-2xl bg-[hsl(var(--kind)/0.45)] blur-lg" />
+            <div className={cn("relative grid h-full w-full place-items-center rounded-xl", KIND_TILE)}>
+              <Mail className="h-5 w-5" />
+            </div>
           </div>
           <div className="min-w-0 flex-1">
             <p className="text-xs font-medium uppercase tracking-wide text-kind-ink">{label}</p>

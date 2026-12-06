@@ -11,7 +11,8 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          "bg-gradient-to-br from-[hsl(var(--brand-from))] to-[hsl(var(--brand-to))] text-primary-foreground shadow-[0_6px_14px_-6px_hsl(var(--brand-to)/0.65)] hover:brightness-110 hover:saturate-110 focus-visible:brightness-110 active:scale-[0.98]",
+          // btn-shine (globals.css): a band of light crosses it once when the pointer comes over it.
+          "btn-shine bg-gradient-to-br from-[hsl(var(--brand-from))] to-[hsl(var(--brand-to))] text-primary-foreground shadow-[0_6px_14px_-6px_hsl(var(--brand-to)/0.65)] hover:brightness-110 hover:saturate-110 focus-visible:brightness-110 active:scale-[0.98]",
         destructive:
           "bg-destructive text-destructive-foreground shadow-xs hover:bg-destructive/90 active:scale-[0.98]",
         outline:

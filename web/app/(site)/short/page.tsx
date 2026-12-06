@@ -30,6 +30,7 @@ import { useInbox } from "@/hooks/use-inbox"
 import { useReturnFocus } from "@/hooks/use-return-focus"
 import { useI18n } from "@/lib/i18n"
 import { cn } from "@/lib/utils"
+import { setSiteHostname } from "@/lib/site-hostname"
 
 // This page's own session slot: it never reads or writes the ones the
 // temp/permanent mailbox pages use.
@@ -108,7 +109,6 @@ export default function ShortMailboxPage() {
   const [choices, setChoices] = useState<ShortPublicCategory[]>([])
   const [outside, setOutside] = useState(false)
   const [pick, setPick] = useState("")
-  const [webHostname, setWebHostname] = useState("")
   const [busy, setBusy] = useState(false)
   // The same, for two calls in the same instant (Enter twice, before the
   // page had drawn the busy button).
@@ -177,7 +177,7 @@ export default function ShortMailboxPage() {
           router.replace("/setup")
           return
         }
-        setWebHostname(status.web_hostname || "")
+        setSiteHostname(status.web_hostname || "")
       } catch {
         // 后端不可达时照常渲染
       }
@@ -347,12 +347,10 @@ export default function ShortMailboxPage() {
 
   return (
     <MailboxPageShell
-      webHostname={webHostname}
       title={t("nav.shortMailbox")}
       badge={inbox.unseen}
       error={error || undefined}
       fill={Boolean(session)}
-      kind="short"
     >
       {session ? (
         <>
@@ -415,7 +413,7 @@ export default function ShortMailboxPage() {
             </IconButton>
           </AddressBar>
 
-          <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={shortApi} token={session.token} />
+          <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={shortApi} token={session.token} address={session.email} />
         </>
       ) : (
         <div className="mx-auto grid w-full max-w-4xl gap-6 pt-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,23rem)] lg:gap-10 lg:pt-6">

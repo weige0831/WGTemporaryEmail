@@ -22,6 +22,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { EmailHtmlFrame } from "@/components/email-html"
 import { EmptyState } from "@/components/inbox/empty-state"
+import { HowMailArrives, ReadingNotes } from "@/components/inbox/pane-notes"
 import type { AttachmentInfo, EmailDetail, InboxApi } from "@/lib/api"
 import { senderOf } from "@/lib/format"
 import { TONES } from "@/components/tones"
@@ -50,7 +51,9 @@ function attachmentKind(name: string): { Icon: ComponentType<{ className?: strin
   return { Icon, tile: TONES[tone] }
 }
 
-function AttachmentCard({ attachment, href }: { attachment: AttachmentInfo; href: string }) {
+// A card of the mail's attachments comes in a little after the one before
+// it (the first after what is above it).
+function AttachmentCard({ attachment, href, index }: { attachment: AttachmentInfo; href: string; index: number }) {
   const { Icon, tile } = attachmentKind(attachment.filename)
   return (
     // A download, with the name of the file (it opened a tab with the
@@ -60,7 +63,8 @@ function AttachmentCard({ attachment, href }: { attachment: AttachmentInfo; href
       download={attachment.filename}
       target="_blank"
       rel="noopener noreferrer"
-      className="group flex min-h-11 items-center gap-3 rounded-lg border bg-background px-3 py-2 text-sm transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-px hover:border-ring hover:shadow-xs active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="group flex min-h-11 animate-fade-up items-center gap-3 rounded-lg border bg-background px-3 py-2 text-sm transition-[border-color,box-shadow,transform] duration-fast hover:-translate-y-px hover:border-ring hover:shadow-xs active:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      style={{ animationDelay: `${160 + Math.min(index, 4) * 60}ms` }}
     >
       <span
         className={cn(
@@ -156,6 +160,13 @@ function ReaderSkeleton() {
   )
 }
 
+// How a badge of the head comes in: after the one before its place, in
+// from 96 percent of its size.
+const pop = (place: number, classes?: string) => ({
+  className: cn("animate-scale-in", classes),
+  style: { animationDelay: `${140 + place * 50}ms` },
+})
+
 // Where a mail is read: who sent it and when, what vouched for it, its
 // attachments, then the mail itself in its sandboxed frame, which takes what
 // is left of the height (the frame scrolls on its own). A mail is shown with
@@ -173,6 +184,7 @@ export function EmailReader({
   onBack,
   listEmpty,
   listLoading,
+  autoRefresh,
 }: {
   email: EmailDetail | null
   token: string | null
@@ -183,6 +195,9 @@ export function EmailReader({
   // The list is on its way for the first time: nothing is said until it is
   // there (it asked for a mail to be chosen, of a list that had none yet).
   listLoading: boolean
+  // The list refreshes by itself: said with the rest of what there is to
+  // know while no mail is opened.
+  autoRefresh: boolean
   // The mail of the row that was clicked is on its way.
   opening: boolean
   viewMode: "plain" | "html"
@@ -287,10 +302,12 @@ export function EmailReader({
             </div>
           </header>
 
-          <div className="shrink-0 border-b border-border/60 px-3 py-2 sm:px-5">
+          <div className="shrink-0 animate-fade-down [animation-delay:60ms] border-b border-border/60 px-3 py-2 sm:px-5">
             <div className={`${COLUMN} flex flex-wrap items-center gap-1.5`}>
+              {/* The badges of a mail come in one after the other, a little
+                  after its head (pop: the place of each in the row). */}
               {email.dkim_valid !== null && (
-                <Badge variant={email.dkim_valid ? "success" : "destructive"} className="gap-1">
+                <Badge variant={email.dkim_valid ? "success" : "destructive"} {...pop(0, "gap-1")}>
                   {email.dkim_valid ? (
                     <CircleCheck className="h-3 w-3" aria-hidden />
                   ) : (
@@ -302,17 +319,17 @@ export function EmailReader({
               {/* Green for pass, red for a fail, grey for what says nothing
                   (none, neutral, an error of the check). */}
               {email.spf_result && (
-                <Badge variant={email.spf_result === "pass" ? "success" : email.spf_result === "fail" ? "destructive" : "outline"}>
+                <Badge variant={email.spf_result === "pass" ? "success" : email.spf_result === "fail" ? "destructive" : "outline"} {...pop(1)}>
                   {t("home.spf", { v: email.spf_result })}
                 </Badge>
               )}
               {email.dmarc_result && (
-                <Badge variant={email.dmarc_result === "pass" ? "success" : email.dmarc_result === "fail" ? "destructive" : "outline"}>
+                <Badge variant={email.dmarc_result === "pass" ? "success" : email.dmarc_result === "fail" ? "destructive" : "outline"} {...pop(2)}>
                   {t("home.dmarc", { v: email.dmarc_result })}
                 </Badge>
               )}
               {email.has_attachments && (
-                <Badge variant="secondary" className="gap-1">
+                <Badge variant="secondary" {...pop(3, "gap-1")}>
                   <Paperclip className="h-3 w-3" aria-hidden />
                   {t("home.attachmentsCount", { n: email.attachments.length })}
                 </Badge>
@@ -326,10 +343,11 @@ export function EmailReader({
               className="max-h-[30%] shrink-0 overflow-y-auto border-b border-border/60 p-3 sm:p-5"
             >
               <div className={`${COLUMN} grid gap-2 sm:grid-cols-2`}>
-                {email.attachments.map((attachment) => (
+                {email.attachments.map((attachment, index) => (
                   <AttachmentCard
                     key={attachment.id}
                     attachment={attachment}
+                    index={index}
                     href={token ? mailApi.getAttachmentUrl(token, email.id, attachment.id) : "#"}
                   />
                 ))}
@@ -337,7 +355,8 @@ export function EmailReader({
             </section>
           )}
 
-          <div className={`${COLUMN} flex min-h-0 flex-1 flex-col p-3 sm:p-5`}>
+          {/* The mail itself comes a little after its head, as a page turned to. */}
+          <div className={`${COLUMN} flex min-h-0 flex-1 flex-col animate-fade-in p-3 [animation-delay:120ms] sm:p-5`}>
             {viewMode === "html" && email.body_html ? (
               // A mail is a document written on white; in the dark theme
               // that white is taken down a little, so that it does not glare.
@@ -361,13 +380,15 @@ export function EmailReader({
       ) : listLoading ? null : (
         // Nothing is opened. The tile stands on the middle line of the pane:
         // the line the empty list's tile stands on, when the two are seen
-        // together.
+        // together. Under the lines: how the mail gets here (the list is
+        // empty), or what there is to know about reading it here.
         <EmptyState
           key="empty"
           className="animate-fade-up [animation-duration:200ms]"
           title={listEmpty ? t("home.emptyPaneTitle") : t("home.viewContents")}
-          hint={listEmpty ? t("home.emptyPaneHint") : undefined}
-        />
+        >
+          {listEmpty ? <HowMailArrives label={t("home.emptyPaneTitle")} /> : <ReadingNotes autoRefresh={autoRefresh} />}
+        </EmptyState>
       )}
     </div>
   )

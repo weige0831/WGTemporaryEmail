@@ -4,18 +4,31 @@
 // (white goes on it), and what the name of the mailbox is written in where it
 // stands out - deep enough to be read on a card, in both themes. The same
 // colours are on the page as --kind (globals.css, data-mailbox).
+//
+// "glow" is the shadow under the chip, in its own colour: written out for
+// each, because the chip takes the colour of the tab it glides to while the
+// page is already the colour of that tab - a shadow that followed --kind
+// would change at once, before the chip arrived. "wash" is that colour as a
+// wash under the name of the mailbox in the bar at the bottom of a phone,
+// for the same reason.
 export const MAILBOX_TONES = [
   {
     solid: "bg-[hsl(243_75%_54%)]",
     ink: "text-[hsl(244_58%_45%)] dark:text-[hsl(235_89%_76%)]",
+    glow: "shadow-[0_3px_10px_-3px_hsl(243_75%_54%/0.6)]",
+    wash: "bg-[hsl(243_75%_54%/0.13)] dark:bg-[hsl(235_89%_76%/0.18)]",
   },
   {
     solid: "bg-[hsl(174_80%_28%)] dark:bg-[hsl(172_66%_30%)]",
     ink: "text-[hsl(175_85%_22%)] dark:text-[hsl(172_78%_62%)]",
+    glow: "shadow-[0_3px_10px_-3px_hsl(174_80%_28%/0.7)]",
+    wash: "bg-[hsl(174_80%_28%/0.13)] dark:bg-[hsl(172_78%_62%/0.18)]",
   },
   {
     solid: "bg-[hsl(26_90%_39%)] dark:bg-[hsl(28_88%_36%)]",
     ink: "text-[hsl(24_88%_34%)] dark:text-[hsl(38_96%_64%)]",
+    glow: "shadow-[0_3px_10px_-3px_hsl(26_90%_39%/0.7)]",
+    wash: "bg-[hsl(26_90%_39%/0.13)] dark:bg-[hsl(38_96%_64%/0.18)]",
   },
 ] as const
 

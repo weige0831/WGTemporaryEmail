@@ -17,6 +17,7 @@ import { useCountdown } from "@/hooks/use-countdown"
 import { useInbox } from "@/hooks/use-inbox"
 import { useI18n } from "@/lib/i18n"
 import { toast } from "@/lib/notify"
+import { setSiteHostname } from "@/lib/site-hostname"
 
 const STORAGE_KEY = "mailbucket_address"
 
@@ -70,7 +71,6 @@ export default function Home() {
   // input for it and the address is created on "<sub>.<base>".
   const [subdomain, setSubdomain] = useState<string>("")
   const [domains, setDomains] = useState<string[]>([])
-  const [webHostname, setWebHostname] = useState("")
   const [creating, setCreating] = useState(false)
   const [createFailed, setCreateFailed] = useState(false)
   const [showNewEmailDialog, setShowNewEmailDialog] = useState(false)
@@ -93,7 +93,7 @@ export default function Home() {
           router.replace("/setup")
           return
         }
-        setWebHostname(status.web_hostname || "")
+        setSiteHostname(status.web_hostname || "")
       } catch (e) {
         console.error("Failed to check setup status", e)
       }
@@ -252,11 +252,14 @@ export default function Home() {
     : null
 
   return (
-    <MailboxPageShell webHostname={webHostname} title={t("nav.tempMailbox")} badge={inbox.unseen} fill>
+    <MailboxPageShell title={t("nav.tempMailbox")} badge={inbox.unseen} fill>
       {address ? (
         <AddressBar
           email={address.email}
           label={t("home.yourTempEmail")}
+          // One line on what this mailbox is, as the other two have: the
+          // card is then as high on each of the three pages.
+          description={t("home.addressDesc")}
           expiryText={expiryText}
           remainingMs={remainingMs}
           totalMs={lifetimeMs}
@@ -280,7 +283,14 @@ export default function Home() {
         <PendingAddress failed={createFailed} onRetry={() => createNewAddress()} />
       )}
 
-      <InboxPanel label={t("home.inbox")} inbox={inbox} mailApi={api} token={address?.token ?? null} pending={!address} />
+      <InboxPanel
+        label={t("home.inbox")}
+        inbox={inbox}
+        mailApi={api}
+        token={address?.token ?? null}
+        address={address?.email}
+        pending={!address}
+      />
 
       <NewAddressDialog
         open={showNewEmailDialog}

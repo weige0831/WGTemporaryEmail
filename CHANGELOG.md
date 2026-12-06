@@ -4,6 +4,107 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-07
+
+Three things were said of 1.8.1: the switching of the tabs went only ever
+from the left, there was little on the page, and there was still little
+movement. The first had one cause - the header, the footer and the bar at
+the bottom were made again at every change of page - and that is changed at
+the root: they are now the layout of the public pages and stay while the
+pages change, which is what lets the chip of the mailboxes glide from the
+tab that is left. On that, the page comes in from the side the visitor is
+going to; the list is in days, an empty mailbox says what to do and the
+reading pane what there is to know; and the page moves where there is a
+reason to. Each movement was measured as it happened (frame by frame, in a
+headless browser), and each is still under "reduce motion" - measured the
+same way.
+
+### Added
+
+- **The page comes in from the side the visitor is going to.** Going on to
+  the next of the three mailboxes, the page comes in from the end of the row
+  of tabs (40 pixels in 520ms, fading in as it comes); coming back, from the
+  other side; in a page that reads from the right, the other way round.
+  About, the API reference and Privacy lie past the three: gone on to from
+  any of them, come back from. The header, the footer and the bar at the
+  bottom do not move. On the first page of a visit the page only fades in,
+  as before.
+- **The list is in days.** "Today", "Yesterday", then the day of the week
+  (up to six days back), then the date - in the language of the page, by the
+  visitor's own clock. The name of the day stays at the top of the list
+  while the mails of that day go under it, and goes to the next mail of the
+  day when the first one is deleted.
+- **An empty mailbox says what to do.** The list, under "No emails yet",
+  offers "Copy" - the address, at hand where the first mail will come. The
+  reading pane says how the mail gets there, in three steps with an arrow
+  between them: copy the address, give it to the sender, read it here (the
+  line under each step is left out from 1024 to 1280, where the pane is the
+  narrow side of the window).
+- **The reading pane, with mail in the list and none opened, says three
+  things to know about reading here**: that the list refreshes by itself
+  (when it does), that images from other servers stay hidden, and that the
+  original of a mail can be downloaded - each on a chip.
+- **A line under the address of the temporary mailbox** ("No sign-up needed.
+  The mail goes when the address expires."), as the short and the permanent
+  mailbox have: the card is as high on the three pages.
+- **Movement, where there is a reason to it:**
+  - *The chip of the header* glides from the tab that is left to the one
+    that is chosen, 560ms with a small stretch on the way, and takes the
+    colour of the one it comes to as it goes; on a page that is none of the
+    three it fades out where it is, and comes back there.
+  - *The bar at the bottom of a phone* has a wash of the colour of the
+    mailbox under the name of the one in use, which glides the same way.
+  - *The header lifts* once the page is scrolled under it: a shadow under
+    it, its line whole.
+  - *A mail opens in order*: its head, then its badges one after the other
+    (50ms apart), its attachments, and the mail itself a little after.
+  - *The bar of the row that is open* grows from its top edge; the picture
+    of a sender grows a little under the pointer; the count of the list pops
+    when it changes.
+  - *The empty mailbox that listens*: every 5.2 seconds a letter comes in
+    from the corner above the tile, and the tile takes it in - a dip, and
+    back (the rings that spread out from it are as before).
+  - *A breath of colour* behind the tile by the address (a cycle of 3.6
+    seconds), and *two soft spots of colour* far apart in the background of the
+    page that are never quite still (one in 26 seconds, the other in 34).
+    Only their transform and opacity move.
+  - *A band of light crosses the main button* once each time the pointer
+    comes over it.
+  - Under "reduce motion" all of that is still, or a fade of 100ms: with the
+    setting on, the empty page has no animation running (seven with motion
+    as usual), and a change of page is the fade alone.
+- **Ten new texts**, in the sixteen languages.
+
+### Fixed
+
+- **The chip of the mailboxes could only ever come in from the left.** The
+  header was made again at every change of page, so the chip had nowhere to
+  come from: going from the third mailbox to the second, it came in from the
+  first, from the left edge of the row. It glides from where it was.
+- **The header, the footer and the bar at the bottom came up again at every
+  change of page**, each fading in once more, the header with its chip.
+
+### Changed
+
+- **The footer stands at the bottom of the window** on a page shorter than
+  the window (it stood right after what the page had, with the page's
+  ground empty under it): on a desktop, on the pages of one who has no short
+  or permanent mailbox yet.
+- **The page is cut at its sides while a page comes in from one of them**
+  (`overflow-x: clip` on what the page puts in the middle): for the moment
+  of the slide it stood past the edge of the window, which was a scrollbar
+  along the bottom of a phone.
+- The line under "Emails you receive will show up here" ("Copy the address
+  above…") is gone: the three steps say it.
+
+### Unchanged
+
+- Nothing of the API changes but its version; the mail sandbox, the DOMPurify
+  configuration, the rule that leaves out files from other servers, the CSP,
+  the nginx configuration and the access-log redaction are as they were.
+- The admin panel and the setup wizard are not in the group of pages whose
+  shell stays: they have a shell of their own, and are as they were.
+
 ## [1.8.1] - 2026-12-06
 
 What stands beside what is on one line. An empty inbox showed its two empty
