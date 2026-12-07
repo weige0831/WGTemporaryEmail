@@ -204,8 +204,10 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     <nav className="flex-1 space-y-4 p-2" aria-label={t("common.mainNav")}>
       {NAV_GROUPS.map((group) => (
         <div key={group.key}>
-          {/* The name of the group: read by everyone, seen when there is the room. */}
-          <p id={`nav-${group.key}`} className={cn("px-3 pb-1 text-xs font-medium text-muted-foreground/80", rail && "sr-only")}>
+          {/* The name of the group: read by everyone, seen when there is the
+              room. In the whole muted colour: at 80 % of it the names were
+              3.4:1 on the sidebar (contrast_sum.py). */}
+          <p id={`nav-${group.key}`} className={cn("px-3 pb-1 text-xs font-medium text-muted-foreground", rail && "sr-only")}>
             {t(group.key)}
           </p>
           <ul className="space-y-0.5">

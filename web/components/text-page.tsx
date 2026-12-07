@@ -77,7 +77,14 @@ export function TextSection({
         )}
         {title}
       </h2>
-      <div className="mt-4 space-y-3 text-[15px] leading-7 text-foreground/80 [&_a]:text-primary [&_a]:underline-offset-4 [&_a:hover]:underline [&_li]:marker:text-muted-foreground [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:ps-5">
+      {/* text-links (globals.css): the links in a text that is read are in
+          the colour of the accent. That rule is written with :where(), so
+          that it has no weight of its own and a link that is a button keeps
+          the colour its button classes give it. Written as utilities on the
+          link itself ([&_a]:text-primary), the rule beat them: the button
+          "Back to the inbox" of the About page had its white text turned
+          indigo, on an indigo button. */}
+      <div className="text-links mt-4 space-y-3 text-[15px] leading-7 text-foreground/80 [&_li]:marker:text-muted-foreground [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:ps-5">
         {children}
       </div>
     </section>

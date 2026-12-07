@@ -21,19 +21,30 @@
     --secondary: 220 27% 96%;
     --secondary-foreground: 220 43% 11%;
     --muted: 220 27% 96%;
-    /* Dark enough for the selected row of the list (4.7:1 on its tint). */
-    --muted-foreground: 221 13% 44%;
+    /* Dark enough for what is under it: the selected row of the list (its
+       tint), the soft spots of colour in the page, a badge - measured by
+       the pixel (contrast_sum.py): 5.9:1 on the page, 5.0 on the selected
+       row, 4.9 on a spot. At 44 % it was 4.3 and 4.2 there. */
+    --muted-foreground: 221 13% 40%;
     --accent: 233 73% 96%;
     --accent-foreground: 220 43% 11%;
-    /* Deep enough to stay readable on their own 10 % tint (a badge): 4.6:1
-       and 4.8:1 in this theme. */
-    --destructive: 0 72% 47%;
+    /* The four signs - red, green, amber, blue - each a little deeper than
+       they were (47 %, 24 %, 35 %, 32 %). Each is written on its own 10 %
+       tint, and that tint lies on a card that is tinted itself, or on the
+       top of the page where the colour of the mailbox is: red was 4.6:1
+       and green 4.5:1 there (the "Live" chip on an address, the badges of
+       the admin panel and of the API page), amber 4.2:1 (the banner that
+       says the site is opened under another name; the time left on a
+       mailbox that is nearly out), blue 4.1:1 (the notes of the API page,
+       on a phone) - measured by the pixel (contrast_sum.py). The least of
+       them all is 4.9:1 now. */
+    --destructive: 0 72% 43%;
     --destructive-foreground: 0 0% 100%;
-    --success: 163 94% 24%;
+    --success: 163 94% 21%;
     --success-foreground: 0 0% 100%;
-    --warning: 26 90% 35%;
+    --warning: 26 90% 30%;
     --warning-foreground: 0 0% 100%;
-    --info: 201 96% 32%;
+    --info: 201 96% 28%;
     --info-foreground: 0 0% 100%;
     --border: 218 17% 91%;
     --input: 217 16% 84%;
@@ -134,7 +145,7 @@
     --kind-from: 168 76% 42%;
     --kind-to: 194 90% 50%;
     --kind-ink: 175 85% 22%;
-    --kind-solid: 174 80% 28%;
+    --kind-solid: 174 80% 27%;
   }
 
   [data-mailbox="permanent"] {
@@ -142,7 +153,7 @@
     --kind-from: 38 96% 50%;
     --kind-to: 20 94% 54%;
     --kind-ink: 24 88% 34%;
-    --kind-solid: 26 90% 39%;
+    --kind-solid: 26 90% 37%;
   }
 
   /* In the dark theme the ink is a light colour, to be read on a dark card. */
@@ -264,6 +275,24 @@
 
   .prose-container {
     @apply mx-auto w-full max-w-3xl px-4 sm:px-6;
+  }
+
+  /* The links in a text that is read (text-page.tsx): in the colour of the
+     accent, a line under them while the pointer is over them. Of no weight
+     at all (:where): any class on the link itself says what it is - a link
+     that is a button keeps the colour and the absence of a line its button
+     classes give it. (Written on the block as [&_a]:text-primary, it was
+     heavier than the button's own class, and in the stylesheet as built the
+     layers are flat, so that weight was all that counted: the button "Back
+     to the inbox" of the About page had white text turned to indigo, on an
+     indigo button - 1.09:1.) */
+  :where(.text-links) a {
+    color: hsl(var(--primary));
+    text-underline-offset: 4px;
+  }
+
+  :where(.text-links a:hover) {
+    text-decoration-line: underline;
   }
 
   /* The reading pane of the inbox where it is not one side of the window (under
@@ -420,7 +449,9 @@
 }
 
 /* Sender avatars: eight colours, each deep enough for white initials where
-   the initial is (the middle of the tile: 4.5:1 at least, measured). Which
+   the initial is (the middle of the tile). The lighter end of each is
+   4.9:1 at least (tone_margin.py measured them), which leaves the middle
+   with room over the 4.5:1 asked. Which
    one a sender gets is
    decided in senderOf (lib/format.ts), which puts the name of the class
    together at run time. The whole name is then nowhere in the sources, and a
@@ -432,31 +463,31 @@
 }
 
 .avatar-tone-1 {
-  --avatar-bg: linear-gradient(135deg, #7c3aed, #c026d3);
+  --avatar-bg: linear-gradient(135deg, #7c3aed, #ba25cd);
 }
 
 .avatar-tone-2 {
-  --avatar-bg: linear-gradient(135deg, #e11d48, #db2777);
+  --avatar-bg: linear-gradient(135deg, #da1c46, #d32371);
 }
 
 .avatar-tone-3 {
-  --avatar-bg: linear-gradient(135deg, #c2410c, #db530b);
+  --avatar-bg: linear-gradient(135deg, #c2410c, #c1490a);
 }
 
 .avatar-tone-4 {
-  --avatar-bg: linear-gradient(135deg, #15803d, #149142);
+  --avatar-bg: linear-gradient(135deg, #15803d, #11823b);
 }
 
 .avatar-tone-5 {
-  --avatar-bg: linear-gradient(135deg, #0f766e, #0d9488);
+  --avatar-bg: linear-gradient(135deg, #0f766e, #0b7c73);
 }
 
 .avatar-tone-6 {
-  --avatar-bg: linear-gradient(135deg, #0e7490, #088dad);
+  --avatar-bg: linear-gradient(135deg, #0e7490, #077995);
 }
 
 .avatar-tone-7 {
-  --avatar-bg: linear-gradient(135deg, #2563eb, #0284c7);
+  --avatar-bg: linear-gradient(135deg, #2563eb, #0275b0);
 }
 
 /* The starting style of a row that opens: folded. Browsers without

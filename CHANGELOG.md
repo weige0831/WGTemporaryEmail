@@ -4,6 +4,83 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.1] - 2026-12-07
+
+What a text is written on. On the About page the button "Back to the inbox"
+had its name in the colour of the links, on a button of that same colour:
+1.09:1 - it could not be read. The cause was one rule with more weight
+than it should have had, which colours every link in a text; and a button
+is a link there. The search for everything of that kind was made into a
+measure. In a headless browser 149 views of the site were photographed -
+every page in both themes at the width of a phone, a tablet and a desktop,
+the dialogs, the menus, what the pointer is over; a copy just made, a list
+that could not be loaded, a mailbox that is gone, the time left on a
+mailbox that is nearly out, the two banners, the drawer of the admin panel,
+a refused login, a message that says something went wrong - and in each,
+every text and every icon was read out of the photograph (in its colour,
+against what is under it) and set against what WCAG asks: 4.5:1 for a
+text, 3:1 for a large text and an icon. In the colours of 1.9.0 some thirty
+places were short of it, the least at 1.04:1; in ten more a control that
+could not be used had a name that could not be read either. Now none is
+short of it, and the least of them is 4.83:1.
+
+### Fixed
+
+- **The button "Back to the inbox" of the About page could not be read.**
+  The links of a text that is read are in the colour of the accent; the
+  rule that colours them was written on the block of the text
+  (`[&_a]:text-primary`), which made it heavier than the button's own
+  class - and the button is a link, so its white name was turned to indigo
+  on an indigo button: 1.09:1 in the light theme, 1.04:1 in the dark one.
+  The rule is of no weight at all now (`:where`): a link keeps the colour
+  its own classes give it. The button is white on indigo again, 5.3:1;
+  with the pointer on it, 4.97:1.
+- **The amber was too light for a text** (4.2:1 to 4.5:1): the banner that
+  says the site is opened under another name than its own, the line of the
+  admin panel that says maintenance is on, and the time left on a mailbox
+  that has under half an hour. It is one step deeper (30 % lightness, was
+  35): 5.3:1 to 5.7:1.
+- **The blue was too light for a text on a phone** (4.1:1): the two notes
+  at the top of the API reference, where the tint of the page is strongest
+  (28 % lightness, was 32): 4.9:1.
+- **The red and the green had no room to spare on their own tint** (4.6:1
+  and 4.5:1: the "Live" chip on an address, the badges of the admin panel
+  and of the API page, what says a mailbox is not there any more, what
+  says the list could not be loaded): a step deeper each (43 % lightness,
+  was 47; 21 %, was 24). 4.8:1 and more.
+- **Grey text on a tinted ground was too light** (4.24:1 to 4.49:1): the
+  lines under the features of the About page, the time and the second line
+  of the row that is open, the pages of the short and the permanent
+  mailbox. The grey is one step deeper (40 % lightness, was 44): 4.9:1 on
+  a tint, 5.9:1 on a card.
+- **The names of the groups in the sidebar of the admin panel** ("Mail",
+  "Domains", "System") were 3.42:1 in the light theme: written at 80 % of
+  the grey. In the whole of it: 5.9:1.
+- **The initials of a sender** were 4.3:1 to 4.7:1 on six of the eight
+  colours (teal, sky, green, rose, orange, fuchsia). The lighter end of
+  each of the eight is 4.9:1 at least now.
+- **A button that cannot be used just now** was the main button at half:
+  white on the light indigo that was left of it, 1.52:1 ("Add", "Import",
+  "Create token" in the admin panel); the arrows of a pagination 2.03:1
+  (2.72:1 in the dark theme), "Log in" with nothing typed 3.37:1. Such a
+  button is grey now, with its name to be read: 5.6:1 and more.
+
+### Changed
+
+- **The chip of the tab in use is a little deeper** for the short mailbox
+  (white on it 5.1:1, was 4.8) and the permanent one (5.0:1, was 4.6).
+- **The main button, with the pointer on it, is let up by 6 %**, not 10:
+  white next to its name was 4.64:1 there, now 4.97:1. The band of light
+  that crosses it is as before.
+
+### Unchanged
+
+- No text, no key, no request: nothing of the behaviour, of the API, of the
+  mail sandbox, of the DOMPurify configuration, of the rule that leaves out
+  files from other servers, of the CSP, of the nginx configuration or of
+  the access-log redaction. The colours of the dark theme are as they
+  were, but for its buttons that cannot be used.
+
 ## [1.9.0] - 2026-12-07
 
 Three things were said of 1.8.1: the switching of the tabs went only ever

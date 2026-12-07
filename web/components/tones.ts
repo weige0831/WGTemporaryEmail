@@ -19,13 +19,15 @@ export const MAILBOX_TONES = [
     wash: "bg-[hsl(243_75%_54%/0.13)] dark:bg-[hsl(235_89%_76%/0.18)]",
   },
   {
-    solid: "bg-[hsl(174_80%_28%)] dark:bg-[hsl(172_66%_30%)]",
+    // 27 %, not 28: white on it is 5.1:1; at 28 it was 4.8.
+    solid: "bg-[hsl(174_80%_27%)] dark:bg-[hsl(172_66%_30%)]",
     ink: "text-[hsl(175_85%_22%)] dark:text-[hsl(172_78%_62%)]",
     glow: "shadow-[0_3px_10px_-3px_hsl(174_80%_28%/0.7)]",
     wash: "bg-[hsl(174_80%_28%/0.13)] dark:bg-[hsl(172_78%_62%/0.18)]",
   },
   {
-    solid: "bg-[hsl(26_90%_39%)] dark:bg-[hsl(28_88%_36%)]",
+    // 37 %, not 39: white on it is 5.0:1; at 39 it was 4.6.
+    solid: "bg-[hsl(26_90%_37%)] dark:bg-[hsl(28_88%_36%)]",
     ink: "text-[hsl(24_88%_34%)] dark:text-[hsl(38_96%_64%)]",
     glow: "shadow-[0_3px_10px_-3px_hsl(26_90%_39%/0.7)]",
     wash: "bg-[hsl(26_90%_39%/0.13)] dark:bg-[hsl(38_96%_64%/0.18)]",
