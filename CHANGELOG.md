@@ -4,6 +4,30 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.2] - 2026-12-08
+
+The least there was, measured over the time the page moves. In 1.9.1 every
+view was measured once; but the page has two soft spots of colour that
+never stand still (in 26 and 34 seconds), so the views with the least room
+left were photographed again at eight moments each. One of them moves: the
+line that says a mailbox is not there any more lies straight on the page,
+over one of the spots, and there it was 4.55:1 at its weakest - over the
+4.5:1 asked, with nothing to spare. Everything else stands still over the
+spots (4.87:1 and more). The reading pane of a phone and of a tablet,
+which the measure had left out on its first pass, was measured as well:
+5.3:1 and more.
+
+### Changed
+
+- **The red is one step deeper in the light theme** (40 % lightness, was
+  43): that line is 5.1:1 at its weakest and 5.4:1 at its most; red on its
+  tint over a white card 5.9:1, on white 7.0:1.
+
+### Unchanged
+
+- Nothing else: no text, no key, no request, no other colour. The dark
+  theme is as it was.
+
 ## [1.9.1] - 2026-12-07
 
 What a text is written on. On the About page the button "Back to the inbox"

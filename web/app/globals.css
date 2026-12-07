@@ -37,8 +37,14 @@
        says the site is opened under another name; the time left on a
        mailbox that is nearly out), blue 4.1:1 (the notes of the API page,
        on a phone) - measured by the pixel (contrast_sum.py). The least of
-       them all is 4.9:1 now. */
-    --destructive: 0 72% 43%;
+       them all is 4.87:1 now.
+       Red is one step deeper again (it was 43 % in 1.9.1): the one line
+       that says a mailbox is not there any more lies straight on the page,
+       where a soft spot of colour drifts by under it, and over that spot
+       the line was 4.55:1 at its weakest (sweep_low.py photographs one
+       view at eight moments; everything else stands still). At 40 % it is
+       5.0:1 there. */
+    --destructive: 0 72% 40%;
     --destructive-foreground: 0 0% 100%;
     --success: 163 94% 21%;
     --success-foreground: 0 0% 100%;
