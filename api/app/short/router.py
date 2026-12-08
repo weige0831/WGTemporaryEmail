@@ -289,6 +289,7 @@ def token_list_domains(
     uncategorized: bool = Query(False, description="Only domains that belong to no category"),
     exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
     suffix: Optional[str] = Query(None, description="Domains whose name ends with this suffix"),
+    retired: Optional[bool] = Query(None, description="Only the domains the check disabled for good (true), or the others (false)"),
     db: Session = Depends(get_db),
 ):
     """One page of the pool."""
@@ -296,7 +297,7 @@ def token_list_domains(
         raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
     return domains.list_domains(
         db, page=page, per_page=per_page, search=search, status=status,
-        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix,
+        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix, retired=retired,
     )
 
 

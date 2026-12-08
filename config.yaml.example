@@ -237,8 +237,9 @@ tempmail:
 # 短期域名临时邮箱模块（独立于上面的短效/长效邮箱）。
 # 域名存在数据库里，由管理后台的「短期域名」页或带 short.domains.manage 权限的
 # API 令牌添加；需要先执行 db/migrations/009_short_domains.sql、
-# db/migrations/010_short_domain_auto_disable.sql 和
-# db/migrations/011_short_domain_scale.sql。域名池最多 50 万个域名。
+# db/migrations/010_short_domain_auto_disable.sql、
+# db/migrations/011_short_domain_scale.sql 和
+# db/migrations/012_short_domain_retire.sql。域名池最多 50 万个域名。
 # 这一段是本模块的全部设置，只在「短期域名」页修改。
 shortmail:
   # 邮箱有效期（小时），到期后邮箱及其邮件被清理
@@ -253,6 +254,14 @@ shortmail:
   # 的快慢见下面的 mx_nameservers），50 万个域名在较快的解析器上约 45 分钟，间隔要
   # 留出足够的余量；一轮用的时间超过间隔时，日志会给出警告。
   mx_check_minutes: 480
+
+  # 检查连续多少次得到「没有 MX 记录」（no MX records）或「域名不存在」（domain does
+  # not exist）后，把域名记为已停用（0-1000，默认 15；0 表示不自动停用）。已停用的
+  # 域名和手动停用的列在一起，不再自动检查，也不会自动恢复：在「短期域名」页手动
+  # 启用后才重新检查，或者批量删除。中途某次检查得到别的结果（MX 记录恢复，或指向
+  # 了别处）就重新计数；查询没有应答既不计数也不清零。按默认的 480 分钟间隔，15 次
+  # 约为 4 天 8 小时（第 1 次之后 3 分钟复查一次得第 2 次，其余 13 次各隔一个间隔）。
+  mx_gone_disable_after: 15
 
   # MX 检查查询使用的 DNS 解析器（IP 地址，最多 3 个）；留空 [] 表示用服务器自己的
   # 解析器。容器的默认解析路径有时很慢（宿主机只有回环解析器时，Docker 会把外部域名

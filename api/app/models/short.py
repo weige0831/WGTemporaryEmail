@@ -34,6 +34,12 @@ class ShortDomain(Base):
     once they do again; it marks the domains it switched off with
     ``auto_disabled``, so a domain the operator switched off (no mark) is
     never checked and never switched back on by the checker.
+
+    A domain the check keeps finding gone (no MX record, or no such domain)
+    is switched off for good once ``gone_streak`` reaches
+    ``shortmail.mx_gone_disable_after``: it then is a domain like one the
+    operator switched off - not checked, counted as disabled, switched on
+    again only by hand - with ``retired_at`` saying when that happened.
     """
 
     __tablename__ = "short_domains"
@@ -51,6 +57,13 @@ class ShortDomain(Base):
     # Time of the last check that returned a real answer.
     checked_at = Column(DateTime, nullable=True)
     next_check_at = Column(DateTime, nullable=False, default=datetime.utcnow)
+    # How many checks in a row found no MX record or no such domain. A check
+    # that got another answer (the records point here, or somewhere else)
+    # starts it at zero; one that got no answer leaves it as it is.
+    gone_streak = Column(SmallInteger, nullable=False, default=0)
+    # When the check disabled the domain for good (None while it did not);
+    # cleared when the operator switches the domain on.
+    retired_at = Column(DateTime, nullable=True)
     # Creation quota: take_count takes happened in natural minute take_minute
     # (epoch / 60). The quota resets by itself when the minute changes.
     take_minute = Column(BigInteger, nullable=False, default=0)

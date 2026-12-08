@@ -165,6 +165,10 @@ def to_result(row: ShortDomain, cats: Optional[List[dict]] = None) -> dict:
         'check_error': row.check_error or '',
         'checked_at': row.checked_at,
         'next_check_at': row.next_check_at,
+        # How many checks in a row found no MX record (or no such domain),
+        # and when that made the check disable the domain for good.
+        'gone_streak': row.gone_streak or 0,
+        'retired_at': row.retired_at,
         'take_count': row.take_count if row.take_minute == minute else 0,
         'taken_total': row.taken_total or 0,
         'created_at': row.created_at,
@@ -186,25 +190,20 @@ def _status_filters(status: Optional[str]) -> list:
         # behind it (how it looked before the check worked the switch).
         return [or_(by_check, and_(on, ShortDomain.mx_ok.is_(False), answered))]
     if status == STATUS_DISABLED:
+        # Switched off by the operator - or for good by the check, which from
+        # then on is the same thing (retired_at tells the two apart).
         return [ShortDomain.enabled.is_(False), by_check.is_(False)]
     return []
 
 
-def list_domains(
-    db, page: int = 1, per_page: int = 20, search: Optional[str] = None, status: Optional[str] = None,
-    category: Optional[str] = None, uncategorized: bool = False, exact: bool = False,
-    suffix: Optional[str] = None,
-) -> dict:
-    """One page of the pool; the count and the rows come from the database, so
-    the pool is never loaded as a whole, however large.
-
-    ``exact`` narrows ``search`` to the one domain of that name; ``category``
-    to the domains the module files under that name, ``uncategorized`` to
-    those in no category, ``suffix`` to those whose name ends with it.
-    """
-    cats = categories.categories()
-    categories.ensure_filed(db, cats)
+def _list_filters(status, search, category, uncategorized, exact, suffix, retired, cats) -> list:
+    """What the list (and the ids of it) select: the status, the search text,
+    the filing and whether the check disabled the domain for good."""
     filters = _status_filters(status)
+    if retired is not None:
+        filters.append(
+            ShortDomain.retired_at.isnot(None) if retired else ShortDomain.retired_at.is_(None)
+        )
     if search:
         # Names are stored in lower case, so the term is lowered and matched
         # with LIKE, which is about twice as fast as ILIKE on a large pool.
@@ -214,6 +213,25 @@ def list_domains(
             else ShortDomain.domain.like(f'%{escape_like(term)}%', escape='\\')
         )
     filters += categories.filters(category, uncategorized, suffix, cats)
+    return filters
+
+
+def list_domains(
+    db, page: int = 1, per_page: int = 20, search: Optional[str] = None, status: Optional[str] = None,
+    category: Optional[str] = None, uncategorized: bool = False, exact: bool = False,
+    suffix: Optional[str] = None, retired: Optional[bool] = None,
+) -> dict:
+    """One page of the pool; the count and the rows come from the database, so
+    the pool is never loaded as a whole, however large.
+
+    ``exact`` narrows ``search`` to the one domain of that name; ``category``
+    to the domains the module files under that name, ``uncategorized`` to
+    those in no category, ``suffix`` to those whose name ends with it;
+    ``retired`` to the domains the check disabled for good, or to the others.
+    """
+    cats = categories.categories()
+    categories.ensure_filed(db, cats)
+    filters = _list_filters(status, search, category, uncategorized, exact, suffix, retired, cats)
     total = db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
     rows = (
         db.query(ShortDomain)
@@ -230,6 +248,35 @@ def list_domains(
         'per_page': per_page,
         'has_next': page * per_page < total,
     }
+
+
+# The ids of one selection: the whole pool (at most MAX_TOTAL_DOMAINS, which
+# is what one filter can select), so that "every domain that matches" is
+# always one answer. The bound keeps the answer from being made arbitrarily
+# large by hand.
+MAX_IDS = MAX_TOTAL_DOMAINS
+
+
+def list_domain_ids(
+    db, search: Optional[str] = None, status: Optional[str] = None,
+    category: Optional[str] = None, uncategorized: bool = False, exact: bool = False,
+    suffix: Optional[str] = None, retired: Optional[bool] = None,
+) -> dict:
+    """The ids of every domain the list's filters select, and how many there
+    are: for a selection that spans pages, whose batch actions take ids.
+
+    At most MAX_IDS ids come back (the whole pool), in the order of the
+    list; ``total`` says how many the filters select.
+    """
+    cats = categories.categories()
+    categories.ensure_filed(db, cats)
+    filters = _list_filters(status, search, category, uncategorized, exact, suffix, retired, cats)
+    total = db.query(func.count(ShortDomain.id)).select_from(ShortDomain).filter(*filters).scalar() or 0
+    ids = [
+        row[0] for row in db.query(ShortDomain.id).filter(*filters)
+        .order_by(ShortDomain.domain.asc(), ShortDomain.id.asc()).limit(MAX_IDS).all()
+    ]
+    return {'ids': ids, 'total': total}
 
 
 def get_domain(db, domain_id: int) -> ShortDomain:
@@ -260,11 +307,14 @@ def set_enabled(db, domain_id: int, enabled: bool) -> ShortDomain:
 def set_many_enabled(db, domain_ids: List[int], enabled: bool) -> int:
     """The operator's decision is final: the mark of the automatic check goes
     with it, so a domain switched off here stays off until it is switched on
-    here again."""
+    here again. One switched on here starts over: neither a count of checks
+    that found it gone nor the time the check disabled it for good means
+    anything once the operator has decided."""
     values = {'enabled': enabled, 'auto_disabled': False}
     if enabled:
         values.update(
             mx_ok=False, checked_at=None, check_error='', next_check_at=datetime.utcnow(),
+            gone_streak=0, retired_at=None,
         )
     count = (
         db.query(ShortDomain)
@@ -344,13 +394,16 @@ def stats(db) -> dict:
     # Switched off by the check, or still switched on with a failed check
     # behind it: both mean "the MX does not point here".
     failed_rows = or_(by_check, and_(on, ShortDomain.mx_ok.is_(False), answered))
-    # Only what the operator switched off.
+    # What the operator switched off, and what the check switched off for good
+    # (retired_at): from then on the same thing.
     disabled_rows = (ShortDomain.enabled.is_(False), by_check.is_(False))
-    ready, pending, failed, disabled = db.execute(select(
+    retired = ShortDomain.retired_at.isnot(None)
+    ready, pending, failed, disabled, disabled_by_check = db.execute(select(
         func.count().filter(on, ok),
         func.count().filter(on, ShortDomain.mx_ok.is_(False), unchecked),
         func.count().filter(failed_rows),
         func.count().filter(*disabled_rows),
+        func.count().filter(*disabled_rows, retired),
     )).one()
 
     now = datetime.utcnow()
@@ -360,6 +413,8 @@ def stats(db) -> dict:
         'domains_pending': pending,
         'domains_mx_failed': failed,
         'domains_disabled': disabled,
+        # Of the disabled ones: those the check switched off for good.
+        'domains_retired': disabled_by_check,
         'takes_limit': limit,
         'takes_capacity': ready * limit,
         'takes_used': db.query(func.coalesce(func.sum(ShortDomain.take_count), 0))

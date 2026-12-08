@@ -39,6 +39,13 @@ OK = 'ok'
 WRONG = 'wrong'
 ERROR = 'error'
 
+# The two answers that mean the domain can no longer receive mail here: it
+# has no MX record, or it does not exist. Such an answer is counted; once
+# shortmail.mx_gone_disable_after checks in a row gave one, the domain is
+# disabled for good (app.short.worker). Any other answer - the records point
+# here again, or they point somewhere else - starts the count over.
+GONE_MESSAGES = frozenset({'no MX records', 'domain does not exist'})
+
 # A malformed setting is reported once, not on every lookup that reads it.
 _warned = {'nameservers': False}
 
@@ -48,6 +55,11 @@ class Verdict:
     kind: str                       # OK | WRONG | ERROR
     records: List[str] = field(default_factory=list)
     message: str = ''
+
+    def gone(self) -> bool:
+        """A wrong verdict that says the domain can no longer receive mail
+        here (no MX record, or no such domain)."""
+        return self.kind == WRONG and self.message in GONE_MESSAGES
 
 
 def expected_host() -> str:

@@ -4,6 +4,99 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-08
+
+A domain of the short-domain pool that can no longer receive mail here is
+disabled for good by the check. A check that finds no MX record, or no such
+domain, counts; once `shortmail.mx_gone_disable_after` checks in a row have
+(15 unless the config says otherwise), the domain is switched off for good.
+From then on it is what a domain switched off by hand is: listed and counted
+under "Disabled", never looked at again, and back in only by hand. Until now
+such a domain stayed "MX wrong" for good, was looked up at every round, and
+was switched back on by the check the moment its records reappeared.
+
+### Added
+
+- **The count.** Each check that answers "no MX records" or "domain does
+  not exist" counts, for one domain. Any other answer starts the count over:
+  the records point here again (the domain is switched back on at once, as
+  before), or they point somewhere else. A lookup that gets no answer at all
+  is not a verdict - it neither counts nor starts the count over. The count
+  is kept in the domain's row (`gone_streak`), so it survives a restart of
+  the API.
+- **The limit.** `shortmail.mx_gone_disable_after` (0-1000, 15 by default, 0
+  = never), with the other settings of the module on its page. Once the
+  count reaches it, the check switches the domain off for good and sets
+  `retired_at`: the mark of the check goes with it, which is what takes the
+  domain out of its rounds. "Check now" does not reach it either, and a
+  repaired record does not switch it back on - only the operator's switch
+  does, which clears the count and the time and sends the domain through
+  the check first, like any domain switched on. With the default interval
+  the first wrong answer is looked at again after three minutes, so 15 in a
+  row take about four days and eight hours: the second three minutes after
+  the first, the other thirteen one interval apart.
+- **The panel says how far a domain is on its way.** Under "MX wrong", a
+  domain the check keeps finding gone says "No MX for 7 checks in a row;
+  disabled for good at 15" (a domain whose records point somewhere else
+  keeps the line it had). Under "Disabled", a domain the check disabled for
+  good says so, with when. The "Disabled" figure says how many of them the
+  check disabled.
+- **A selection that spans the pages** of the pool's list. With more domains
+  than one page holds, "Select all 1436" selects every domain the list's
+  filters select; when the check has disabled some for good, "Select the
+  1000 disabled by the check" selects those. The batch actions - enable,
+  disable, check now, delete - then work the selection in parts of 500 (the
+  most one request takes), one after the other, and say how far they got
+  ("Working: 500 of 1000 done"). A selection stays while the pages turn and
+  while the list is read again; it goes once acted on; when a request is
+  lost, what went before it is done, that is said ("500 were done; the rest
+  were not"), and the selection becomes the rest, so that the same action
+  can be asked for again for exactly those. "Clear selection" empties it.
+- **`GET /api/v1/admin/short/domains/ids`**: the ids of every domain the
+  list's filters select (the whole pool at most), with the count - what a
+  selection that spans pages is made of. The list takes `retired=true|false` for the
+  domains the check disabled for good, or the others; a domain's answer
+  carries `gone_streak` and `retired_at`, and the stats carry
+  `domains_retired` and `mx_gone_disable_after`.
+
+### Changed
+
+- **"Disabled" holds what the check disabled for good** as well as what the
+  operator switched off; before, it was the operator's alone.
+- On the page of the module the number fields of the settings stand on one
+  line per row: a label that takes two lines used to put its field lower
+  than the others of its row. The checkbox of that card stands under its
+  label, as every other field does; it used to be glued to the end of the
+  label.
+- "Check now" on a selection makes several requests when it is more than
+  500 domains, as the other batch actions do.
+
+### Upgrade
+
+- **Apply `db/migrations/012_short_domain_retire.sql` before the 1.10.0
+  images.** Two columns (`gone_streak`, `retired_at`) and their comments;
+  idempotent; on PostgreSQL 11+ a metadata change. It is safe to run before:
+  1.9.2 ignores the columns. Without it the module of 1.10.0 answers 503 on
+  its endpoints and says which migration is missing, and the check of the
+  pool waits for it (one line in the log each time its text changes);
+  everything else works.
+- **What the migration does to a pool as it is:** a domain the check has
+  switched off, whose last check found no MX record or no such domain, is
+  given that one check on record - the count starts there. Nothing else
+  changes, and no domain is disabled by it: the first ones disabled for good
+  follow after 14 more such checks in a row.
+- The mail server needs no rebuild: it reads the pool by the columns it
+  always read. To roll back, retag the `pre-1.10.0` images; the two columns
+  can stay (1.9.2 ignores them). A domain the check disabled for good is, to
+  1.9.2, a domain the operator switched off, and stays off.
+
+### Unchanged
+
+- The queue, the mailboxes of the module and their mail, the regular
+  mailboxes, the mail sandbox, the DOMPurify configuration, the rule that
+  leaves out files from other servers, the CSP, the nginx configuration and
+  the access-log redaction.
+
 ## [1.9.2] - 2026-12-08
 
 The least there was, measured over the time the page moves. In 1.9.1 every

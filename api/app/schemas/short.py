@@ -106,12 +106,18 @@ class ShortDomainResult(BaseModel):
     check_error: str
     checked_at: Optional[datetime]
     next_check_at: datetime
+    # How many checks in a row found no MX record (or no such domain); any
+    # other answer starts it over.
+    gone_streak: int
+    # When the check disabled the domain for good (gone_streak reached
+    # shortmail.mx_gone_disable_after); None while it did not.
+    retired_at: Optional[datetime] = None
     # Takes already used in the current natural minute.
     take_count: int
     taken_total: int
     created_at: datetime
 
-    @field_serializer('checked_at', 'next_check_at', 'created_at')
+    @field_serializer('checked_at', 'next_check_at', 'retired_at', 'created_at')
     def serialize_dt(self, dt: Optional[datetime], _info):
         return _iso_z(dt)
 
@@ -122,6 +128,13 @@ class ShortDomainListResponse(BaseModel):
     page: int
     per_page: int
     has_next: bool
+
+
+class ShortDomainIdsResponse(BaseModel):
+    # The ids of every domain the list's filters select, in the order of the
+    # list (the whole pool at most; total says how many there are).
+    ids: List[int]
+    total: int
 
 
 class ShortDomainToggleRequest(BaseModel):
@@ -165,6 +178,8 @@ class ShortStatsResponse(BaseModel):
     domains_pending: int
     domains_mx_failed: int
     domains_disabled: int
+    # Of the disabled ones: those the check disabled for good.
+    domains_retired: int
     # Creation quota of the current natural minute.
     takes_limit: int
     takes_used: int
@@ -173,6 +188,9 @@ class ShortStatsResponse(BaseModel):
     emails_last_hour: int
     address_lifetime_hours: int
     mx_check_minutes: int
+    # After how many checks in a row without an MX record a domain is
+    # disabled for good (0: never).
+    mx_gone_disable_after: int
     # The pool by category (shortmail.categories) and the domains in none.
     categories: List[ShortCategoryStats]
     uncategorized: int

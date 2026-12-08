@@ -682,6 +682,12 @@ export interface ShortDomain {
   check_error: string
   checked_at: string | null
   next_check_at: string
+  // How many checks in a row found no MX record (or no such domain); any
+  // other answer starts it over.
+  gone_streak: number
+  // When the check disabled the domain for good (gone_streak reached the
+  // limit); null while it did not.
+  retired_at: string | null
   take_count: number
   taken_total: number
   created_at: string
@@ -693,6 +699,13 @@ export interface ShortDomainList {
   page: number
   per_page: number
   has_next: boolean
+}
+
+/** The ids of every domain the list's filters select (the whole pool at
+ * most), for a selection that spans pages. */
+export interface ShortDomainIds {
+  ids: number[]
+  total: number
 }
 
 export interface ShortInvalidDomain {
@@ -728,6 +741,8 @@ export interface ShortStats {
   domains_pending: number
   domains_mx_failed: number
   domains_disabled: number
+  // Of the disabled ones: those the check disabled for good.
+  domains_retired: number
   takes_limit: number
   takes_used: number
   takes_capacity: number
@@ -735,6 +750,9 @@ export interface ShortStats {
   emails_last_hour: number
   address_lifetime_hours: number
   mx_check_minutes: number
+  // After how many checks in a row without an MX record the check disables a
+  // domain for good (0: never).
+  mx_gone_disable_after: number
   // The pool by category, and the domains in none.
   categories: ShortCategoryStats[]
   uncategorized: number
@@ -772,6 +790,7 @@ export interface ShortCleanupResult {
 export const SHORT_SETTINGS_DEFAULTS = {
   address_lifetime_hours: 12,
   mx_check_minutes: 480,
+  mx_gone_disable_after: 15,
   takes_per_domain_per_minute: 2,
   // What the API has when config.yaml says nothing (config.py): 20. At 0 it
   // read as "no limit", and saving any other setting of the module wrote
@@ -813,9 +832,15 @@ export interface ShortDomainFilter {
   // The name of a category, or uncategorized for the domains in none.
   category?: string
   uncategorized?: boolean
+  // Only the domains the check disabled for good, or only the others.
+  retired?: boolean
 }
 
 const SHORT_ROOT = '/api/v1/admin/short'
+
+// One batch request takes this many ids at most (the server's limit); a
+// selection that goes past it is sent in several requests.
+export const SHORT_BATCH_CHUNK = 500
 
 export const shortAdminApi = {
   stats(): Promise<ShortStats> {
@@ -832,7 +857,22 @@ export const shortAdminApi = {
     if (params.status) query.set('status', params.status)
     if (params.category) query.set('category', params.category)
     if (params.uncategorized) query.set('uncategorized', 'true')
+    if (params.retired !== undefined) query.set('retired', params.retired ? 'true' : 'false')
     return request(`${SHORT_ROOT}/domains?${query}`)
+  },
+
+  // The ids of every domain the filters select, for a selection that spans
+  // pages.
+  domainIds(params: ShortDomainFilter = {}): Promise<ShortDomainIds> {
+    const query = new URLSearchParams()
+    if (params.search) query.set('search', params.search)
+    if (params.exact) query.set('exact', 'true')
+    if (params.suffix) query.set('suffix', params.suffix)
+    if (params.status) query.set('status', params.status)
+    if (params.category) query.set('category', params.category)
+    if (params.uncategorized) query.set('uncategorized', 'true')
+    if (params.retired !== undefined) query.set('retired', params.retired ? 'true' : 'false')
+    return request(`${SHORT_ROOT}/domains/ids?${query}`)
   },
 
   addDomains(domains: string[]): Promise<ShortAddResult> {

@@ -136,7 +136,8 @@ ALLOWED_PATCH_SECTIONS = {
     # Short-domain module: every setting it has, edited on its own page.
     # categories is the list of {name, keywords} the pool is classified by.
     'shortmail': {
-        'address_lifetime_hours', 'mx_check_minutes', 'mx_nameservers', 'takes_per_domain_per_minute',
+        'address_lifetime_hours', 'mx_check_minutes', 'mx_gone_disable_after', 'mx_nameservers',
+        'takes_per_domain_per_minute',
         'create_per_minute', 'read_per_minute', 'max_storage_mb', 'allow_api_creation',
         'categories',
     },
@@ -166,6 +167,7 @@ _INT_KEYS = {
     ('adaptive', 'start_cpu_percent'),
     ('shortmail', 'address_lifetime_hours'),
     ('shortmail', 'mx_check_minutes'),
+    ('shortmail', 'mx_gone_disable_after'),
     ('shortmail', 'takes_per_domain_per_minute'),
     ('shortmail', 'create_per_minute'),
     ('shortmail', 'read_per_minute'),
@@ -443,6 +445,8 @@ def apply_patch(config: dict, patch: dict) -> set:
                     raise ValueError(f'{section}.{key} 必须 >= 0（0 表示不限制）')
                 if k == ('shortmail', 'mx_check_minutes') and not 5 <= value <= 1440:
                     raise ValueError('shortmail.mx_check_minutes 必须在 5-1440 之间')
+                if k == ('shortmail', 'mx_gone_disable_after') and not 0 <= value <= 1000:
+                    raise ValueError('shortmail.mx_gone_disable_after 必须在 0-1000 之间（0 表示不自动停用）')
                 if k == ('shortmail', 'takes_per_domain_per_minute') and not 1 <= value <= 20:
                     raise ValueError('shortmail.takes_per_domain_per_minute 必须在 1-20 之间')
                 if k == ('adaptive', 'start_cpu_percent') and not 50 <= value <= 90:

@@ -142,7 +142,7 @@ docker compose up -d --force-recreate
 資料庫遷移位於 `db/migrations/`，全部冪等可重複執行，只有從舊版本升級時才需要；全新安裝由 `db/init/schema.sql` 建好完整結構。有兩點需要知道：
 
 - 如果 1.6 版本的 `domain`/`domain_rev` 欄位不存在（遷移 007），API 會拒絕啟動，而不是繼續接收無法儲存的郵件。
-- 短期網域模組需要遷移 009、010 和 011。缺少它們時該模組回傳 503，其餘功能照常；請在升級到 1.6.16 映像檔之前執行 010、升級到 1.6.29 映像檔之前執行 011，因為該模組的端點會讀取它們新增的欄位。
+- 短期網域模組需要遷移 009、010、011 和 012。缺少它們時該模組回傳 503，其餘功能照常；請在升級到 1.6.16 映像檔之前執行 010、升級到 1.6.29 映像檔之前執行 011，因為該模組的端點會讀取它們新增的欄位。升級到 1.10.0 映像檔之前也要先執行 012。
 
 記憶體或磁碟較小的 VPS 可以在本機建置前端（`cd web && npm run build`），再用預先建置的覆寫檔（`docker-compose.prebuilt.yml`）部署 `web/out`；請見 [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend)。
 
@@ -194,13 +194,13 @@ docker compose down -v   # -v 會同時刪除所有郵件資料
 - 匯入後約 1 秒開始檢查，整批檢查完後一起進入網域池。
 - **網域**在 `/admin/short-domains` 新增，或用 `POST /api/v1/short/domains`（內容 `{"domains": ["a.com", "b.com"]}`，單次最多 5,000 個），需要帶 `short.domains.manage` 權限的權杖。網域池最多 50 萬個網域。
 - **分類**：`shortmail.categories` 依網域後綴為網域分組：網域以某個分類的任一後綴結尾就歸入該分類（必須在點的邊界上，名稱中間恰好含有相同的字母不算），同時符合多個分類時以清單中靠前的為準。`/admin/short-domains` 的清單可以按分類、單一後綴、狀態或網域名稱的一部分搜尋來篩選，也可以從某一列只看那一個網域。建立信箱時同樣可以限定範圍：`POST /api/v1/short/addresses` 的請求內容可帶 `category`、`suffix` 或 `uncategorized`（三選一）。儲存後立即生效：模組會把整個網域池按新清單重新歸類，並把每個網域歸入的分類隨網域儲存（遷移 011），所以無論網域池多大，按分類統計和篩選都走索引。使用者頁面 `/short` 提供同樣的選擇：列出目前有可用網域的分類和後綴、未分類的網域（來自 `GET /api/v1/short/status`），或者隨機。
-- **MX 檢查**：每個網域每 `shortmail.mx_check_minutes`（預設 480 分鐘）檢查一次，只有所有 MX 記錄都指向本機（`server.hostname`）時才會被使用。檢查本身會操作開關：記錄不再指向本機的網域立即停用，3 分鐘後複查一次；複查時記錄已恢復就立即啟用，仍未恢復則保持停用，之後只跟隨常規檢查。手動停用的網域不會被檢查自動重新啟用。大量的到期網域按每批 5,000 個分批檢查，從未檢查過的網域排在最前面，新匯入的網域不用排在後面等。檢查查詢用的解析器由 `shortmail.mx_nameservers` 指定（最多 3 個 IP 位址，留空用伺服器自己的）：每次檢查都是一次冷查詢，網域池很大時它決定一輪檢查要多久；一輪用的時間超過間隔時，日誌會給出警告。沒有應答的查詢會在 2、8、32 分鐘後依次重試，直到常規間隔。
+- **MX 檢查**：每個網域每 `shortmail.mx_check_minutes`（預設 480 分鐘）檢查一次，只有所有 MX 記錄都指向本機（`server.hostname`）時才會被使用。檢查本身會操作開關：記錄不再指向本機的網域立即停用，3 分鐘後複查一次；複查時記錄已恢復就立即啟用，仍未恢復則保持停用，之後只跟隨常規檢查。手動停用的網域不會被檢查自動重新啟用。大量的到期網域按每批 5,000 個分批檢查，從未檢查過的網域排在最前面，新匯入的網域不用排在後面等。檢查查詢用的解析器由 `shortmail.mx_nameservers` 指定（最多 3 個 IP 位址，留空用伺服器自己的）：每次檢查都是一次冷查詢，網域池很大時它決定一輪檢查要多久；一輪用的時間超過間隔時，日誌會給出警告。沒有應答的查詢會在 2、8、32 分鐘後依次重試，直到常規間隔。已經收不到信的網域會被計數：連續 `shortmail.mx_gone_disable_after` 次（預設 15 次）檢測都得到 "no MX records" 或 "domain does not exist"，網域就被永久停用——它和手動停用的網域列在一起，手動啟用之前不再檢測。檢測得到別的結果（MX 紀錄恢復，或指向了別處）就重新計數；沒有應答的查詢既不計數也不清零。`/admin/short-domains` 的列表會顯示網域已經連續幾次，那裡的選取可以跨頁，一次就能啟用或刪除成千上萬個網域。
   - 網域失效只會在下一次檢查時被發現，所以這個間隔就是失效網域最長還會被使用的時間：預設最長 8 小時。
 - **建立信箱**：`POST /api/v1/short/addresses` 或頁面 `/short`。內容可以為空，也可以帶 `category`、`suffix`（見「分類」）或 `uncategorized`（`true`：未分類的網域）三者之一來限定範圍：佇列取出最久未使用的網域，每個網域每分鐘最多被分配 `shortmail.takes_per_domain_per_minute` 次。本分鐘額度用完時回傳 `429` 並帶 `Retry-After`；沒有可用網域時回傳 `503`。准入規則與常規建立端點一致，使用模組自己的開關 `shortmail.allow_api_creation`。
 - **讀取郵件**：`GET /api/v1/short/{token}/emails`、`GET /api/v1/short/{token}/emails/{id}`（還有 `/raw` 和 `/attachments/{id}`）、`GET /api/v1/short/{token}/info`、`DELETE /api/v1/short/{token}`。回應的結構與常規信箱端點相同。
 - 信箱在 `shortmail.address_lifetime_hours`（預設 12 小時）後過期，並連同郵件一起刪除。
 - **統計**：儀表板把這些信箱和郵件與其他信箱一樣統計。它們的儲存有獨立的上限（`shortmail.max_storage_mb`，預設 50 GB）。
-- 需要 `db/migrations/009_short_domains.sql`, `db/migrations/010_short_domain_auto_disable.sql` 和 `db/migrations/011_short_domain_scale.sql`；請見上面的「更新」一節。
+- 需要 `db/migrations/009_short_domains.sql`, `db/migrations/010_short_domain_auto_disable.sql` 和 `db/migrations/011_short_domain_scale.sql` 和 `db/migrations/012_short_domain_retire.sql`；請見上面的「更新」一節。
 
 ## 維護模式
 

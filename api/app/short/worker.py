@@ -17,6 +17,14 @@ once; a domain that is still wrong then is left to its regular rounds. Only
 domains that are switched on, or were switched off by the check, are ever
 looked at: one the operator switched off stays off.
 
+A domain that can no longer receive mail here - a check that finds no MX
+record, or no such domain - counts: after shortmail.mx_gone_disable_after
+such checks in a row (15 by default) it is switched off for good, which
+makes it a domain like one the operator switched off (not looked at again,
+and back on only by hand). Any other answer starts the count over: the
+records point here again, or they point somewhere else. A lookup that got
+no answer at all neither counts nor starts it over - it is not a verdict.
+
 An unanswered lookup is tried again two minutes later, and four times later
 each time it is unanswered again, up to the regular interval: a zone that
 stays silent costs no more than a healthy domain. After a slice in which
@@ -44,7 +52,7 @@ from app import stats
 from app.database import SessionLocal
 from app.models import ShortAddress, ShortAttachment, ShortDomain, ShortEmail
 from app.short import categories, domains, mxcheck, queue
-from app.short.common import max_storage_mb, mx_check_minutes
+from app.short.common import max_storage_mb, mx_check_minutes, mx_gone_disable_after
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +104,9 @@ _STATEMENT_ROWS = 1000
 # How many times in a row the lookup of a domain went unanswered. Kept by the
 # leader that makes the lookups; it starts over when the leader changes.
 _unanswered = {}
+# The count of a domain that keeps being gone is kept in its row (it must
+# survive a restart of the worker and a change of leader); this is its ceiling.
+GONE_STREAK_MAX = 32767
 
 
 def _pause(seconds: float) -> None:
@@ -119,18 +130,22 @@ _BULK_UPDATE = text("""
            checked_at = v.checked_at,
            next_check_at = v.next_check_at,
            enabled = v.enabled,
-           auto_disabled = v.auto_disabled
+           auto_disabled = v.auto_disabled,
+           gone_streak = v.gone_streak,
+           retired_at = v.retired_at
       FROM unnest(:ids ::int[],
                   :mx_ok ::boolean[], :mx_records ::text[], :check_error ::text[],
                   :checked_at ::timestamp[], :next_check_at ::timestamp[],
-                  :enabled ::boolean[], :auto_disabled ::boolean[])
-            AS v(id, mx_ok, mx_records, check_error, checked_at, next_check_at, enabled, auto_disabled)
+                  :enabled ::boolean[], :auto_disabled ::boolean[],
+                  :gone_streak ::smallint[], :retired_at ::timestamp[])
+            AS v(id, mx_ok, mx_records, check_error, checked_at, next_check_at,
+                 enabled, auto_disabled, gone_streak, retired_at)
      WHERE d.id = v.id AND (d.enabled OR d.auto_disabled)
 """)
 
 _DUE_COLUMNS = (
     ShortDomain.id, ShortDomain.domain, ShortDomain.mx_ok, ShortDomain.mx_records,
-    ShortDomain.checked_at, ShortDomain.enabled, ShortDomain.auto_disabled,
+    ShortDomain.checked_at, ShortDomain.enabled, ShortDomain.auto_disabled, ShortDomain.gone_streak,
 )
 
 CLEANUP_INTERVAL_SECONDS = 15 * 60
@@ -261,7 +276,7 @@ def _become_leader():
 def verdict_fields(verdict: 'mxcheck.Verdict', now: datetime,
                    current_ok: bool, current_records, current_checked_at,
                    current_enabled: bool = True, current_auto_disabled: bool = False,
-                   errors: int = 0) -> dict:
+                   errors: int = 0, current_streak: int = 0) -> dict:
     """The columns one check result sets.
 
     A definitive answer works the switch: a wrong MX switches the domain off
@@ -274,6 +289,13 @@ def verdict_fields(verdict: 'mxcheck.Verdict', now: datetime,
     The first wrong verdict about a domain, found by a check, is looked at
     again three minutes later; if it has not cleared by then, the domain is
     looked at again only at its regular interval, like every other.
+
+    ``current_streak`` is how many checks in a row found the domain gone (no
+    MX record, or no such domain) before this one. Such a verdict counts;
+    any other answer starts the count over. Once the count reaches
+    shortmail.mx_gone_disable_after the domain is switched off for good: from
+    then on it is like a domain the operator switched off (not marked, so
+    never looked at again), with the time set.
     """
     regular = timedelta(minutes=mx_check_minutes())
     if verdict.kind == mxcheck.ERROR:
@@ -285,27 +307,44 @@ def verdict_fields(verdict: 'mxcheck.Verdict', now: datetime,
             'checked_at': current_checked_at,
             'check_error': verdict.message[:255],
             'next_check_at': now + min(ERROR_RETRY * ERROR_BACKOFF ** min(errors, 8), regular),
+            # No verdict: the count of a domain that keeps being gone stands.
+            'gone_streak': current_streak,
+            'retired_at': None,
         }
     ok = verdict.kind == mxcheck.OK
-    # Not checked before, or fine at its last check: this verdict is what
-    # finds the domain wrong.
-    first_wrong = bool(current_ok) or current_checked_at is None
-    return {
+    gone = verdict.gone()
+    streak = min(current_streak + 1, GONE_STREAK_MAX) if gone else 0
+    fields = {
         'mx_ok': ok,
-        # Every due domain is the check's to switch (one the operator
-        # switched off is never due): on while its MX points here, otherwise
-        # off and marked as switched off by the check.
-        'enabled': ok,
-        'auto_disabled': not ok,
         'mx_records': ', '.join(verdict.records)[:2000],
         'checked_at': now,
         'check_error': '' if ok else verdict.message[:255],
+        'gone_streak': streak,
+        'retired_at': None,
+    }
+    limit = mx_gone_disable_after()
+    if gone and 0 < limit <= streak:
+        # Off for good. The mark of the check goes with it: that is what takes
+        # the domain out of the check's rounds, as with a domain the operator
+        # switched off.
+        fields.update(enabled=False, auto_disabled=False, retired_at=now, next_check_at=now + regular)
+        return fields
+    # Not checked before, or fine at its last check: this verdict is what
+    # finds the domain wrong.
+    first_wrong = bool(current_ok) or current_checked_at is None
+    fields.update(
+        # Every due domain is the check's to switch (one the operator
+        # switched off is never due): on while its MX points here, otherwise
+        # off and marked as switched off by the check.
+        enabled=ok,
+        auto_disabled=not ok,
         # The regular interval, spread by up to a tenth up and down: the
         # domains checked in one pass do not all come due again together.
-        'next_check_at': now + (
+        next_check_at=now + (
             regular * (1 + random.uniform(-SPREAD, SPREAD)) if ok or not first_wrong else RECHECK_AFTER
         ),
-    }
+    )
+    return fields
 
 
 def check_due_domains(db=None) -> int:
@@ -318,7 +357,7 @@ def check_due_domains(db=None) -> int:
     """
     owns_session = db is None
     db = db or SessionLocal()
-    totals = {'checked': 0, 'wrong': 0, 'off': 0, 'unanswered': 0, 'newly_ready': 0, 'on': 0, 'slice_unanswered': 0}
+    totals = {'checked': 0, 'wrong': 0, 'off': 0, 'unanswered': 0, 'newly_ready': 0, 'on': 0, 'slice_unanswered': 0, 'retired': 0}
     try:
         started = time.monotonic()
         reported, outlasted = 0, False
@@ -361,9 +400,16 @@ def check_due_domains(db=None) -> int:
         if totals['checked']:
             logger.info(
                 'Short-domain MX check: %d checked, %d not pointing here, %d switched off, %d unanswered, '
-                '%d newly usable, %d switched back on, in %.1f s',
+                '%d newly usable, %d switched back on, %d disabled for good, in %.1f s',
                 totals['checked'], totals['wrong'], totals['off'], totals['unanswered'],
-                totals['newly_ready'], totals['on'], time.monotonic() - started,
+                totals['newly_ready'], totals['on'], totals['retired'], time.monotonic() - started,
+            )
+        if totals['retired']:
+            # A round that disabled domains for good is worth a line of its own:
+            # it is the one change of the pool the operator may not expect.
+            logger.info(
+                'Short-domain MX check: %d domain(s) had no MX record (or no longer exist) for %d checks '
+                'in a row and are disabled now; the panel lists them as disabled', totals['retired'], mx_gone_disable_after(),
             )
         return totals['checked']
     except Exception:
@@ -428,11 +474,12 @@ def _write(db, pairs: list, totals: dict) -> None:
             errors = 0
         fields = verdict_fields(
             verdict, finished, row.mx_ok, row.mx_records, row.checked_at,
-            row.enabled, row.auto_disabled, errors=errors,
+            row.enabled, row.auto_disabled, errors=errors, current_streak=row.gone_streak or 0,
         )
         totals['wrong'] += verdict.kind == mxcheck.WRONG
         totals['unanswered'] += verdict.kind == mxcheck.ERROR
         totals['slice_unanswered'] += verdict.kind == mxcheck.ERROR
+        totals['retired'] += fields['retired_at'] is not None
         newly_ready += bool(fields['mx_ok']) and not row.mx_ok
         totals['off'] += not fields['enabled'] and bool(row.enabled)
         totals['on'] += bool(fields['enabled']) and not row.enabled
@@ -448,7 +495,8 @@ def _write(db, pairs: list, totals: dict) -> None:
         queue.forget_refusal()
 
 
-_COLUMNS = ('id', 'mx_ok', 'mx_records', 'check_error', 'checked_at', 'next_check_at', 'enabled', 'auto_disabled')
+_COLUMNS = ('id', 'mx_ok', 'mx_records', 'check_error', 'checked_at', 'next_check_at', 'enabled', 'auto_disabled',
+            'gone_streak', 'retired_at')
 
 
 def _bulk_statement(chunk):

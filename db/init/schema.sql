@@ -281,7 +281,8 @@ ALTER TABLE email_recipients SET (
 -- ============================================================================
 -- Short-domain temp mail module
 -- Kept identical to db/migrations/009_short_domains.sql followed by
--- 010_short_domain_auto_disable.sql and 011_short_domain_scale.sql.
+-- 010_short_domain_auto_disable.sql, 011_short_domain_scale.sql and
+-- 012_short_domain_retire.sql.
 -- Independent of the temp/permanent mailbox tables above: nothing here is
 -- read or written by that code.
 -- ============================================================================
@@ -291,7 +292,10 @@ ALTER TABLE email_recipients SET (
 -- queue) while enabled AND mx_ok. The MX check switches a domain off when its
 -- records stop pointing here (enabled FALSE, auto_disabled TRUE) and back on
 -- once they do again; a domain the operator switched off (auto_disabled
--- FALSE) is never checked and so never switched back on by the checker.
+-- FALSE) is never checked and so never switched back on by the checker. A
+-- domain the check keeps finding gone (no MX record, or no such domain) is
+-- switched off for good once gone_streak reaches shortmail.mx_gone_disable_after:
+-- from then on it is like one the operator switched off, with retired_at set.
 CREATE TABLE short_domains (
     id SERIAL PRIMARY KEY,
     domain VARCHAR(253) NOT NULL UNIQUE,
@@ -305,6 +309,11 @@ CREATE TABLE short_domains (
     check_error VARCHAR(255) NOT NULL DEFAULT '',
     checked_at TIMESTAMP,
     next_check_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    -- How many checks in a row found no MX record or no such domain; set by
+    -- the API. Any other answer starts it at zero.
+    gone_streak SMALLINT NOT NULL DEFAULT 0,
+    -- When the check disabled the domain for good; NULL while it did not.
+    retired_at TIMESTAMP,
     -- Creation quota: take_count takes in natural minute take_minute
     -- (epoch / 60); resets on its own when the minute changes.
     take_minute BIGINT NOT NULL DEFAULT 0,
@@ -347,6 +356,8 @@ CREATE INDEX idx_short_domains_unchecked
 COMMENT ON TABLE short_domains IS 'Domain pool of the short-domain temp mail module (independent of config.yaml domains)';
 COMMENT ON COLUMN short_domains.category IS 'Name of the category of shortmail.categories the domain is filed under (set by the API; empty string for none)';
 COMMENT ON COLUMN short_domains.suffix IS 'The suffix of that category the name ends with (set by the API; empty string for none)';
+COMMENT ON COLUMN short_domains.gone_streak IS 'How many checks in a row found no MX record or no such domain; any other answer starts it over (set by the API)';
+COMMENT ON COLUMN short_domains.retired_at IS 'When the automatic MX check disabled the domain for good, because gone_streak reached shortmail.mx_gone_disable_after (NULL while it did not; cleared when the operator switches the domain on)';
 
 -- Table: short_addresses
 -- Mailboxes created on short domains by the queue

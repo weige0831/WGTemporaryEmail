@@ -336,8 +336,23 @@ const ADMIN_ENDPOINTS: Endpoint[] = [
       { name: "status", type: "query", placeholder: "status (ready | pending | mx_failed | disabled)" },
       { name: "category", type: "query", placeholder: "category (optional)" },
       { name: "suffix", type: "query", placeholder: "suffix (optional)" },
+      { name: "retired", type: "query", placeholder: "retired (true | false, optional)" },
     ],
     curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/domains?page=1&per_page=20"',
+  },
+  {
+    // The ids of every domain the filters select: for a selection that spans pages.
+    method: "GET",
+    path: "/api/v1/admin/short/domains/ids",
+    descKey: "api.descAdminShortDomains",
+    params: [
+      { name: "search", type: "query", placeholder: "search" },
+      { name: "status", type: "query", placeholder: "status (ready | pending | mx_failed | disabled)" },
+      { name: "retired", type: "query", placeholder: "retired (true | false, optional)" },
+      { name: "category", type: "query", placeholder: "category (optional)" },
+      { name: "suffix", type: "query", placeholder: "suffix (optional)" },
+    ],
+    curl: 'curl -H "Authorization: Bearer <admin.token>" "BASE/api/v1/admin/short/domains/ids?status=disabled&retired=true"',
   },
   {
     method: "POST",

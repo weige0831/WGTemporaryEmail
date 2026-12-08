@@ -24,6 +24,7 @@ from sqlalchemy import text as sql_text
 
 from app.short import categories, common, domains, mailboxes, mxcheck, queue, worker
 from app.runtime_config import apply_patch
+from app.schemas.short import MAX_BATCH_IDS
 
 ADMIN = {"Authorization": "Bearer {}".format(settings.ADMIN_TOKEN)}
 WEB = {"X-Web-Client": "1"}
@@ -1194,18 +1195,25 @@ class TestMxCheckRun:
         from sqlalchemy.dialects import postgresql
 
         row = {'id': 1, 'mx_ok': True, 'mx_records': 'a', 'check_error': '',
-               'checked_at': None, 'next_check_at': None, 'enabled': True, 'auto_disabled': False}
-        statement, params = worker._bulk_statement([row, dict(row, id=2, mx_ok=False)])
+               'checked_at': None, 'next_check_at': None, 'enabled': True, 'auto_disabled': False,
+               'gone_streak': 0, 'retired_at': None}
+        statement, params = worker._bulk_statement([row, dict(row, id=2, mx_ok=False, gone_streak=3)])
         sql = str(statement.compile(dialect=postgresql.dialect()))
         # Every column is one array, cast to its type; the space before each
         # cast is what lets SQLAlchemy see the parameter.
         assert 'FROM unnest(%(ids)s ::int[]' in sql, sql
         assert '%(mx_ok)s ::boolean[], %(mx_records)s ::text[], %(check_error)s ::text[]' in sql, sql
         assert '%(checked_at)s ::timestamp[], %(next_check_at)s ::timestamp[]' in sql, sql
-        assert '%(enabled)s ::boolean[], %(auto_disabled)s ::boolean[])' in sql, sql
+        assert '%(enabled)s ::boolean[], %(auto_disabled)s ::boolean[]' in sql, sql
+        # The count of checks that found the domain gone, and when that
+        # disabled it for good (NULL while it did not).
+        assert '%(gone_streak)s ::smallint[], %(retired_at)s ::timestamp[])' in sql, sql
+        assert 'gone_streak, retired_at)' in sql, sql
         assert 'SET mx_ok = v.mx_ok' in sql and 'next_check_at = v.next_check_at' in sql, sql
+        assert 'gone_streak = v.gone_streak' in sql and 'retired_at = v.retired_at' in sql, sql
         # The check works the switch, and leaves alone a domain the operator
-        # switched off while the lookups ran.
+        # switched off while the lookups ran (and one it disabled for good,
+        # which is the same thing).
         assert 'enabled = v.enabled' in sql and 'auto_disabled = v.auto_disabled' in sql, sql
         assert 'WHERE d.id = v.id AND (d.enabled OR d.auto_disabled)' in sql, sql
         # Nothing that is still a ":name" placeholder (a single colon).
@@ -1213,7 +1221,7 @@ class TestMxCheckRun:
         assert params == {
             'ids': [1, 2], 'mx_ok': [True, False], 'mx_records': ['a', 'a'], 'check_error': ['', ''],
             'checked_at': [None, None], 'next_check_at': [None, None], 'enabled': [True, True],
-            'auto_disabled': [False, False],
+            'auto_disabled': [False, False], 'gone_streak': [0, 3], 'retired_at': [None, None],
         }
 
         # On PostgreSQL the verdicts go in slices of _STATEMENT_ROWS, all in
@@ -1428,6 +1436,275 @@ class TestMxCheckRun:
         db_session.refresh(bad)
         assert bad.status() == "pending" and "crashed" in bad.check_error
         assert timedelta(minutes=1) < bad.next_check_at - before <= timedelta(minutes=2, seconds=5)
+
+
+class TestGoneStreak:
+    """A domain the check keeps finding gone (no MX record, or no such domain)
+    is disabled for good after shortmail.mx_gone_disable_after such checks in
+    a row. Any other answer starts the count over; a lookup that got no
+    answer is no verdict and leaves it as it is."""
+
+    def _run(self, db_session, canned, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "HOSTNAME", "mx.mine.test")
+        dns_answers(canned)
+        return worker.check_due_domains(db_session)
+
+    def _due(self, db_session, *rows):
+        for row in rows:
+            row.next_check_at = datetime.utcnow()
+        db_session.commit()
+
+    def _dead(self, db_session, name="dead.test"):
+        return _domain(db_session, name, mx_ok=True, next_check_at=datetime.utcnow())
+
+    GONE = {"dead.test": dns.resolver.NXDOMAIN()}
+    FINE = {"dead.test": ["mx.mine.test"]}
+
+    def test_a_gone_verdict_counts_and_any_other_answer_starts_over(self, client, db_session, dns_answers, monkeypatch):
+        row = self._dead(db_session)
+        self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 1 and row.auto_disabled is True and row.retired_at is None
+
+        # "no MX records" counts like "domain does not exist".
+        self._due(db_session, row)
+        self._run(db_session, {"dead.test": dns.resolver.NoAnswer()}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 2 and row.check_error == "no MX records"
+
+        # A lookup that got no answer: not a verdict, the count stands.
+        self._due(db_session, row)
+        self._run(db_session, {"dead.test": dns.exception.Timeout()}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 2 and row.auto_disabled is True
+
+        # Records that point somewhere else: off, as before - but not gone,
+        # so the count starts over.
+        self._due(db_session, row)
+        self._run(db_session, {"dead.test": ["mail.elsewhere.test"]}, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 0 and row.auto_disabled is True and row.check_error == "MX points to mail.elsewhere.test"
+
+        # Gone again, twice...
+        for _ in range(2):
+            self._due(db_session, row)
+            self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 2
+
+        # ...and then back: on again, and the count with it.
+        self._due(db_session, row)
+        self._run(db_session, self.FINE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 0 and row.status() == "ready" and row.auto_disabled is False
+        assert _create(client).json()["domain"] == "dead.test"
+
+        # Gone once more: that is one, not three.
+        self._due(db_session, row)
+        self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.gone_streak == 1 and row.retired_at is None
+
+    def test_the_count_reaches_the_limit_and_the_domain_is_disabled_for_good(
+        self, client, db_session, dns_answers, monkeypatch,
+    ):
+        monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", 3)
+        row = self._dead(db_session)
+        for count in (1, 2):
+            self._run(db_session, self.GONE, dns_answers, monkeypatch)
+            db_session.refresh(row)
+            assert row.gone_streak == count and row.auto_disabled is True and row.status() == "mx_failed"
+            self._due(db_session, row)
+
+        before = datetime.utcnow()
+        self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        # Off for good: as if the operator had switched it off (no mark of the
+        # check), with the time set.
+        assert row.gone_streak == 3
+        assert row.enabled is False and row.auto_disabled is False
+        assert before <= row.retired_at <= datetime.utcnow()
+        assert row.status() == "disabled" and row.check_error == "domain does not exist"
+
+        # It is listed as disabled, like one switched off by hand.
+        listed = client.get(ADMIN_ROOT + "/domains", params={"status": "disabled"}, headers=ADMIN).json()
+        assert [item["domain"] for item in listed["items"]] == ["dead.test"]
+        assert listed["items"][0]["gone_streak"] == 3 and listed["items"][0]["retired_at"]
+        stats = client.get(ADMIN_ROOT + "/stats", headers=ADMIN).json()
+        assert stats["domains_disabled"] == 1 and stats["domains_retired"] == 1 and stats["domains_mx_failed"] == 0
+        assert stats["mx_gone_disable_after"] == 3
+
+        # Never looked at again, by schedule or on request: a repaired record
+        # does not switch it back on. Only the operator does.
+        self._due(db_session, row)
+        assert self._run(db_session, self.FINE, dns_answers, monkeypatch) == 0
+        assert client.post(ADMIN_ROOT + "/domains/check", headers=ADMIN).json()["scheduled"] == 0
+        db_session.refresh(row)
+        assert row.status() == "disabled" and row.mx_ok is False
+
+    def test_the_limit_is_fifteen_unless_set_otherwise(self, db_session, dns_answers, monkeypatch):
+        assert common.mx_gone_disable_after() == 15
+        # A hand-edited file: what is not a number is the default, what is out
+        # of range is the end of the range.
+        for written, read in (("many", 15), (5000, 1000), (-3, 0), (None, 15), ("7", 7)):
+            monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", written)
+            assert common.mx_gone_disable_after() == read, written
+        monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", 15)
+        row = self._dead(db_session)
+        for count in range(1, 16):
+            self._run(db_session, self.GONE, dns_answers, monkeypatch)
+            db_session.refresh(row)
+            assert row.gone_streak == count
+            if count < 15:
+                assert row.auto_disabled is True and row.retired_at is None
+            self._due(db_session, row)
+        assert row.auto_disabled is False and row.retired_at is not None
+
+    def test_zero_never_disables_for_good(self, db_session, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", 0)
+        row = self._dead(db_session)
+        for count in range(1, 21):
+            self._run(db_session, self.GONE, dns_answers, monkeypatch)
+            self._due(db_session, row)
+        db_session.refresh(row)
+        assert row.gone_streak == 20 and row.auto_disabled is True and row.retired_at is None
+        assert row.status() == "mx_failed"
+
+    def test_switching_a_retired_domain_on_starts_over(self, client, db_session, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", 1)
+        row = self._dead(db_session)
+        self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "disabled" and row.retired_at is not None
+
+        on = client.patch(f"{ADMIN_ROOT}/domains/{row.id}", json={"enabled": True}, headers=ADMIN)
+        assert on.status_code == 200 and on.json()["status"] == "pending"
+        assert on.json()["retired_at"] is None and on.json()["gone_streak"] == 0
+        # Checked at once, and in on the strength of its records.
+        self._run(db_session, self.FINE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "ready" and row.enabled is True
+
+        # Gone again: counted from the beginning.
+        self._due(db_session, row)
+        self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        db_session.refresh(row)
+        assert row.status() == "disabled" and row.gone_streak == 1
+
+    def test_a_manual_switch_off_before_the_count_is_reached_is_not_the_check_s(
+        self, client, db_session, dns_answers, monkeypatch,
+    ):
+        """One the operator switched off while it was being counted is theirs:
+        listed as disabled without the time of the check, and counted apart."""
+        row = self._dead(db_session)
+        self._run(db_session, self.GONE, dns_answers, monkeypatch)
+        assert client.patch(f"{ADMIN_ROOT}/domains/{row.id}", json={"enabled": False}, headers=ADMIN).status_code == 200
+        db_session.refresh(row)
+        assert row.status() == "disabled" and row.retired_at is None
+        stats = client.get(ADMIN_ROOT + "/stats", headers=ADMIN).json()
+        assert stats["domains_disabled"] == 1 and stats["domains_retired"] == 0
+
+    def _three_retired(self, db_session, dns_answers, monkeypatch):
+        monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", 1)
+        dead = [self._dead(db_session, "dead-%d.test" % n) for n in range(3)]
+        by_hand = _domain(db_session, "hand.test", enabled=False, mx_ok=False)
+        fine = _domain(db_session, "fine.test", mx_ok=True, next_check_at=datetime.utcnow())
+        self._run(db_session, dict(self.GONE, **{row.domain: dns.resolver.NXDOMAIN() for row in dead}, **{"fine.test": ["mx.mine.test"]}),
+                  dns_answers, monkeypatch)
+        return dead, by_hand, fine
+
+    def test_the_ids_of_a_selection_and_the_retired_filter(self, client, db_session, dns_answers, monkeypatch):
+        dead, by_hand, fine = self._three_retired(db_session, dns_answers, monkeypatch)
+
+        def ids(**params):
+            return client.get(ADMIN_ROOT + "/domains/ids", params=params, headers=ADMIN).json()
+
+        # Every domain the list's filters select, in the order of the list.
+        assert ids(status="disabled") == {"ids": [row.id for row in dead] + [by_hand.id], "total": 4}
+        assert ids() == {"ids": [row.id for row in dead] + [fine.id, by_hand.id], "total": 5}
+        # Narrowed to the ones the check disabled for good, and to the others.
+        assert ids(status="disabled", retired="true") == {"ids": [row.id for row in dead], "total": 3}
+        assert ids(status="disabled", retired="false") == {"ids": [by_hand.id], "total": 1}
+        assert ids(status="mx_failed", retired="true") == {"ids": [], "total": 0}
+        # The search narrows it like it narrows the list.
+        assert ids(retired="true", search="dead-1") == {"ids": [dead[1].id], "total": 1}
+        assert ids(retired="true", search="hand") == {"ids": [], "total": 0}
+        # An unknown status is a 422, as on the list.
+        assert client.get(ADMIN_ROOT + "/domains/ids", params={"status": "nope"}, headers=ADMIN).status_code == 422
+
+        # The list filters the same way.
+        page = client.get(ADMIN_ROOT + "/domains", params={"retired": "true", "per_page": 2}, headers=ADMIN).json()
+        assert page["total"] == 3 and page["has_next"] is True
+        assert [item["domain"] for item in page["items"]] == ["dead-0.test", "dead-1.test"]
+
+        # What a batch acts on: the retired ones go (with whatever was created
+        # on them); the one switched off by hand stays.
+        res = client.post(ADMIN_ROOT + "/domains/batch", json={"ids": ids(status="disabled", retired="true")["ids"], "action": "delete"}, headers=ADMIN)
+        assert res.json() == {"action": "delete", "affected": 3, "affected_mailboxes": 0}
+        db_session.expire_all()
+        assert db_session.query(ShortDomain.domain).order_by(ShortDomain.domain).all() == [("fine.test",), ("hand.test",)]
+
+    def test_the_retired_ones_are_switched_back_on_in_one_go(self, client, db_session, dns_answers, monkeypatch):
+        dead, _by_hand, _fine = self._three_retired(db_session, dns_answers, monkeypatch)
+        # A mail domain is never handed out again before its check passed.
+        assert _create(client).json()["domain"] == "fine.test"
+
+        res = client.post(ADMIN_ROOT + "/domains/batch", json={"ids": [row.id for row in dead], "action": "enable"}, headers=ADMIN)
+        assert res.json() == {"action": "enable", "affected": 3, "affected_mailboxes": 0}
+        for row in dead:
+            db_session.refresh(row)
+            assert row.enabled is True and row.auto_disabled is False
+            assert row.retired_at is None and row.gone_streak == 0 and row.status() == "pending"
+        # Switched off again by hand: that is the operator's, not the check's.
+        assert client.post(ADMIN_ROOT + "/domains/batch", json={"ids": [dead[0].id], "action": "disable"}, headers=ADMIN).json()["affected"] == 1
+        db_session.refresh(dead[0])
+        assert dead[0].status() == "disabled" and dead[0].retired_at is None
+
+    def test_a_batch_is_bounded_and_the_ids_of_a_selection_belong_to_the_admin(
+        self, client, db_session, dns_answers, monkeypatch,
+    ):
+        self._three_retired(db_session, dns_answers, monkeypatch)
+        url = ADMIN_ROOT + "/domains/ids"
+        assert client.get(url).status_code == 401
+        assert len(client.get(url, headers=ADMIN).json()["ids"]) == 5
+        # More ids than one batch takes (500) is a 422, as on the batch before.
+        too_many = {"ids": list(range(1, MAX_BATCH_IDS + 2)), "action": "delete"}
+        res = client.post(ADMIN_ROOT + "/domains/batch", json=too_many, headers=ADMIN)
+        assert res.status_code == 422
+
+    def test_the_limit_is_a_setting_of_the_module(self, client, config_file, monkeypatch):
+        # A save reloads the settings object; put the value back at the end.
+        monkeypatch.setattr(settings, "SHORT_MX_GONE_DISABLE_AFTER", settings.SHORT_MX_GONE_DISABLE_AFTER)
+        url = "/api/v1/admin/config"
+
+        def saving(value):
+            return client.put(url, json={"shortmail": {"mx_gone_disable_after": value}}, headers=ADMIN)
+
+        def saved():
+            return client.get(url, headers=ADMIN).json()["config"]["shortmail"].get("mx_gone_disable_after")
+
+        for value in (0, 1, 15, 1000):
+            res = saving(value)
+            assert res.status_code == 200, res.text
+            assert saved() == value
+        for value in (1001, -1, "15", True, 2.5):
+            assert saving(value).status_code == 400, value
+        # A rejected value is not written.
+        assert saved() == 1000
+
+    def test_the_sql_files_carry_the_columns_of_the_model(self):
+        """The tests run on SQLite, where the tables come from the models; a
+        deployment's database comes from the SQL files, which must name every
+        column the model has."""
+        import re
+        root = os.path.join(os.path.dirname(__file__), '..', '..')
+        with open(os.path.join(root, 'db', 'init', 'schema.sql'), encoding='utf-8') as handle:
+            schema = handle.read()
+        with open(os.path.join(root, 'db', 'migrations', '012_short_domain_retire.sql'), encoding='utf-8') as handle:
+            migration = handle.read()
+        for column, kind in (('gone_streak', 'SMALLINT'), ('retired_at', 'TIMESTAMP')):
+            assert re.search(r'\b%s\s+%s' % (column, kind), schema), column
+            assert 'ADD COLUMN IF NOT EXISTS %s %s' % (column, kind) in migration, column
 
 
 # ---------------------------------------------------------------------------
@@ -1863,8 +2140,8 @@ class TestMxCheckSlices:
                     other.execute(sql_text(
                         "insert into short_domains (domain, enabled, auto_disabled, mx_ok, mx_records, "
                         "check_error, next_check_at, take_minute, take_count, taken_total, last_taken_at, "
-                        "created_at, category, suffix) "
-                        "values ('new.test', 1, 0, 0, '', '', :now, 0, 0, 0, :now, :now, '', '')"
+                        "created_at, category, suffix, gone_streak) "
+                        "values ('new.test', 1, 0, 0, '', '', :now, 0, 0, 0, :now, :now, '', '', 0)"
                     ), {"now": datetime.utcnow()})
                     other.commit()
                 finally:

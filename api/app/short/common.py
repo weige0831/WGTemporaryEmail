@@ -46,6 +46,12 @@ def mx_check_minutes() -> int:
     return _int('SHORT_MX_CHECK_MINUTES', 480, 1, 1440)
 
 
+def mx_gone_disable_after() -> int:
+    """How many checks in a row may find no MX record (or no such domain)
+    before the check disables the domain for good; 0 = never."""
+    return _int('SHORT_MX_GONE_DISABLE_AFTER', 15, 0, 1000)
+
+
 def takes_per_minute() -> int:
     return _int('SHORT_TAKES_PER_MINUTE', 2, 1, 20)
 
@@ -70,16 +76,17 @@ def ensure_ready(db) -> None:
         return
     try:
         # PostgreSQL names the unknown column whether or not the table has rows.
-        db.execute(text('SELECT auto_disabled, category, suffix FROM short_domains LIMIT 1'))
+        db.execute(text('SELECT auto_disabled, category, suffix, gone_streak, retired_at FROM short_domains LIMIT 1'))
     except Exception:
         logger.error(
             'short-domain module is not installed completely: apply '
-            'db/migrations/009_short_domains.sql, db/migrations/010_short_domain_auto_disable.sql '
-            'and db/migrations/011_short_domain_scale.sql'
+            'db/migrations/009_short_domains.sql, db/migrations/010_short_domain_auto_disable.sql, '
+            'db/migrations/011_short_domain_scale.sql and db/migrations/012_short_domain_retire.sql'
         )
         raise HTTPException(
             status_code=503,
             detail='Short-domain module is not installed: apply db/migrations/009_short_domains.sql, '
-                   'db/migrations/010_short_domain_auto_disable.sql and db/migrations/011_short_domain_scale.sql',
+                   'db/migrations/010_short_domain_auto_disable.sql, db/migrations/011_short_domain_scale.sql '
+                   'and db/migrations/012_short_domain_retire.sql',
         )
     _schema['ok'] = True

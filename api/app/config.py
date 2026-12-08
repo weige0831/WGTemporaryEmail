@@ -221,6 +221,11 @@ class Config:
         self.SHORT_LIFETIME_HOURS: int = short_config.get('address_lifetime_hours', 12)
         # Minutes between two automatic MX checks of the same domain.
         self.SHORT_MX_CHECK_MINUTES: int = short_config.get('mx_check_minutes', 480)
+        # Once this many checks in a row found no MX record (or no such
+        # domain), the check disables the domain for good: it is then like a
+        # domain the operator switched off. A check with another answer starts
+        # the count over. 0 = never.
+        self.SHORT_MX_GONE_DISABLE_AFTER: int = short_config.get('mx_gone_disable_after', 15)
         # The resolvers the MX check asks (IP addresses); empty for the
         # server's own. Each check is one cold lookup, so the round over a
         # large pool takes as long as the resolver takes to answer.
@@ -419,6 +424,7 @@ def create_test_config() -> Config:
     config.MAX_PERMANENT_ADDRESSES = 0
     config.SHORT_LIFETIME_HOURS = 12
     config.SHORT_MX_CHECK_MINUTES = 480
+    config.SHORT_MX_GONE_DISABLE_AFTER = 15
     config.SHORT_MX_NAMESERVERS = []
     config.SHORT_TAKES_PER_MINUTE = 2
     config.SHORT_CREATE_PER_MINUTE = 0

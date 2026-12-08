@@ -32,10 +32,12 @@ import { toneOf } from "@/components/tones"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import {
   adminApi,
   ApiError,
   formatDateTime,
+  SHORT_BATCH_CHUNK,
   SHORT_DEFAULT_CATEGORIES,
   SHORT_SETTINGS_DEFAULTS,
   shortAdminApi,
@@ -90,6 +92,11 @@ type Filters = {
 }
 const NO_FILTERS: Filters = { page: 1, status: "", search: "", exact: false, category: "", suffix: "" }
 
+// Whether two sets of filters select the same domains: only the page may
+// differ (a selection stays while the pages turn; it may span them).
+const sameList = (a: Filters, b: Filters) =>
+  a.status === b.status && a.search === b.search && a.exact === b.exact && a.category === b.category && a.suffix === b.suffix
+
 // A category while it is edited: the suffixes as typed.
 type CategoryRow = { id: number; name: string; suffixes: string }
 
@@ -114,6 +121,8 @@ const INT_SETTINGS: { key: SettingKey; labelKey: string; min: number; max: numbe
   { key: "create_per_minute", labelKey: "admin.shortSettingCreateLimit", min: 0, max: 100000 },
   { key: "read_per_minute", labelKey: "admin.shortSettingReadLimit", min: 0, max: 100000 },
   { key: "max_storage_mb", labelKey: "admin.shortSettingStorage", min: 0, max: 10000000 },
+  // Last: the paragraph under the fields (shortSettingGoneHint) explains it.
+  { key: "mx_gone_disable_after", labelKey: "admin.shortSettingGoneLimit", min: 0, max: 1000 },
 ]
 
 // Names and suffixes may arrive one per line, or comma/semicolon/space separated.
@@ -174,6 +183,10 @@ export default function AdminShortDomains() {
   const [busyId, setBusyId] = useState<number | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [batchBusy, setBatchBusy] = useState(false)
+  // A batch that goes in several requests: how far it got.
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null)
+  // While the ids of a selection that spans pages are fetched.
+  const [selecting, setSelecting] = useState(false)
 
   const [settings, setSettings] = useState<Partial<Record<SettingKey, SettingValue>>>({})
   // The resolvers the MX check asks, as typed: IP addresses, separated by
@@ -227,6 +240,9 @@ export default function AdminShortDomains() {
   // once, so the selects show what was asked for while it loads.
   const fetchDomains = async (next: Filters) => {
     const mine = ++newest.current
+    // What the list showed until now: whether this is the same list on
+    // another page, or another list (which starts unselected).
+    const before = latest.current
     setFilters(next)
     setLoading(true)
     try {
@@ -250,7 +266,10 @@ export default function AdminShortDomains() {
       // The module answered: its tables are there, whatever was said before.
       setNeedsMigration(false)
       setData(res)
-      setSelected(new Set())
+      // A new search or filter is a new list, and it starts unselected. Only
+      // the page turning is not: a selection may span the pages, and what
+      // was selected on another page stays selected.
+      if (!sameList(before, next)) setSelected(new Set())
       setError("")
     } catch (e) {
       if (mine === newest.current) setError(describe(e))
@@ -501,20 +520,71 @@ export default function AdminShortDomains() {
     setBatchBusy(true)
     setError("")
     setNotice("")
+    // The server takes SHORT_BATCH_CHUNK ids per request: a selection that
+    // spans pages goes in several, one after the other, and says how far it
+    // got. When one fails, the ones before it are done and the rest are not:
+    // both are said, and the selection becomes the rest, so that the same
+    // action can be asked for again for exactly those.
+    let done = 0
+    let affected = 0
     try {
-      if (action === "check") {
-        const res = await shortAdminApi.checkDomains(ids)
-        setNotice(t("admin.shortCheckScheduled", { n: res.scheduled }))
-      } else {
-        const res = await shortAdminApi.batch(ids, action)
-        setNotice(t("admin.shortBatchDone", { n: res.affected }))
-        await refreshAll()
-        if (action === "enable") refreshSoon()
+      for (let start = 0; start < ids.length; start += SHORT_BATCH_CHUNK) {
+        setBatchProgress(ids.length > SHORT_BATCH_CHUNK ? { done: start, total: ids.length } : null)
+        const part = ids.slice(start, start + SHORT_BATCH_CHUNK)
+        if (action === "check") {
+          affected += (await shortAdminApi.checkDomains(part)).scheduled
+        } else {
+          affected += (await shortAdminApi.batch(part, action)).affected
+        }
+        done += part.length
       }
+      // Acted on: nothing is selected any more.
+      setSelected(new Set())
+      setNotice(t(action === "check" ? "admin.shortCheckScheduled" : "admin.shortBatchDone", { n: affected }))
+      if (action !== "check") await refreshAll()
+      if (action === "check" || action === "enable") refreshSoon()
+    } catch (e) {
+      // The list is read again first (what was done is on screen), and what
+      // went wrong is said after: reading the list clears what was said.
+      const said = describe(e)
+      await refreshAll()
+      if (done > 0) {
+        setNotice(t("admin.shortBatchPartial", { n: done }))
+        setSelected(new Set(ids.slice(done)))
+      }
+      setError(said)
+    } finally {
+      setBatchProgress(null)
+      setBatchBusy(false)
+    }
+  }
+
+  // A selection that spans pages: the ids of every domain the list's filters
+  // select (or of the retired ones among them) come from the server, and are
+  // selected as they are. The batch actions then work them in parts.
+  const selectMatching = async (retiredOnly: boolean) => {
+    const { search, exact, status, category, suffix } = latest.current
+    setSelecting(true)
+    setError("")
+    try {
+      const res = await withTimeout(
+        shortAdminApi.domainIds({
+          search: search || undefined, exact: exact || undefined, status: status || undefined,
+          category: category && category !== NO_CATEGORY ? category : undefined,
+          uncategorized: category === NO_CATEGORY || undefined,
+          suffix: suffix || undefined, retired: retiredOnly || undefined,
+        }),
+        REQUEST_TIMEOUT_MS, t("admin.requestTimeout", { s: REQUEST_TIMEOUT_MS / 1000 }),
+      )
+      if (res.total > res.ids.length) {
+        setError(t("admin.shortTooManyToSelect", { max: res.ids.length }))
+        return
+      }
+      setSelected(new Set(res.ids))
     } catch (e) {
       setError(describe(e))
     } finally {
-      setBatchBusy(false)
+      setSelecting(false)
     }
   }
 
@@ -659,16 +729,32 @@ export default function AdminShortDomains() {
   const togglePage = () => {
     const ids = (data?.items || []).map((row) => row.id)
     const all = ids.length > 0 && ids.every((id) => selected.has(id))
-    setSelected(all ? new Set() : new Set(ids))
+    // Only this page is switched: what is selected on other pages stays so.
+    setSelected((prev) => {
+      const next = new Set(prev)
+      for (const id of ids) {
+        if (all) next.delete(id)
+        else next.add(id)
+      }
+      return next
+    })
   }
 
   const items = data?.items || []
   const allOnPageSelected = items.length > 0 && items.every((row) => selected.has(row.id))
+  // The selection reaches beyond the rows on screen. (Asked without walking
+  // a selection of thousands when its size alone settles it.)
+  const pageIds = new Set(items.map((row) => row.id))
+  const selectionOffPage = selected.size > pageIds.size || [...selected].some((id) => !pageIds.has(id))
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.per_page)) : 1
   const filtered = !!(filters.search || filters.status || filters.category || filters.suffix)
   // The category the list is narrowed to, with its counts.
   const category = stats?.categories.find((item) => item.name === filters.category)
   const categoriesEdited = JSON.stringify(withoutIds(categoryRows)) !== rowsSaved.current
+
+  // After how many checks in a row without an MX record the check disables
+  // a domain for good; what the server has unless it said otherwise.
+  const goneLimit = stats?.mx_gone_disable_after ?? SHORT_SETTINGS_DEFAULTS.mx_gone_disable_after
 
   const statusBadge = (row: ShortDomain) => {
     switch (row.status) {
@@ -676,17 +762,36 @@ export default function AdminShortDomains() {
         return <Badge variant="success">{t("admin.shortStatusReady")}</Badge>
       case "pending":
         return <Badge variant="secondary">{t("admin.shortStatusPending")}</Badge>
-      case "mx_failed":
+      case "mx_failed": {
+        // Under the badge: how far a domain the check keeps finding gone is
+        // on its way to being disabled for good (when the limit is on), or
+        // that the check switched it off and switches it back on.
+        const hint = row.auto_disabled && row.gone_streak > 0
+          ? goneLimit > 0
+            ? t("admin.shortGoneStreak", { n: row.gone_streak, limit: goneLimit })
+            : t("admin.shortGoneStreakOpen", { n: row.gone_streak })
+          : row.auto_disabled
+            ? t("admin.shortAutoOff")
+            : ""
         return (
-          <div className="space-y-1">
+          <div className="w-max max-w-[15rem] min-w-[8rem] space-y-1 whitespace-normal">
             <Badge variant="destructive">{t("admin.shortStatusMxFailed")}</Badge>
-            {row.auto_disabled && (
-              <span className="block text-xs leading-5 text-muted-foreground break-words">{t("admin.shortAutoOff")}</span>
+            {hint && <span className="block text-pretty text-xs leading-5 text-muted-foreground break-words">{hint}</span>}
+          </div>
+        )
+      }
+      default:
+        return (
+          <div className="w-max max-w-[15rem] min-w-[8rem] space-y-1 whitespace-normal">
+            <Badge variant="outline">{t("admin.shortStatusDisabled")}</Badge>
+            {/* Disabled for good by the check: said under the badge, with when. */}
+            {row.retired_at && (
+              <span className="block text-pretty text-xs leading-5 text-muted-foreground break-words">
+                {t("admin.shortRetired", { n: row.gone_streak, time: formatDateTime(row.retired_at) })}
+              </span>
             )}
           </div>
         )
-      default:
-        return <Badge variant="outline">{t("admin.shortStatusDisabled")}</Badge>
     }
   }
 
@@ -717,23 +822,31 @@ export default function AdminShortDomains() {
       {/* Counts */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {[
-          { label: t("admin.shortStatTotal"), value: stats?.domains_total, text: null },
-          { label: t("admin.shortStatReady"), value: stats?.domains_ready, text: null },
-          { label: t("admin.shortStatPending"), value: stats?.domains_pending, text: null },
-          { label: t("admin.shortStatMxFailed"), value: stats?.domains_mx_failed, text: null },
-          { label: t("admin.shortStatDisabled"), value: stats?.domains_disabled, text: null },
+          { label: t("admin.shortStatTotal"), value: stats?.domains_total, text: null, hint: null },
+          { label: t("admin.shortStatReady"), value: stats?.domains_ready, text: null, hint: null },
+          { label: t("admin.shortStatPending"), value: stats?.domains_pending, text: null, hint: null },
+          { label: t("admin.shortStatMxFailed"), value: stats?.domains_mx_failed, text: null, hint: null },
+          {
+            label: t("admin.shortStatDisabled"),
+            value: stats?.domains_disabled,
+            text: null,
+            // Of the disabled ones: those the check disabled for good.
+            hint: stats && stats.domains_retired > 0 ? t("admin.shortStatRetiredOf", { n: stats.domains_retired }) : null,
+          },
           {
             label: t("admin.shortStatQuota"),
             value: null,
             text: stats ? t("admin.shortStatQuotaValue", { used: stats.takes_used, capacity: stats.takes_capacity }) : null,
+            hint: null,
           },
-          { label: t("admin.shortStatMailboxes"), value: stats?.mailboxes_active, text: null },
-          { label: t("admin.shortStatMailHour"), value: stats?.emails_last_hour, text: null },
+          { label: t("admin.shortStatMailboxes"), value: stats?.mailboxes_active, text: null, hint: null },
+          { label: t("admin.shortStatMailHour"), value: stats?.emails_last_hour, text: null, hint: null },
         ].map((item, index) => (
           <StatCard
             key={item.label}
             label={item.label}
             value={item.text ?? item.value ?? null}
+            hint={item.hint}
             tone={index === 5 ? "bg-secondary text-muted-foreground" : toneOf(index)}
             className="p-3 sm:p-4"
           />
@@ -754,7 +867,9 @@ export default function AdminShortDomains() {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {INT_SETTINGS.map((field) => (
-                  <FormField key={field.key} label={t(field.labelKey)} htmlFor={`short-setting-${field.key}`}>
+                  // A label that takes two lines must not put its field lower
+                  // than the others of its row: the fields stand on one line.
+                  <FormField key={field.key} label={t(field.labelKey)} htmlFor={`short-setting-${field.key}`} className="flex flex-col justify-end">
                     <Input
                       type="number"
                       min={field.min}
@@ -766,6 +881,7 @@ export default function AdminShortDomains() {
                   </FormField>
                 ))}
               </div>
+              <p className="text-xs leading-5 text-muted-foreground">{t("admin.shortSettingGoneHint")}</p>
               <FormField
                 label={t("admin.shortSettingResolvers")}
                 htmlFor="short-mx-nameservers"
@@ -774,13 +890,22 @@ export default function AdminShortDomains() {
                 <Input value={resolvers} onChange={(e) => setResolvers(e.target.value)} className="font-mono" spellCheck={false} />
               </FormField>
               <p className="text-xs leading-5 text-muted-foreground">{t("admin.shortSettingResolversHint")}</p>
-              <FormField htmlFor="short-allow-api" label={t("admin.shortSettingAllowApi")} description={t("admin.shortSettingAllowApiHint")}>
-                <Checkbox
-                  id="short-allow-api"
-                  checked={settings.allow_api_creation !== false}
-                  onCheckedChange={(value) => setSettings((cur) => ({ ...cur, allow_api_creation: value === true }))}
-                />
-              </FormField>
+              <div className="space-y-1.5">
+                <Label htmlFor="short-allow-api">{t("admin.shortSettingAllowApi")}</Label>
+                {/* The box is an inline element: on its own line it would stand
+                    glued to the end of the label. */}
+                <div>
+                  <Checkbox
+                    id="short-allow-api"
+                    aria-describedby="short-allow-api-hint"
+                    checked={settings.allow_api_creation !== false}
+                    onCheckedChange={(value) => setSettings((cur) => ({ ...cur, allow_api_creation: value === true }))}
+                  />
+                </div>
+                <p id="short-allow-api-hint" className="text-pretty text-xs text-muted-foreground">
+                  {t("admin.shortSettingAllowApiHint")}
+                </p>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <Button onClick={handleSaveSettings} disabled={saving || !settingsLoaded}>
                   {saving ? t("admin.saving") : t("admin.shortSave")}
@@ -1097,9 +1222,29 @@ export default function AdminShortDomains() {
           </Button>
         </div>
 
+        {/* More domains than one page holds: a selection can span them, which
+            is what makes a batch out of thousands possible. */}
+        {data && data.total > items.length && (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            <span>{t("admin.shortMatched", { n: data.total, page: items.length })}</span>
+            <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={selecting || batchBusy} onClick={() => selectMatching(false)}>
+              {selecting ? t("admin.shortSelecting") : t("admin.shortSelectAllMatched", { n: data.total })}
+            </Button>
+            {/* Of the disabled ones, those the check disabled for good: the
+                ones to switch back on, or to delete, in one go. */}
+            {stats && stats.domains_retired > 0 && (filters.status === "" || filters.status === "disabled") && (
+              <Button size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={selecting || batchBusy} onClick={() => selectMatching(true)}>
+                {t("admin.shortSelectRetired", { n: stats.domains_retired })}
+              </Button>
+            )}
+          </div>
+        )}
+
         {selected.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm" role="region" aria-label={t("admin.shortSelected", { n: selected.size })}>
-            <span className="text-muted-foreground">{t("admin.shortSelected", { n: selected.size })}</span>
+            <span className="text-muted-foreground">
+              {selectionOffPage ? t("admin.shortSelectedBeyond", { n: selected.size }) : t("admin.shortSelected", { n: selected.size })}
+            </span>
             <Button size="sm" variant="outline" disabled={batchBusy} onClick={() => handleBatch("enable")}>
               {t("admin.shortEnable")}
             </Button>
@@ -1112,6 +1257,15 @@ export default function AdminShortDomains() {
             <Button size="sm" variant="destructive" disabled={batchBusy} onClick={() => handleBatch("delete")}>
               {t("admin.shortBatchDelete")}
             </Button>
+            <Button size="sm" variant="ghost" disabled={batchBusy} onClick={() => setSelected(new Set())}>
+              {t("admin.shortClearSelection")}
+            </Button>
+            {/* A batch that goes in several requests: how far it got. */}
+            {batchProgress && (
+              <span role="status" className="text-muted-foreground">
+                {t("admin.shortBatchProgress", { done: batchProgress.done, total: batchProgress.total })}
+              </span>
+            )}
           </div>
         )}
 

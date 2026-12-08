@@ -19,6 +19,7 @@ from app.schemas import (
     ShortDomainBatchRequest,
     ShortDomainBatchResult,
     ShortDomainCheckRequest,
+    ShortDomainIdsResponse,
     ShortDomainListResponse,
     ShortDomainResult,
     ShortDomainToggleRequest,
@@ -27,7 +28,7 @@ from app.schemas import (
     ShortStatsResponse,
 )
 from app.short import domains, mailboxes, worker
-from app.short.common import STATUSES, ensure_ready, lifetime_hours, mx_check_minutes
+from app.short.common import STATUSES, ensure_ready, lifetime_hours, mx_check_minutes, mx_gone_disable_after
 
 
 def _ready(db: Session = Depends(get_db)) -> None:
@@ -50,6 +51,7 @@ def short_stats(db: Session = Depends(get_db)):
         **domains.stats(db),
         address_lifetime_hours=lifetime_hours(),
         mx_check_minutes=mx_check_minutes(),
+        mx_gone_disable_after=mx_gone_disable_after(),
     )
 
 
@@ -63,6 +65,7 @@ def list_short_domains(
     uncategorized: bool = Query(False, description="Only domains that belong to no category"),
     exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
     suffix: Optional[str] = Query(None, description="Domains whose name ends with this suffix"),
+    retired: Optional[bool] = Query(None, description="Only the domains the check disabled for good (true), or the others (false)"),
     db: Session = Depends(get_db),
 ):
     """One page of the domain pool, counted and filtered in the database."""
@@ -70,7 +73,28 @@ def list_short_domains(
         raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
     return domains.list_domains(
         db, page=page, per_page=per_page, search=search, status=status,
-        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix,
+        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix, retired=retired,
+    )
+
+
+@router.get('/domains/ids', response_model=ShortDomainIdsResponse)
+def list_short_domain_ids(
+    search: Optional[str] = Query(None, description="Part of the domain name"),
+    status: Optional[str] = Query(None, description="ready | pending | mx_failed | disabled"),
+    category: Optional[str] = Query(None, description="Name of a category of shortmail.categories"),
+    uncategorized: bool = Query(False, description="Only domains that belong to no category"),
+    exact: bool = Query(False, description="search is the whole domain name, not a part of it"),
+    suffix: Optional[str] = Query(None, description="Domains whose name ends with this suffix"),
+    retired: Optional[bool] = Query(None, description="Only the domains the check disabled for good (true), or the others (false)"),
+    db: Session = Depends(get_db),
+):
+    """The ids of every domain the list's filters select (for a selection
+    that spans pages; the batch actions take ids)."""
+    if status is not None and status not in STATUSES:
+        raise HTTPException(status_code=422, detail=f'status must be one of {", ".join(STATUSES)}')
+    return domains.list_domain_ids(
+        db, search=search, status=status,
+        category=category, uncategorized=uncategorized, exact=exact, suffix=suffix, retired=retired,
     )
 
 

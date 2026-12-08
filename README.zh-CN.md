@@ -142,7 +142,7 @@ docker compose up -d --force-recreate
 数据库迁移位于 `db/migrations/`，全部幂等可重复执行，只有从旧版本升级时才需要；全新安装由 `db/init/schema.sql` 建好完整结构。有两点需要知道：
 
 - 如果 1.6 版本的 `domain`/`domain_rev` 列不存在（迁移 007），API 会拒绝启动，而不是继续接收无法存储的邮件。
-- 短期域名模块需要迁移 009、010 和 011。缺少它们时该模块返回 503，其余功能照常；请在升级到 1.6.16 镜像之前执行 010、升级到 1.6.29 镜像之前执行 011，因为该模块的接口会读取它们添加的列。
+- 短期域名模块需要迁移 009、010、011 和 012。缺少它们时该模块返回 503，其余功能照常；请在升级到 1.6.16 镜像之前执行 010、升级到 1.6.29 镜像之前执行 011，因为该模块的接口会读取它们添加的列。升级到 1.10.0 镜像之前也要先执行 012。
 
 内存或磁盘较小的 VPS 可以在本机构建前端（`cd web && npm run build`），再用预构建覆盖文件（`docker-compose.prebuilt.yml`）部署 `web/out`；参见 [docs/deployment.md](docs/deployment.md#low-disk-deployments-prebuilt-frontend)。
 
@@ -194,13 +194,13 @@ docker compose down -v   # -v 会同时删除所有邮件数据
 - 导入后约 1 秒开始检查，整批检查完后一起进入域名池。
 - **域名**在 `/admin/short-domains` 添加，或用 `POST /api/v1/short/domains`（请求体 `{"domains": ["a.com", "b.com"]}`，单次最多 5,000 个），需要带 `short.domains.manage` 权限的令牌。域名池最多 50 万个域名。
 - **分类**：`shortmail.categories` 按域名后缀给域名分组：域名以某个分类的任一后缀结尾就归入该分类（必须在点的边界上，名字中间恰好含有同样的字母不算），同时匹配多个分类时以列表中靠前的为准。`/admin/short-domains` 的列表可以按分类、单个后缀、状态或域名的一部分搜索来筛选，也可以从某一行只看那一个域名。创建邮箱时同样可以限定范围：`POST /api/v1/short/addresses` 的请求体可带 `category`、`suffix` 或 `uncategorized`（三选一）。保存后立即生效：模块会把整个域名池按新列表重新归类，并把每个域名归入的分类随域名存储（迁移 011），所以无论域名池多大，按分类统计和筛选都走索引。用户页 `/short` 提供同样的选择：列出当前有可用域名的分类和后缀、未分类的域名（来自 `GET /api/v1/short/status`），或者随机。
-- **MX 检查**：每个域名每 `shortmail.mx_check_minutes`（默认 480 分钟）检查一次，只有所有 MX 记录都指向本机（`server.hostname`）时才会被使用。检查本身会操作开关：记录不再指向本机的域名立即停用，3 分钟后复查一次；复查时记录已恢复就立即启用，仍未恢复则保持停用，之后只跟随常规检查。手动停用的域名不会被检查自动重新启用。大量的到期域名按每批 5,000 个分批检查，从未检查过的域名排在最前面，新导入的域名不用排在后面等。检查查询用的解析器由 `shortmail.mx_nameservers` 指定（最多 3 个 IP 地址，留空用服务器自己的）：每次检查都是一次冷查询，域名池很大时它决定一轮检查要多久；一轮用的时间超过间隔时，日志会给出警告。没有应答的查询会在 2、8、32 分钟后依次重试，直到常规间隔。
+- **MX 检查**：每个域名每 `shortmail.mx_check_minutes`（默认 480 分钟）检查一次，只有所有 MX 记录都指向本机（`server.hostname`）时才会被使用。检查本身会操作开关：记录不再指向本机的域名立即停用，3 分钟后复查一次；复查时记录已恢复就立即启用，仍未恢复则保持停用，之后只跟随常规检查。手动停用的域名不会被检查自动重新启用。大量的到期域名按每批 5,000 个分批检查，从未检查过的域名排在最前面，新导入的域名不用排在后面等。检查查询用的解析器由 `shortmail.mx_nameservers` 指定（最多 3 个 IP 地址，留空用服务器自己的）：每次检查都是一次冷查询，域名池很大时它决定一轮检查要多久；一轮用的时间超过间隔时，日志会给出警告。没有应答的查询会在 2、8、32 分钟后依次重试，直到常规间隔。已经收不到信的域名会被计数：连续 `shortmail.mx_gone_disable_after` 次（默认 15 次）检测都得到 "no MX records" 或 "domain does not exist"，域名就被永久停用——它和手动停用的域名列在一起，手动启用之前不再检测。检测得到别的结果（MX 记录恢复，或指向了别处）就重新计数；没有应答的查询既不计数也不清零。`/admin/short-domains` 的列表会显示域名已经连续几次，那里的选择可以跨页，一次就能启用或删除成千上万个域名。
   - 域名失效只会在下一次检查时被发现，所以这个间隔就是失效域名最长还会被使用的时间：默认最长 8 小时。
 - **创建邮箱**：`POST /api/v1/short/addresses` 或页面 `/short`。请求体可以为空，也可以带 `category`、`suffix`（见“分类”）或 `uncategorized`（`true`：未分类的域名）三者之一来限定范围：队列取出最久未使用的域名，每个域名每分钟最多被分配 `shortmail.takes_per_domain_per_minute` 次。本分钟额度用完时返回 `429` 并带 `Retry-After`；没有可用域名时返回 `503`。准入规则与常规创建接口一致，使用模块自己的开关 `shortmail.allow_api_creation`。
 - **读取邮件**：`GET /api/v1/short/{token}/emails`、`GET /api/v1/short/{token}/emails/{id}`（还有 `/raw` 和 `/attachments/{id}`）、`GET /api/v1/short/{token}/info`、`DELETE /api/v1/short/{token}`。响应的结构与常规邮箱接口相同。
 - 邮箱在 `shortmail.address_lifetime_hours`（默认 12 小时）后过期，并连同邮件一起删除。
 - **统计**：仪表盘把这些邮箱和邮件与其他邮箱一样统计。它们的存储有独立的上限（`shortmail.max_storage_mb`，默认 50 GB）。
-- 需要 `db/migrations/009_short_domains.sql`, `db/migrations/010_short_domain_auto_disable.sql` 和 `db/migrations/011_short_domain_scale.sql`；见上面的“更新”一节。
+- 需要 `db/migrations/009_short_domains.sql`, `db/migrations/010_short_domain_auto_disable.sql` 和 `db/migrations/011_short_domain_scale.sql` 和 `db/migrations/012_short_domain_retire.sql`；见上面的“更新”一节。
 
 ## 维护模式
 
