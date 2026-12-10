@@ -4,6 +4,33 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.2] - 2026-12-10
+
+The rest of the audit of the mail server - the database access, the recipient
+check, the MIME walk, the certificate loading and the hot reload, read to
+their end after 1.10.1: nothing else was found to be wrong. One small thing
+is closed here.
+
+### Fixed
+
+- **The log of a failed hot reload of config.yaml masked nothing.** When
+  config.yaml cannot be read - a line broken by hand - the mail server says
+  why in its log, every five seconds until it is repaired, and a YAML parser
+  quotes the value it could not read back: a credential put under a key of
+  another type reached the log in full when it was short, and by its first
+  characters when it was long. The message is masked now, as it is at
+  startup.
+
+### Changed
+
+- The startup log of the mail server names the session limit
+  (`server.max_session_seconds`).
+
+### Upgrade
+
+- No migration. Rebuild the `mx` image; `api` only for the version it
+  reports. The panel is as in 1.10.1.
+
 ## [1.10.1] - 2026-12-10
 
 A security audit of the whole project - the API, the mail server, the panel,

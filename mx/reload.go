@@ -44,7 +44,10 @@ func reloadIfChanged(path string) *Config {
 
 	cfg, err := LoadConfig(path)
 	if err != nil {
-		log.Printf("Config reload failed (keeping previous config): %v", err)
+		// Masked as at startup: a parser quoting a line of the file back
+		// would put a credential into the log, every few seconds for as
+		// long as the file stays broken.
+		log.Printf("Config reload failed (keeping previous config): %s", hideSecrets(err.Error()))
 		return nil
 	}
 

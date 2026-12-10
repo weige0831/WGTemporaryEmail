@@ -183,6 +183,7 @@ func NewSMTPServer(cfg *Config, db *DB) (*SMTPServer, error) {
 	log.Printf("  Message rate limit: %s", describeLimit(cfg.GetMaxMessagesPerHourIP(), "per hour per source IP"))
 	log.Printf("  Max MIME parts: %s", describeLimit(cfg.GetMaxMIMEParts(), "per message"))
 	log.Printf("  Connections per IP: %s", perIP)
+	log.Printf("  Session limit: %s", describeLimit(cfg.GetMaxSessionSeconds(), "seconds"))
 	log.Printf("  Concurrent DATA: %d messages up to %d KB, %d larger", maxConcurrentDataParses, largeMessageBytes/1024, maxConcurrentLargeData)
 	log.Printf("  Accepted domains: %v", cfg.Domains)
 
