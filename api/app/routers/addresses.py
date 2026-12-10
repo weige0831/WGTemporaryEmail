@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Request
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -229,6 +229,7 @@ def create_address(
 
 @router.post("/api/temp-addresses", response_model=AddressResponse)
 def create_temp_address_api(
+    http_request: Request,
     background_tasks: BackgroundTasks,
     request: AddressCreate = AddressCreate(),
     x_api_key: Optional[str] = Header(None),
@@ -249,6 +250,12 @@ def create_temp_address_api(
     identity = resolve_token(db, x_api_key)
     if identity is not None:
         require_scope(identity, SCOPE_TEMP_CREATE)
+    else:
+        # Without a token this is the creation POST /api/v1/addresses makes,
+        # so it is counted in the same budget. With only this route's own
+        # limit applied (off by default), a client that was already over the
+        # address-creation limit kept creating through here.
+        create_address_rate_limit(http_request)
 
     domain = request.domain
     if domain is None:

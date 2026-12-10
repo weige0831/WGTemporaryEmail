@@ -24,6 +24,17 @@ const MAIL_FORBIDDEN_ATTRS = ["formaction", "poster", "background", "srcdoc", "p
 // open a tab, and that tab is a normal one (see sanitizeEmailHtml).
 export const EMAIL_SANDBOX = "allow-popups allow-popups-to-escape-sandbox"
 
+// The policy of a mail whose images from other servers are left out. It is
+// written into the mail itself, so the browser keeps the rule as well: a
+// policy in a document can only be stricter than the page's, and it holds
+// where a filter did not see what the browser would have fetched. Nothing is
+// fetched from anywhere - no image, font, frame or media file, no script -
+// and the styles of the mail stay, they are what lays it out.
+const BLOCKED_IMAGES_POLICY =
+  '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'none\'; ' +
+  'style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\'; media-src \'none\'; ' +
+  'object-src \'none\'; frame-src \'none\'; form-action \'none\'; base-uri \'none\'">'
+
 export interface SanitizedMail {
   html: string
   // Images from other servers that were left out; 0 when they are allowed.
@@ -63,7 +74,9 @@ export function sanitizeEmailHtml(
     const blockedImages = options.remoteImages
       ? 0
       : blockRemoteImages(clean, options.blockedImageNote ?? "", Boolean(options.dark))
-    return { html: clean.innerHTML, blockedImages }
+    // The policy goes in first: a policy counts for what comes after it.
+    const shown = options.remoteImages ? clean.innerHTML : BLOCKED_IMAGES_POLICY + clean.innerHTML
+    return { html: shown, blockedImages }
   } catch (e) {
     console.warn("Failed to sanitize email HTML", e)
     return empty
@@ -120,10 +133,12 @@ function isRemoteImage(src: string | null, srcset: string | null): boolean {
   const inside = (url: string) => /^(data|cid):/i.test(withoutBlanks(url))
   if (src && !inside(src)) return true
   // srcset is a list of "url descriptor" candidates, and a candidate may
-  // hold commas of its own (a data: URL does), so it is not split on them:
+  // hold commas of their own (a data: URL does), so it is not split on them:
   // what is looked for is a candidate that starts with a scheme other than
-  // the mail's own, or without one.
-  const list = withoutBlanks(srcset || "")
+  // the mail's own, or without one. A backslash is a slash to the browser in
+  // an address of the web ("/\host/x.png" is "//host/x.png"), so the
+  // candidates are read with their backslashes made into slashes.
+  const list = withoutBlanks(srcset || "").replace(/\\/g, "/")
   return /(?:^|,)\s*(?!(?:data|cid):)[a-z][a-z0-9+.-]*:/i.test(list) || /(?:^|[\s,])\/\//.test(list)
 }
 
@@ -200,6 +215,16 @@ const REMOTE_CSS = [
   /[^{};]*(?:image-set|-webkit-image-set)\([^)]*\)[^{};]*;?/gi,
 ]
 
+// The same, written without their end: a url( or an image-set( with no ")"
+// after it, a font face with no "}". The browser does not drop those - what
+// is opened runs on to the end of the sheet and is taken as written - so each
+// of them takes its declaration with it, from where it starts to the end.
+const REMOTE_CSS_UNCLOSED = [
+  /[^{};]*url\((?!\s*(['"]?)data:)[^)]*$/gi,
+  /[^{};]*(?:image-set|-webkit-image-set)\([^)]*$/gi,
+  /@font-face\s*\{[^{}]*$/gi,
+]
+
 // The rules run over the text as the browser reads it, with one thing
 // changed for the moment: the ";" of a data: URL (";base64,") is not the end
 // of a declaration. (A declaration with a data: image and one from another
@@ -207,6 +232,17 @@ const REMOTE_CSS = [
 // the end of the rule open.)
 function forTheRules(text: string): string {
   return text.replace(/data:[^)"']*/gi, (span: string) => span.replace(/;/g, "\u0001"))
+}
+
+// The sheet with what was taken out covered by blanks, so that what is
+// looked for next is not found inside it. (It is split into single units, the
+// ones a match is counted in.)
+function blanked(text: string, gone: number[][]): string {
+  const units = text.split("")
+  for (const [start, stop] of gone) {
+    for (let at = start; at < stop && at < units.length; at++) units[at] = " "
+  }
+  return units.join("")
 }
 
 // Drops all of those. Images inside the mail (data:) stay.
@@ -217,12 +253,16 @@ function withoutRemoteUrls(css: string): string {
   // characters.
   const scan = forTheRules(read.text)
   const gone: number[][] = []
-  for (const rule of REMOTE_CSS) {
-    for (const found of scan.matchAll(rule)) {
-      const start = found.index ?? 0
-      gone.push([start, start + found[0].length])
+  const take = (text: string, rules: RegExp[]) => {
+    for (const rule of rules) {
+      for (const found of text.matchAll(rule)) {
+        const start = found.index ?? 0
+        gone.push([start, start + found[0].length])
+      }
     }
   }
+  take(scan, REMOTE_CSS)
+  take(gone.length ? blanked(scan, gone) : scan, REMOTE_CSS_UNCLOSED)
   if (gone.length === 0) return css
   const written = (at: number) => (at < read.from.length ? read.from[at] : css.length)
   gone.sort((a, b) => a[0] - b[0])

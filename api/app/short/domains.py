@@ -37,6 +37,15 @@ _CHUNK = 500
 
 _SPLIT = re.compile(r'[\s,;]+')
 
+# Top-level endings that are reserved for uses other than names on the public
+# internet, or were never delegated: mDNS and infrastructure names, and names
+# of private networks. (Those of RFC 6761 - test, example, invalid - are left
+# alone: they are what test suites are written with.)
+NOT_PUBLIC_ENDINGS = frozenset((
+    'local', 'localhost', 'localdomain', 'internal', 'intranet', 'lan', 'home', 'corp',
+    'svc', 'cluster', 'onion', 'arpa',
+))
+
 
 def normalize_domain(raw: str) -> Optional[str]:
     """Canonical form of a domain name, or None when it cannot be one.
@@ -48,7 +57,15 @@ def normalize_domain(raw: str) -> Optional[str]:
     if not valid_domain_syntax(domain):
         return None
     labels = domain.split('.')
-    if len(labels) < 2 or len(labels[-1]) < 2 or labels[-1].isdigit():
+    if (
+        len(labels) < 2
+        or len(labels[-1]) < 2
+        or labels[-1].isdigit()
+        # An ending that names no host on the public internet: the pool is
+        # made of names other servers resolve, and one of these is resolved
+        # only inside a network.
+        or labels[-1] in NOT_PUBLIC_ENDINGS
+    ):
         return None
     return domain
 

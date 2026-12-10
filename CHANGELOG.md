@@ -4,6 +4,120 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.1] - 2026-12-10
+
+A security audit of the whole project - the API, the mail server, the panel,
+nginx, the containers, the dependencies and the history of the repository -
+and of two live deployments. Nothing was found that gives anyone access to
+mail, to the admin panel or to the server. What it found, and this release
+closes: ways around the rule that leaves images from other servers out of a
+mail, a message that kept a core of the mail server busy for minutes, a
+forged mail that was shown as one that passed DMARC, server errors any
+visitor could trigger, and settings and files that took a value they should
+not have taken.
+
+### Fixed
+
+- **Remote images in a mail: ways around the rule.** A style whose `url(` or
+  `image-set(` was never closed, a font face whose block was never closed,
+  and a `srcset` candidate written with a backslash (`/\host/x.png`, which
+  the browser reads as `//host/x.png`) stayed in the mail and were loaded
+  when it was opened - with no notice about left-out images, so the reader
+  could not tell. All of them are taken out now. On top of the filters, the
+  frame of a mail whose images are left out carries a content security policy
+  of its own (`img-src data:`, nothing fetched from anywhere else): the
+  browser itself keeps what a filter may not see.
+- **The mail server: one message kept a core busy for minutes.** The DKIM
+  check handed every message to the verifier, and the verifier joins each
+  continuation line of a header field with a new string: a header folded
+  into very many short lines cost time that grew with the square of its size
+  - 13 seconds for 512 KiB, minutes for a few MiB - and it did so for a
+  message that carried no signature at all. A message without a signature is
+  no longer given to the verifier, and a header folded more than the verifier
+  can afford is left unchecked ("not checked", not "invalid"). The message
+  above costs a millisecond now.
+- **A forged mail passed DMARC.** DMARC passed when any signature was valid
+  or SPF passed for the envelope, for whichever domain, with the policy
+  looked up for the domain of the envelope - which the sender chooses. A
+  mail signed by its real sender passed whatever `From` it carried. It
+  passes now only when SPF or DKIM passed for the domain in the message's
+  `From` field or for one of the same organisation (RFC 7489, relaxed
+  alignment), and the policy is looked up for that domain. The DKIM badge is
+  as before: a valid signature is a valid signature, by whoever it was made.
+- **Server errors any visitor could trigger** (a 500 and a line in the error
+  log each): a search with a control character in it (the PostgreSQL driver
+  refuses to bind it), a domain too long for the address column, and a
+  domain on the configured list that an address validator does not consider
+  deliverable. Each is answered with a 4xx now, before anything is stored.
+- **A broken config.yaml could be replaced by one setting.** When the file
+  could not be read as a configuration and there was no `config.yaml.bak`
+  (the compose deployment cannot write one), the next save from the panel
+  wrote that one change over the file: domains, admin token and database
+  were gone. A read falls back to the last configuration the process read in
+  full; when nothing is known, the save is refused (503) and the file is
+  left as it is.
+- **A short token or key written by hand worked.** An `admin.token` or an
+  `integration.api_key` shorter than 16 characters in config.yaml (the
+  wizard and the panel make none) was taken, with a warning in the log. Both
+  are switched off at load now, as an example placeholder is: the API they
+  open answers 503 until the file carries a longer one.
+
+### Changed
+
+- **Which names are configured could be told.** To a client without a token,
+  a name that is not configured, one that is switched off and one that is
+  private had three different answers, and one guess under a private
+  wildcard told what the wildcard is. All three are one answer now, naming
+  what was asked for and nothing of the configuration. A token that may use
+  private domains is told the rest, as before.
+- **The alias route counts.** `POST /api/v1/api/temp-addresses` called
+  without a token is held to `rate_limits.address_create_per_minute` as well,
+  like `POST /api/v1/addresses`: with only its own limit applied (off by
+  default), a client that was over the creation limit kept creating through
+  it.
+- **Who changed the pool is in the log.** Each change through the token API
+  of the short-domain module (add, switch, check, remove) writes a line with
+  the name of the token, which the access log does not have. The key itself
+  is never written.
+- **Names of private networks are not taken into the pool**: those ending in
+  `.local`, `.internal`, `.localhost`, `.home`, `.corp` and the like are
+  refused as invalid, as a single label or an address is.
+- **The mail server ends a session that has lasted**
+  `server.max_session_seconds` (1800 by default, 0 = no limit). The idle
+  time follows every byte, so one byte now and then kept a connection open
+  for good, and a few idle sockets were enough to fill `max_connections`.
+  A sender that reaches the limit gets the 421 of an idle connection and
+  connects again.
+- **`MAIL` inside a transaction is refused** (503, RFC 5321 4.1.4). It was
+  taken: the library kept the recipients of the first transaction while the
+  session's list was cleared, and `DATA` then read a whole message only to
+  refuse it - outside the per-address message budget.
+- **The startup log of the mail server masks the database password** also
+  when it holds a `/`, when it stands after `password = `, and when a YAML
+  error quotes the line back.
+- `docs/security.md` says what the code does: the sandbox of the mail frame,
+  the nginx edge limits, and that images from other servers are left out by
+  default (it said they were loaded).
+
+### Upgrade
+
+- No migration. Rebuild the `api`, `web` and `mx` images; nothing else
+  changes.
+- A config.yaml whose `admin.token` or `integration.api_key` is shorter than
+  16 characters loses the use of it: make it longer before the upgrade. The
+  wizard and the panel have required 16 characters since 1.6.
+- A mail whose header is folded far more than mail is has no DKIM result.
+  A mail signed in a domain of another organisation than its `From` is shown
+  as failing DMARC - which it does.
+- `server.max_session_seconds` is read when the mail server starts. Set it
+  to 0 where one session has to last longer than half an hour.
+
+### Unchanged
+
+- The mail sandbox, the DOMPurify configuration, the CSP of the pages, the
+  nginx configuration and the access-log redaction; the queue and the
+  mailboxes of the short-domain module; the database schema.
+
 ## [1.10.0] - 2026-12-08
 
 A domain of the short-domain pool that can no longer receive mail here is

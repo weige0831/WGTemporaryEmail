@@ -1,6 +1,6 @@
 """Pydantic schemas for addresses"""
 
-from pydantic import BaseModel, EmailStr, field_validator, field_serializer
+from pydantic import BaseModel, field_validator, field_serializer
 from typing import Optional, List
 from datetime import datetime
 from uuid import UUID
@@ -27,12 +27,13 @@ class AddressCreate(BaseModel):
         # Remove whitespace
         v = v.strip()
 
-        # Check length against the configured bounds (tempmail.min/max_username_length)
+        # Check length against the configured bounds (tempmail.min/max_username_length).
+        # 64 is the most a name before the @ may have, whatever the setting says.
         try:
             from app.config import settings as _settings
 
             min_len = int(getattr(_settings, 'MIN_USERNAME_LENGTH', 3))
-            max_len = int(getattr(_settings, 'MAX_USERNAME_LENGTH', 64))
+            max_len = min(int(getattr(_settings, 'MAX_USERNAME_LENGTH', 64)), 64)
         except Exception:  # never fail validation because of a config hiccup
             min_len, max_len = 3, 64
         if len(v) < min_len:
@@ -68,7 +69,11 @@ class AddressCreate(BaseModel):
 class AddressResponse(BaseModel):
     """Schema for address API response"""
     id: UUID
-    email: EmailStr
+    # A plain string, as it is stored: the address is built from a name and a
+    # domain that were checked when the request came in. Running it through
+    # EmailStr here let a domain email-validator does not consider deliverable
+    # (an internal name, say) fail the response after the row was committed.
+    email: str
     token: str
     created_at: datetime
     expires_at: datetime
@@ -84,7 +89,7 @@ class AddressResponse(BaseModel):
 class AddressInfo(BaseModel):
     """Detailed address information"""
     id: UUID
-    email: EmailStr
+    email: str
     created_at: datetime
     expires_at: datetime
     email_count: int = 0  # Number of emails received
@@ -134,7 +139,7 @@ class PermanentAddressCreate(BaseModel):
 class PermanentAddressResponse(BaseModel):
     """Schema for permanent mailbox API response"""
     id: UUID
-    email: EmailStr
+    email: str
     token: str
     address_type: str = 'permanent'
     created_at: datetime

@@ -114,6 +114,11 @@ server:
   #                                  every client has the forwarder's address,
   #                                  and the limit would apply to all of them
   #                                  at once)
+  #   max_session_seconds          - how long one SMTP session may last (default
+  #                                  1800, 0 = no limit; read at MX startup).
+  #                                  The idle time follows every byte, so
+  #                                  without it a connection that sent one
+  #                                  byte now and then never ended
   # Messages in DATA are handled in memory, so at most 256 messages of 512 KiB
   # or less plus 4 larger ones are processed at once; a sender beyond that
   # queues for up to 10s before it gets a 451. Fixed in mx/session.go, not a
@@ -121,6 +126,7 @@ server:
   max_connections: 200
   max_messages_per_hour_per_ip: 300
   max_mime_parts: 100
+  max_session_seconds: 1800
   # max_connections_per_ip: 20
   # Mail server hostname (MX record target) - also the SAN of the TLS cert
   hostname: mail.example.com

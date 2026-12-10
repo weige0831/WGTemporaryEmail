@@ -9,25 +9,36 @@
   - 管理面板令牌与全局 API Key 的比较都使用 `hmac.compare_digest`（常量时间，防时序侧信道）
   - 全局 API Key（`integration.api_key`）拥有与管理令牌相同的全权；项目 API 令牌只能创建邮箱，不能访问管理接口
 - **速率限制**（内存滑动窗口，按 IP）：
-  - `POST /api/v1/addresses`：每 IP 每分钟 50 次（可配置）
-  - `/api/v1/admin/*`：API 120 次/分钟，nginx 边缘 30 次/分钟（防令牌暴力破解）
+  - `POST /api/v1/addresses`：每 IP 每分钟 50 次（可配置）；匿名调用 `POST /api/v1/api/temp-addresses`
+    计入同一额度（1.10.1 起）
+  - `/api/v1/admin/*`：API 120 次/分钟，nginx 边缘 240 次/分钟（防令牌暴力破解）
 - **SQL 注入防护**：全部数据库访问走 SQLAlchemy ORM 参数化查询；LIKE 搜索对
-  `%` / `_` / `\` 做了通配符转义
-- **XSS 防护**：邮件 HTML 正文渲染前经 DOMPurify 消毒，iframe 使用空 `sandbox`
-  （不授予脚本执行能力）
+  `%` / `_` / `\` 做了通配符转义，搜索词去掉控制字符并截到 200 个字符
+- **XSS 防护**：邮件 HTML 正文渲染前经 DOMPurify 消毒；iframe 的 `sandbox` 只给
+  `allow-popups allow-popups-to-escape-sandbox`（不给脚本，也不给同源），邮件里的
+  链接在新标签页打开并带 `noopener noreferrer`
+- **邮件里的远程图片**：默认不加载（见下文「已接受的风险」）。除了逐个筛掉之外，
+  图片被拦下时邮件的框架里还会写入一条内容安全策略（`img-src data:` 等），
+  由浏览器兜底：筛漏的写法也发不出请求
 - **附件下载**：文件名清洗 `/`、`\` 防止路径穿越
 - **越权防护**：每条邮件/附件路由都校验 token 与地址的归属关系
 - **开放中继防护**：MX 在 RCPT 阶段校验域名白名单 + 地址存在性
 - **配置安全**：
   - `GET /admin/config` 对所有密钥类字段脱敏（按字段名匹配 token/api_key/secret/password），包括数据库密码、管理令牌与全局 API Key；管理面板展示前还会再过滤一次
   - `PUT /admin/config` 仅允许白名单字段；`admin.token` 在白名单内，属于有意的「轮换令牌」能力（调用者必须已知当前令牌，不构成提权），面板退出后请用新令牌登录
+  - 手写进 `config.yaml` 的 `admin.token` 与 `integration.api_key` 不足 16 个字符时
+    （安装向导与面板的规则是 16-128），加载时即被置空：对应接口保持关闭、日志记一条
+    error，直到文件里换成足够长的值（1.10.1 起）
+  - `config.yaml` 读不出来（手改写坏、写到一半断电）时，读取回退到进程内最后一次
+    读到的完整配置；既没有备份也一无所知时，保存设置会被拒绝（503），不会把
+    整个文件覆盖成只剩这一项（1.10.1 起）
 - **最小暴露**：postgres 与 api 不映射宿主端口，仅 mx(25) 与 web(80) 对外
 
 ## 容器用户与权限
 
 `api`、`mx`、`postgres` 以非 root 用户运行（api 与 mx 为 uid 1000）。`web`(nginx) 与 `certbot` 仍以 root 运行以绑定 80/443 和写证书目录，目前仅启用 `no-new-privileges` 与网络隔离；只读根文件系统和更细的 capability 收敛仍是待完成的加固项。以下描述以 api 为例（api 为 uid 1000 的
 `tempmail` 用户）。为使管理面板热更新能写回挂载的 `config.yaml`，`setup.sh`
-会将该文件属主设为 uid 1000（或回退为 `chmod 666`）。
+会将该文件属主设为 uid 1000。
 
 ## 部署时的安全注意事项
 
@@ -50,16 +61,19 @@
 | --- | --- |
 | `POST /api/v1/addresses` | 50 次/分钟/IP（可配置） |
 | `POST /api/v1/permanent-addresses` | 20 次/分钟/IP（可配置） |
-| `POST /api/v1/api/addresses`（需 X-API-Key，`permanent.create`） | 默认 API 进程不限；nginx 边缘 300 次/分钟/IP；`max_permanent_addresses` 控制总量（新安装默认 1000） |
-| `POST /api/v1/api/temp-addresses`（公开域名可匿名；私密域名需 X-API-Key/`temp.create`） | 默认 API 进程不限；nginx 边缘 300 次/分钟/IP；地址到期后由清理任务删除 |
-| `POST /api/v1/setup/complete` | 5 次/分钟/IP |
-| `/api/v1/admin/*` | 120 次/分钟/IP（可配置） |
+| `POST /api/v1/api/addresses`（需 X-API-Key，`permanent.create`） | 默认 API 进程不限；nginx 边缘 1200 次/分钟/IP；`max_permanent_addresses` 控制总量（新安装默认 1000） |
+| `POST /api/v1/api/temp-addresses`（公开域名可匿名；私密域名需 X-API-Key/`temp.create`） | 带 X-API-Key：默认 API 进程不限，nginx 边缘 1200 次/分钟/IP；匿名调用另计入 `POST /api/v1/addresses` 的额度（1.10.1 起）；地址到期后由清理任务删除 |
+| `POST /api/v1/setup/complete` | 5 次/分钟/IP；nginx 边缘 240 次/分钟/IP |
+| `/api/v1/admin/*` | 120 次/分钟/IP（可配置）；nginx 边缘 240 次/分钟/IP |
 | `/api/v1/{token}/*`（读取/下载） | 300 次/分钟/IP（可配置） |
-| nginx 边缘限流 | `/api/` 120 次/分钟、每 IP 30 并发；`/api/v1/api/` 300 次/分钟；`/api/v1/setup/` 与 `/api/v1/admin/` 30 次/分钟 |
+| nginx 边缘限流 | `/api/` 1200 次/分钟/IP（突发 600）、每 IP 120 并发；`/api/v1/api/` 1200 次/分钟/IP（突发 600）；`/api/v1/setup/` 与 `/api/v1/admin/` 240 次/分钟/IP（突发 120）。设 `EDGE_LIMITS_ENABLED=false` 可整体关闭 |
 
 API 令牌按项目独立签发（管理面板 → API 令牌），每个令牌只有勾选的创建权限；数据库只保存
 SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在公开域名列表，短效与长效创建都
-必须携带具备对应权限的令牌。令牌可随时停用或删除，下一次请求立即失效。
+必须携带具备对应权限的令牌。令牌可随时停用或删除，下一次请求立即失效。带
+`short.domains.manage` 的令牌可以读取整个域名池、增删改池内域名（删除会连带其上的邮箱）
+并触发复检，请只签发给可信的项目；它做的每次改动都在 API 日志里记下令牌名称
+（`Short-domain API, token "…"`，1.10.1 起），密钥本身不会写进日志。
 
 ## 首次安装的抢注防护
 
@@ -85,8 +99,11 @@ SHA-256 哈希，明文仅在创建时显示一次。私密域名不会出现在
 - **令牌明文存储**：`addresses.token` 以明文入库。同一库里本来就存放着邮件
   正文，因此哈希化带来的边际收益很小；同时系统提供的是"令牌即邮箱"的模型。
   代价是：拿到数据库即可读任意邮箱——这与拿到数据库即可读全部邮件等价。
-- **邮箱 HTML 中的远程图片**：渲染邮件时允许加载外部图片（追踪像素）。这是
-  HTML 邮件的固有行为；如需彻底阻断，可默认切换到纯文本视图或加图片代理。
+- **邮箱 HTML 中的远程图片**：默认不加载（`web.remote_images: false`）：追踪像素被换成
+  提示，读者可以在这封邮件里点「显示图片」。接受的风险是读者点了之后：那一刻发件人能
+  知道邮件被打开。拦截由两层组成——筛掉指向其他服务器的图片与样式地址（包括没写完的
+  `url(`、`image-set(`、`@font-face`，以及 `srcset` 里用反斜杠写出的地址），加上邮件
+  框架内的内容安全策略（`img-src data:`）由浏览器兜底。
 - **web/certbot 容器**：仍为 root + 可写根文件系统；建议后续迁移到只读根文件系统、
   最小 capability 集和非 root nginx。
 - **MX 配置文件**：仍挂载完整 `config.yaml`，其中包含管理令牌与全局 API Key；

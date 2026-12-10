@@ -215,7 +215,11 @@ func (s *SMTPServer) Start() error {
 	}
 	// Outermost, so that every byte read, the PROXY header included, moves
 	// the deadline.
-	listener = &progressListener{Listener: listener, idle: s.server.ReadTimeout}
+	listener = &progressListener{
+		Listener: listener,
+		idle:     s.server.ReadTimeout,
+		limit:    time.Duration(s.cfg.GetMaxSessionSeconds()) * time.Second,
+	}
 	if err := s.server.Serve(netutil.LimitListener(listener, limit)); err != nil {
 		return fmt.Errorf("SMTP server error: %w", err)
 	}
@@ -227,7 +231,14 @@ func (s *SMTPServer) Start() error {
 // when it reads a command, and for DATA that was the whole message's time: a
 // message on a slow line was cut off midway, and the sender retried until it
 // gave up. Here the deadline follows the bytes instead. A sender that keeps
-// sending is never cut off; one that stops is, after the idle time.
+// sending is never cut off by the idle time; one that stops is, after it.
+//
+// A connection also has a limit on how long it may last in all. The idle time
+// follows the bytes, so one byte now and then kept a connection open for
+// good: a handful of idle sockets that never got past the banner was all it
+// took to fill the connection cap, with every other sender waiting. A sender
+// that reaches the limit is answered like one that fell idle, and connects
+// again; a mail transfer cut by it is sent again.
 //
 // It has to be the connection and not the reader the session is handed: the
 // library's data reader only returns from a read once the caller's buffer is
@@ -235,6 +246,8 @@ func (s *SMTPServer) Start() error {
 type progressListener struct {
 	net.Listener
 	idle time.Duration
+	// The most a connection may last; 0 is no limit.
+	limit time.Duration
 }
 
 func (l *progressListener) Accept() (net.Conn, error) {
@@ -242,24 +255,50 @@ func (l *progressListener) Accept() (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &progressConn{Conn: c, idle: l.idle}, nil
+	return &progressConn{Conn: c, idle: l.idle, limit: l.limit, opened: time.Now()}, nil
 }
 
 type progressConn struct {
 	net.Conn
-	idle time.Duration
+	idle   time.Duration
+	limit  time.Duration
+	opened time.Time
 }
 
+// errSessionTooLong ends a connection that has run out of its time. It is a
+// timeout as the library reads one, so the connection is answered with the
+// 421 of an idle one and closed.
+type errSessionTooLong struct{}
+
+func (errSessionTooLong) Error() string   { return "the connection has run out of its time" }
+func (errSessionTooLong) Timeout() bool   { return true }
+func (errSessionTooLong) Temporary() bool { return true }
+
 func (c *progressConn) Read(p []byte) (int, error) {
+	if c.limit > 0 && !time.Now().Before(c.opened.Add(c.limit)) {
+		return 0, errSessionTooLong{}
+	}
 	n, err := c.Conn.Read(p)
 	if n > 0 {
 		// A deadline that cannot be set ends the read: the connection is in
 		// no state to go on.
-		if derr := c.Conn.SetReadDeadline(time.Now().Add(c.idle)); derr != nil {
+		if derr := c.Conn.SetReadDeadline(c.deadline()); derr != nil {
 			return n, derr
 		}
 	}
 	return n, err
+}
+
+// deadline is when the next byte has to be there: an idle time after this
+// one, or the end of the connection's time, whichever comes first.
+func (c *progressConn) deadline() time.Time {
+	deadline := time.Now().Add(c.idle)
+	if c.limit > 0 {
+		if end := c.opened.Add(c.limit); end.Before(deadline) {
+			return end
+		}
+	}
+	return deadline
 }
 
 // ReloadTLS re-evaluates STARTTLS support after a config hot-reload.

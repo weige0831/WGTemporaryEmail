@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/mail"
 	"strings"
 	"sync"
 	"time"
@@ -140,24 +141,155 @@ func (v *Validator) ValidateEmail(rawMessage []byte, from string, clientIP strin
 		DMARCResult: "none",
 	}
 
+	// DMARC is decided on the domain of the From field of the header (RFC
+	// 7489): the address of the envelope is the sender's to choose, and a
+	// policy looked up for it said nothing about the mail the reader sees.
+	fromHeader := headerFromDomain(rawMessage)
+	dkimAligned := false
+
 	// DKIM validation
 	if v.cfg.Validation.CheckDKIM {
-		dkimValid := v.validateDKIM(rawMessage)
-		result.DKIMValid = &dkimValid
+		valid, aligned, checked := v.validateDKIMFor(rawMessage, fromHeader)
+		if checked {
+			result.DKIMValid = &valid
+		}
+		dkimAligned = aligned
 	}
 
 	// SPF validation
+	spfAligned := false
 	if v.cfg.Validation.CheckSPF {
 		result.SPFResult = v.validateSPF(clientIP, heloName, from)
+		spfDomain := extractDomain(from)
+		if spfDomain == "" {
+			// A null reverse-path is checked against the name the client
+			// said about itself (RFC 7208, section 2.4).
+			spfDomain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(heloName), "."))
+		}
+		spfAligned = result.SPFResult == "pass" && alignedDomain(spfDomain, fromHeader)
 	}
 
-	// DMARC validation (requires SPF and DKIM results)
+	// DMARC validation: passes when SPF or DKIM passed for the domain the
+	// mail says it is from, not for any domain at all.
 	if v.cfg.Validation.CheckDMARC {
-		fromDomain := extractDomain(from)
-		result.DMARCResult = v.validateDMARC(fromDomain, result.SPFResult, result.DKIMValid)
+		domain := fromHeader
+		if domain == "" {
+			domain = extractDomain(from)
+		}
+		result.DMARCResult = v.validateDMARCAligned(domain, spfAligned, dkimAligned)
 	}
 
 	return result
+}
+
+// maxDKIMHeaderWork bounds what the DKIM library spends on the header of one
+// message. It joins every continuation line of a header field to the field
+// with a new string each time, so a field folded into very many short lines
+// costs time that grows with the square of its size: half a MiB of " \r\n"
+// lines was seconds of one core, for a message that carried no signature at
+// all. The number is what those joins copy, in bytes; a header folded the
+// way mail is stays far below it.
+const maxDKIMHeaderWork = 64 << 20
+
+// headerShape is what a look at the header of a message finds before the
+// DKIM library reads it.
+type headerShape struct {
+	signed bool  // a DKIM-Signature field is there
+	work   int64 // what joining the continuation lines copies, in bytes
+}
+
+// dkimHeaderShape looks at the header of a message as it is on the wire:
+// each line that starts with a space or a tab continues the field before it,
+// and the first empty line ends the header.
+func dkimHeaderShape(raw []byte) headerShape {
+	var shape headerShape
+	fieldStart := 0
+	for pos := 0; pos < len(raw); {
+		line, next := wireLine(raw, pos)
+		if len(line) == 0 {
+			break
+		}
+		if line[0] == ' ' || line[0] == '\t' {
+			// The library copies the field as it stands so far, once more.
+			shape.work += int64(pos - fieldStart)
+		} else {
+			fieldStart = pos
+			if colon := bytes.IndexByte(line, ':'); colon > 0 {
+				name := bytes.TrimRight(line[:colon], " \t")
+				if bytes.EqualFold(name, []byte("dkim-signature")) {
+					shape.signed = true
+				}
+			}
+		}
+		if next < 0 {
+			break
+		}
+		pos = next
+	}
+	return shape
+}
+
+// wireLine returns the line of raw that starts at pos, without its end, and
+// the place the next one starts (-1 when this is the last).
+func wireLine(raw []byte, pos int) ([]byte, int) {
+	if end := bytes.IndexByte(raw[pos:], '\n'); end >= 0 {
+		return bytes.TrimSuffix(raw[pos:pos+end], []byte("\r")), pos + end + 1
+	}
+	return bytes.TrimSuffix(raw[pos:], []byte("\r")), -1
+}
+
+// headerFromDomain is the domain in the From field of a message's header, in
+// lower case; "" when there is none that can be read.
+func headerFromDomain(raw []byte) string {
+	for pos := 0; pos < len(raw); {
+		line, next := wireLine(raw, pos)
+		if len(line) == 0 {
+			break
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			if colon := bytes.IndexByte(line, ':'); colon > 0 && bytes.EqualFold(bytes.TrimRight(line[:colon], " \t"), []byte("from")) {
+				// The continuation lines, joined as a reader unfolds them.
+				value := bytes.TrimLeft(line[colon+1:], " \t")
+				for next >= 0 {
+					more, after := wireLine(raw, next)
+					if len(more) == 0 || (more[0] != ' ' && more[0] != '\t') {
+						break
+					}
+					value = append(value, ' ')
+					value = append(value, bytes.TrimLeft(more, " \t")...)
+					next = after
+				}
+				if addresses, err := mail.ParseAddressList(string(value)); err == nil && len(addresses) > 0 {
+					domain := addresses[0].Address
+					domain = domain[strings.LastIndex(domain, "@")+1:]
+					return strings.ToLower(strings.TrimSuffix(domain, "."))
+				}
+				return ""
+			}
+		}
+		if next < 0 {
+			break
+		}
+		pos = next
+	}
+	return ""
+}
+
+// alignedDomain says whether a domain that passed a check is the one the mail
+// is from: the same, or - the relaxed alignment of RFC 7489 - of the same
+// organisation. A signature of attacker.test is valid mail from attacker.test;
+// it is no word about a From that says bank.test.
+func alignedDomain(passed, from string) bool {
+	if passed == "" || from == "" {
+		return false
+	}
+	passed = strings.ToLower(strings.TrimSuffix(passed, "."))
+	from = strings.ToLower(strings.TrimSuffix(from, "."))
+	if passed == from {
+		return true
+	}
+	organisation := getOrganizationalDomain(from)
+	return organisation != "" && organisation == getOrganizationalDomain(passed)
 }
 
 // validateDKIM checks DKIM signatures.
@@ -167,6 +299,28 @@ func (v *Validator) ValidateEmail(rawMessage []byte, from string, clientIP strin
 // headers would spawn one goroutine and one attacker-directed DNS query per
 // header.
 func (v *Validator) validateDKIM(rawMessage []byte) bool {
+	valid, _, _ := v.validateDKIMFor(rawMessage, "")
+	return valid
+}
+
+// validateDKIMFor checks DKIM signatures and says whether a valid one was
+// made for fromDomain (see alignedDomain). checked is false when the header
+// is one the library must not be given (dkimHeaderShape): nothing is claimed
+// about the mail then. The look at the header stands in front of the call,
+// whoever makes it.
+func (v *Validator) validateDKIMFor(rawMessage []byte, fromDomain string) (valid, aligned, checked bool) {
+	shape := dkimHeaderShape(rawMessage)
+	switch {
+	case !shape.signed:
+		// Nothing to check. The library reads the whole header to find that
+		// out, at the cost maxDKIMHeaderWork is about.
+		log.Printf("DKIM: No signatures present")
+		return false, false, true
+	case shape.work > maxDKIMHeaderWork:
+		log.Printf("DKIM: header folded too many times to check (%d) - not checked", shape.work)
+		return false, false, false
+	}
+
 	verifications, err := dkim.VerifyWithOptions(bytes.NewReader(rawMessage), &dkim.VerifyOptions{
 		MaxVerifications: maxDKIMVerifications,
 		LookupTXT:        lookupTXTBounded,
@@ -177,25 +331,33 @@ func (v *Validator) validateDKIM(rawMessage []byte) bool {
 		} else {
 			log.Printf("DKIM: No signatures found - %s", forLog(err))
 		}
-		return false
+		return false, false, true
 	}
 
 	if len(verifications) == 0 {
 		log.Printf("DKIM: No signatures present")
-		return false
+		return false, false, true
 	}
 
-	// Check if at least one signature is valid
+	// A signature that holds is what makes the mail verified; the first one
+	// that does, and is the From domain's own, is what makes it the From
+	// domain's mail.
 	for i, verification := range verifications {
-		if verification.Err == nil {
-			log.Printf("DKIM: Signature %d VALID (domain=%s)", i+1, forLog(verification.Domain))
-			return true
-		} else {
+		if verification.Err != nil {
 			log.Printf("DKIM: Signature %d INVALID - %s", i+1, forLog(verification.Err))
+			continue
+		}
+		log.Printf("DKIM: Signature %d VALID (domain=%s)", i+1, forLog(verification.Domain))
+		valid = true
+		if !aligned && alignedDomain(verification.Domain, fromDomain) {
+			aligned = true
 		}
 	}
+	if valid && !aligned {
+		log.Printf("DKIM: no valid signature was made for the From domain - it does not count for DMARC")
+	}
 
-	return false
+	return valid, aligned, true
 }
 
 // validateSPF performs basic SPF validation
@@ -229,8 +391,18 @@ func (v *Validator) validateSPF(clientIP, heloName, from string) string {
 	return result
 }
 
-// validateDMARC performs basic DMARC validation
+// validateDMARC is validateDMARCAligned for a caller that has the two
+// results as plain values.
 func (v *Validator) validateDMARC(domain string, spfResult string, dkimValid *bool) string {
+	return v.validateDMARCAligned(domain, spfResult == "pass", dkimValid != nil && *dkimValid)
+}
+
+// validateDMARCAligned evaluates DMARC for the From domain of a message: it
+// passes when SPF or DKIM passed for that domain (see alignedDomain). A check
+// that passed for another domain does not count. Until that was told apart,
+// a mail signed by whoever really sent it passed DMARC whatever From it
+// carried, and was shown to the reader as one that did.
+func (v *Validator) validateDMARCAligned(domain string, spfAligned, dkimAligned bool) string {
 	if domain == "" {
 		return "none"
 	}
@@ -242,19 +414,12 @@ func (v *Validator) validateDMARC(domain string, spfResult string, dkimValid *bo
 		return "none"
 	}
 
-	// Basic DMARC evaluation
-	// DMARC passes if either SPF or DKIM passes
-	spfPass := (spfResult == "pass")
-	dkimPass := (dkimValid != nil && *dkimValid)
-
-	var result string
-	if spfPass || dkimPass {
+	result := "fail"
+	if spfAligned || dkimAligned {
 		result = "pass"
-	} else {
-		result = "fail"
 	}
 
-	log.Printf("DMARC: %s (policy=%s, spf=%s, dkim=%v)", result, forLog(dmarcRecord), spfResult, dkimPass)
+	log.Printf("DMARC: %s (policy=%s, spf aligned=%v, dkim aligned=%v)", result, forLog(dmarcRecord), spfAligned, dkimAligned)
 	return result
 }
 

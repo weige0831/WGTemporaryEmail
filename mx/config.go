@@ -55,6 +55,11 @@ type ServerConfig struct {
 	// forwarder that does not pass them on (see the PROXY protocol) every
 	// client has the same address, and a limit would apply to all of them.
 	MaxConnectionsPerIP *int `yaml:"max_connections_per_ip"`
+	// How long one connection may last in all, in seconds. Absent -> 1800.
+	// Present and 0 (or negative) -> no limit. The idle time follows every
+	// byte, so without it a connection that sent one byte now and then
+	// never ended.
+	MaxSessionSeconds *int `yaml:"max_session_seconds"`
 }
 
 // Config holds the MX server configuration loaded from YAML
@@ -267,16 +272,28 @@ func (c *Config) GetMaxMIMEParts() int {
 	return *c.Server.MaxMIMEParts
 }
 
+// GetMaxSessionSeconds is how long one connection may last, in seconds.
+// Absent -> 1800; present and 0 or negative -> no limit.
+func (c *Config) GetMaxSessionSeconds() int {
+	if c.Server.MaxSessionSeconds == nil {
+		return 1800
+	}
+	return *c.Server.MaxSessionSeconds
+}
+
 // hideSecrets masks the password of the database wherever a connection
 // error or a line a YAML parser quotes back may carry it: before the host of
-// a URL (up to the last @, a password with an @ in it included), or as a
-// password= parameter.
+// a URL (up to the last @, whatever the password holds), or as a password=
+// parameter (with or without blanks around the =).
 var secretsInMessage = []struct {
 	pattern     *regexp.Regexp
 	replacement string
 }{
-	{regexp.MustCompile(`(?i)(://)[^/\s]*@`), "${1}***@"},
-	{regexp.MustCompile(`(?i)(password\s*=)[^\s&;]*`), "${1}***"},
+	{regexp.MustCompile(`(?i)(://)[^\s]*@`), "${1}***@"},
+	{regexp.MustCompile(`(?i)(password\s*=\s*)[^\s&;]*`), "${1}***"},
+	// A line a YAML parser quotes back, naming what it could not read: the
+	// value may be the password, put under a key of another type.
+	{regexp.MustCompile("(!![a-z0-9]+\\s+`)[^`]*`"), "${1}***`"},
 }
 
 func hideSecrets(message string) string {

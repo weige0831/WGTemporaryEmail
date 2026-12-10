@@ -245,19 +245,22 @@ class TestPrivateDomains:
             "/api/v1/addresses",
             json={"username": _unique("t"), "domain": domain},
         )
-        assert anon_temp.status_code == 401
+        # Asked for without a token, a private name gets the answer of a name
+        # that is not configured at all: three answers told which names exist.
+        assert anon_temp.status_code == 400
+        assert 'not available' in anon_temp.json()['detail']
 
         anon_perm = client.post(
             "/api/v1/permanent-addresses",
             json={"username": _unique("p"), "domain": domain},
         )
-        assert anon_perm.status_code == 401
+        assert anon_perm.status_code == 400
 
         anon_temp_api = client.post(
             "/api/v1/api/temp-addresses",
             json={"username": _unique("t"), "domain": domain},
         )
-        assert anon_temp_api.status_code == 401
+        assert anon_temp_api.status_code == 400
 
         temp_token = _create_token(client, "private-temp", ("temp.create",))["token"]
         with_token = client.post(
@@ -293,7 +296,10 @@ class TestPrivateDomains:
             "/api/v1/addresses",
             json={"username": _unique("t"), "domain": domain},
         )
-        assert anon.status_code == 401
+        assert anon.status_code == 400
+        # Not a word about the wildcard behind it: one guess under a private
+        # wildcard used to tell what that wildcard is.
+        assert '*.private.example' not in anon.json()['detail']
 
         token = _create_token(client, "private-wildcard", ("temp.create",))["token"]
         ok = client.post(

@@ -278,15 +278,26 @@ func TestSessionMail(t *testing.T) {
 		t.Errorf("Mail() didn't set from address, got %v", s.from)
 	}
 
-	// Calling Mail again should reset recipients
+	// A MAIL inside a transaction is out of sequence (RFC 5321, 4.1.4):
+	// refused, with the first transaction as it was. It used to be taken -
+	// the library kept the first one's recipients while this list was
+	// cleared, and DATA then read a whole message to refuse it.
 	s.to = []string{"test@tempmail.example.com"}
 	err = s.Mail("newsender@example.com", nil)
-	if err != nil {
-		t.Errorf("Mail() second call returned error: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "503") {
+		t.Errorf("Mail() inside a transaction = %v, want 503", err)
+	}
+	if s.from != "sender@example.com" || len(s.to) != 1 {
+		t.Errorf("the first transaction was changed: from %q, %d recipients", s.from, len(s.to))
 	}
 
-	if len(s.to) != 0 {
-		t.Error("Mail() should reset recipients list")
+	// RSET closes the transaction; a MAIL after it opens the next.
+	s.Reset()
+	if err := s.Mail("newsender@example.com", nil); err != nil {
+		t.Errorf("Mail() after RSET returned error: %v", err)
+	}
+	if s.from != "newsender@example.com" || len(s.to) != 0 {
+		t.Errorf("Mail() after RSET: from %q, %d recipients", s.from, len(s.to))
 	}
 }
 

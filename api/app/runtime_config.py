@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from urllib.parse import urlsplit, urlunsplit
 
 import yaml
+from fastapi import HTTPException
 
 from app.config import is_placeholder, settings
 
@@ -307,30 +308,62 @@ def _mask_secrets(node):
     return node
 
 
+# The last configuration this process read in full. The directory of
+# config.yaml is read-only in the compose deployment, so `config.yaml.bak`
+# cannot be written there; when the file turns out unreadable or corrupt,
+# this copy is what a read falls back on. Without it the read is empty, and
+# the next change written on top of it would have replaced the file with
+# that change alone.
+_LAST_GOOD: dict = {}
+
+
+def _file_is_broken() -> bool:
+    """The file holds something, and none of it could be read as a configuration."""
+    try:
+        with open(settings.CONFIG_PATH, 'r') as f:
+            text = f.read()
+    except OSError:
+        return False
+    if not text.strip():
+        return False
+    try:
+        parsed = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return True
+    return not (isinstance(parsed, dict) and parsed)
+
+
 def read_config() -> dict:
     """Read the current config.yaml as a plain dict.
 
     Falls back to the previous good copy (`config.yaml.bak`) when the file is
     unreadable or corrupt, so a crash in the middle of a write cannot leave the
-    service unable to start.
+    service unable to start; then to the last configuration this process read.
     """
     with _CONFIG_LOCK:
         try:
             with open(settings.CONFIG_PATH, 'r') as f:
                 parsed = yaml.safe_load(f)
             if isinstance(parsed, dict) and parsed:
+                _LAST_GOOD.clear()
+                _LAST_GOOD.update(parsed)
                 return parsed
         except (OSError, yaml.YAMLError):
             pass
 
-        backup = settings.CONFIG_PATH + '.bak'
-        try:
-            with open(backup, 'r') as f:
-                parsed = yaml.safe_load(f)
+        # None stands for the copy in memory.
+        for source in (settings.CONFIG_PATH + '.bak', None):
+            try:
+                if source is None:
+                    parsed = dict(_LAST_GOOD)
+                else:
+                    with open(source, 'r') as f:
+                        parsed = yaml.safe_load(f)
+            except (OSError, yaml.YAMLError):
+                continue
             if isinstance(parsed, dict) and parsed:
                 return parsed
-        except (OSError, yaml.YAMLError):
-            return {}
+        return {}
 
 
 def write_config(config: dict) -> None:
@@ -344,6 +377,13 @@ def write_config(config: dict) -> None:
     with _CONFIG_LOCK:
         path = settings.CONFIG_PATH
         backup = path + '.bak'
+        if not _LAST_GOOD and _file_is_broken():
+            # Nothing is known of the configuration and the file cannot be
+            # read: what would be written is a change with nothing under it.
+            raise HTTPException(
+                status_code=503,
+                detail='config.yaml could not be read as a configuration; repair the file, then save again',
+            )
         try:
             if os.path.exists(path) and os.path.getsize(path) > 0:
                 # Never overwrite a good recovery copy with a truncated or

@@ -70,14 +70,16 @@ def _toggle(client, domain, enabled):
 class TestCreationIsBlocked:
     def test_temporary_address_rejected(self, client, disabled_second):
         res = client.post('/api/v1/addresses', json={'domain': disabled_second})
-        assert res.status_code == 403
-        assert 'disabled' in res.json()['detail']
+        # Asked for without a token: the answer of any other unavailable name,
+        # so that nobody can tell which names are switched off.
+        assert res.status_code == 400
+        assert 'not available' in res.json()['detail']
 
     def test_permanent_mailbox_rejected(self, client, disabled_second):
         res = client.post('/api/v1/permanent-addresses',
                           json={'username': 'somebody', 'domain': disabled_second})
-        assert res.status_code == 403
-        assert 'disabled' in res.json()['detail']
+        assert res.status_code == 400
+        assert 'not available' in res.json()['detail']
 
     def test_api_key_creation_rejected(self, client, disabled_second):
         res = client.post('/api/v1/api/addresses',

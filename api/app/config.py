@@ -17,6 +17,11 @@ _PLACEHOLDER_MARKERS = (
     'SAMPLE', 'sample', 'DUMMY', 'dummy',
 )
 
+# The least a token or a key written by hand in config.yaml may be long. The
+# wizard and the panel make one of 16 characters at least
+# (schemas/setup.py, runtime_config.py); this is the same floor.
+MIN_CREDENTIAL_LENGTH = 16
+
 # Default categories of the short-domain pool (shortmail.categories). A domain
 # belongs to the first category one of whose suffixes its name ends with.
 DEFAULT_SHORT_CATEGORIES = [
@@ -63,10 +68,20 @@ def enforce_credential_policy(cfg) -> None:
             "integration.api_key is the example placeholder; the integration API is disabled until a real key is generated"
         )
         cfg.INTEGRATION_API_KEY = ''
-    if getattr(cfg, 'ADMIN_TOKEN', '') and len(cfg.ADMIN_TOKEN) < 16:
-        logger.warning(
-            "admin.token is shorter than 16 characters; generate a stronger token in the admin panel"
-        )
+    for setting, name, what in (
+        ('ADMIN_TOKEN', 'admin.token', 'the admin API'),
+        ('INTEGRATION_API_KEY', 'integration.api_key', 'the integration API'),
+    ):
+        value = getattr(cfg, setting, '')
+        if value and len(value) < MIN_CREDENTIAL_LENGTH:
+            # Neither the wizard nor the panel makes one that short, so it was
+            # written by hand, and one that short is within reach of a search.
+            # The API it opens stays closed until the file carries a longer one.
+            logger.error(
+                "%s is shorter than %d characters; %s is disabled until a longer one is set in config.yaml",
+                name, MIN_CREDENTIAL_LENGTH, what,
+            )
+            setattr(cfg, setting, '')
 
 
 class Config:

@@ -49,6 +49,9 @@ type Session struct {
 	validator  *Validator
 	domains    *DomainSet
 	rcptTries  int
+	// A transaction is open: MAIL was taken and RSET, EHLO or the end of the
+	// message has not come yet.
+	inTx bool
 	// Gives this connection back to its address's count, where one is kept
 	// (server.max_connections_per_ip).
 	release func()
@@ -175,6 +178,16 @@ func allowRcptConfigReload(now time.Time) bool {
 // Mail is called when the client sends MAIL FROM
 func (s *Session) Mail(from string, opts *smtp.MailOptions) error {
 	log.Printf("[%s] MAIL FROM: <%s>", s.remoteAddr, sanitizeForLog(from))
+	if s.inTx {
+		// A MAIL inside a transaction is out of sequence (RFC 5321, 4.1.4).
+		// The library keeps the recipients of the first one and would have
+		// answered DATA for them; this list was cleared here, so the whole
+		// message was read and then refused - for nothing, and outside the
+		// per-address message budget.
+		log.Printf("[%s] REJECTED: MAIL inside a transaction", s.remoteAddr)
+		return smtpError(503, [3]int{5, 5, 1}, "Error: nested MAIL command")
+	}
+	s.inTx = true
 	s.from = from
 	s.to = nil
 	s.shortTo = nil
@@ -510,6 +523,7 @@ func (s *Session) tooLarge() error {
 // Reset is called when the client sends RSET
 func (s *Session) Reset() {
 	log.Printf("[%s] RSET: Transaction reset", s.remoteAddr)
+	s.inTx = false
 	s.from = ""
 	s.to = nil
 	s.shortTo = nil

@@ -44,11 +44,29 @@ validation:
 
 The MX server performs authentication checks:
 
-- **DKIM**: Verifies cryptographic signatures
-- **SPF**: Checks sender IP authorization
-- **DMARC**: Validates domain-based authentication
+- **DKIM**: Verifies cryptographic signatures. A message without a signature
+  is not handed to the verifier at all, and a header folded into very many
+  short lines is left unchecked ("not checked" in the result): the verifier
+  joins those lines one at a time, and its cost grew with the square of the
+  header's size.
+- **SPF**: Checks sender IP authorization (a simplified evaluation of the record)
+- **DMARC**: Passes only when SPF or DKIM passed for the domain in the
+  message's `From` field, or for an address of the same organisation (the
+  relaxed alignment of RFC 7489). A signature made by another domain can be a
+  valid signature; it says nothing about the `From` the reader sees.
 
-Results are stored but not enforced (emails are accepted regardless).
+Results are stored but not enforced (emails are accepted regardless). Behind
+a port forwarder that does not pass the client addresses on, every client has
+the forwarder's address, so SPF cannot pass for a legitimate sender; DMARC
+then rests on DKIM alone.
+
+## Session limits
+
+An SMTP session is cut when its next byte does not arrive within the read
+timeout, and in any case when it has lasted `server.max_session_seconds`
+(1800 by default, 0 = no limit). The idle time follows every byte, so without
+the second limit a connection that sent one byte now and then never ended,
+and a few of them were enough to fill `max_connections`.
 
 ## Development
 

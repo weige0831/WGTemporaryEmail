@@ -22,6 +22,19 @@ _DOMAIN_SYNTAX = re.compile(
     r'^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$'
 )
 
+# The most that is looked for in a search.
+MAX_SEARCH_LENGTH = 200
+
+# The longest domain a mailbox can be made on. An address is at most 254
+# characters (the column holds 255), and the name before the @ at most 64, so
+# the part after it leaves this many. A longer one was stored by the test
+# database, refused by PostgreSQL, and either way ended in a server error.
+MAX_DOMAIN_LENGTH = 254 - 64 - 1
+
+# What a client without a token is told of a domain it cannot use (see
+# validate_domain): the name it asked for, and where the names it can use are.
+_NOT_AVAILABLE = "Domain '{domain}' is not available. Use GET /api/v1/domains to see available domains"
+
 
 def is_wildcard_domain(entry: str) -> bool:
     return entry.startswith('*.')
@@ -157,7 +170,15 @@ def escape_like(term: str) -> str:
     Prevents users from injecting % or _ wildcards to alter match semantics
     (e.g. `search=%` matching every row). Pair with `ilike(..., escape='\\')`.
     """
-    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return search_text(term).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def search_text(term: str) -> str:
+    """A search term as it is used: cut to a length, and without control
+    characters. The PostgreSQL driver refuses to bind a string with a NUL in
+    it, and such a search ended in a server error instead of an answer.
+    """
+    return re.sub(r'[\x00-\x1f\x7f]', '', term or '')[:MAX_SEARCH_LENGTH]
 
 
 # ============================================================================
@@ -212,30 +233,27 @@ def validate_domain(domain: str, allow_private: bool = False) -> str:
         )
 
     domain = (domain or '').strip().lower().rstrip('.')
-    if not valid_domain_syntax(domain):
+    if not valid_domain_syntax(domain) or len(domain) > MAX_DOMAIN_LENGTH:
         raise HTTPException(
             status_code=400,
-            detail=f"Domain '{domain}' is not a valid domain name"
+            detail=f"Domain '{domain[:MAX_DOMAIN_LENGTH + 1]}' is not a valid domain name"
         )
 
     entry = domain_entry_for(domain)
+    # Asked for without a token, a name that is not configured, one that is
+    # switched off and one that is private all get the same answer, naming
+    # what was asked for and nothing of the configuration. Three different
+    # answers told anyone who asked which names are served here and which are
+    # switched off, and one guess under a private wildcard told what that
+    # wildcard is. A token that may use private domains is told the rest.
     if entry is None:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Domain '{domain}' is not available. Use GET /api/v1/domains to see available domains"
-        )
-
-    if entry in (getattr(settings, 'DISABLED_DOMAINS', None) or []):
-        raise HTTPException(
-            status_code=403,
-            detail=f"Domain '{entry}' is disabled for new addresses"
-        )
-
-    if is_private_domain(entry) and not allow_private:
-        raise HTTPException(
-            status_code=401,
-            detail=f"Domain '{entry}' is private; supply a valid X-API-Key"
-        )
+        raise HTTPException(status_code=400, detail=_NOT_AVAILABLE.format(domain=domain))
+    disabled = entry in (getattr(settings, 'DISABLED_DOMAINS', None) or [])
+    if disabled or (is_private_domain(entry) and not allow_private):
+        if not allow_private:
+            raise HTTPException(status_code=400, detail=_NOT_AVAILABLE.format(domain=domain))
+        if disabled:
+            raise HTTPException(status_code=403, detail=f"Domain '{entry}' is disabled for new addresses")
 
     return entry
 

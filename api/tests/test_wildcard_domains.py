@@ -123,8 +123,11 @@ class TestCreation:
     def test_disabled_wildcard_blocks_creation(self, client, wildcard_config):
         settings.DISABLED_DOMAINS = ['*.jsip.us']
         res = client.post('/api/v1/addresses', json={'domain': 'team.jsip.us'})
-        assert res.status_code == 403
-        assert '*.jsip.us' in res.json()['detail']
+        # Without a token this reads like any other unavailable name, and
+        # does not name the wildcard behind it.
+        assert res.status_code == 400
+        assert 'team.jsip.us' in res.json()['detail']
+        assert '*.jsip.us' not in res.json()['detail']
 
     def test_public_domain_list_exposes_the_pattern(self, client, wildcard_config):
         body = client.get('/api/v1/domains').json()

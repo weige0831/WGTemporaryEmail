@@ -8,6 +8,7 @@ Both routers are registered before the /api/v1/{token} router in main.py,
 which would otherwise read /api/v1/short/<anything> as a mailbox token.
 """
 
+import logging
 from datetime import datetime
 from typing import Optional
 from uuid import UUID
@@ -19,6 +20,7 @@ from sqlalchemy.orm import Session
 from app.api_tokens import (
     SCOPE_SHORT_DOMAINS,
     SCOPE_TEMP_CREATE,
+    TokenIdentity,
     require_scope,
     resolve_token,
 )
@@ -40,6 +42,8 @@ from app.schemas import (
 )
 from app.short import categories, domains, mailboxes, tallies
 from app.short.common import STATUSES, allow_api_creation, ensure_ready, lifetime_hours
+
+logger = logging.getLogger(__name__)
 
 # The module's own per-IP limits (shortmail.create_per_minute / read_per_minute).
 create_rate_limit = ip_rate_limit(20, 60, scope='short_create', setting_name='SHORT_CREATE_PER_MINUTE')
@@ -254,11 +258,19 @@ def delete_short_mailbox(token: str, db: Session = Depends(get_db), _: None = De
 
 # --- Domain management for scoped tokens ---------------------------------
 
-def require_domain_scope(db: Session = Depends(get_db), x_api_key: Optional[str] = Header(None)):
+def require_domain_scope(db: Session = Depends(get_db), x_api_key: Optional[str] = Header(None)) -> TokenIdentity:
     """A token (or the global key) carrying short.domains.manage."""
     identity = resolve_token(db, x_api_key, required=True)
     require_scope(identity, SCOPE_SHORT_DOMAINS)
     ensure_ready(db)
+    return identity
+
+
+def _note(identity: TokenIdentity, action: str) -> None:
+    """Who changed the pool through the token API, and what was done. The
+    name of the token is written, never the key: the access log has no
+    identity, and without this a change could not be told back to a token."""
+    logger.info('Short-domain API, token "%s": %s', identity.name, action)
 
 
 # Router-level guards apply to the routes added after them, so the scope is
@@ -271,12 +283,17 @@ domain_router = APIRouter(
 
 
 @domain_router.post('', response_model=ShortDomainAddResult)
-def token_add_domains(request: ShortDomainAddRequest, db: Session = Depends(get_db)):
+def token_add_domains(
+    request: ShortDomainAddRequest, db: Session = Depends(get_db), identity: TokenIdentity = Depends(require_domain_scope)
+):
     """Add domains to the pool in bulk (up to 5000 per request).
 
     New domains wait for their first MX check before the queue uses them.
     """
-    return domains.add_domains(db, request.domains)
+    result = domains.add_domains(db, request.domains)
+    if result['added']:
+        _note(identity, 'added %d domain(s), %d refused as invalid' % (result['added'], result['invalid_count']))
+    return result
 
 
 @domain_router.get('', response_model=ShortDomainListResponse)
@@ -302,22 +319,39 @@ def token_list_domains(
 
 
 @domain_router.patch('/{domain}', response_model=ShortDomainResult)
-def token_toggle_domain(domain: str, request: ShortDomainToggleRequest, db: Session = Depends(get_db)):
+def token_toggle_domain(
+    domain: str,
+    request: ShortDomainToggleRequest,
+    db: Session = Depends(get_db),
+    identity: TokenIdentity = Depends(require_domain_scope),
+):
     """Switch one domain on or off."""
-    return domains.to_result(domains.set_enabled(db, domains.get_domain_by_name(db, domain).id, request.enabled))
+    row = domains.get_domain_by_name(db, domain)
+    row_id, enabled = row.id, request.enabled
+    result = domains.set_enabled(db, row_id, enabled)
+    _note(identity, 'switched domain %d %s' % (row_id, 'on' if enabled else 'off'))
+    return domains.to_result(result)
 
 
 @domain_router.post('/check')
-def token_check_domains(request: Optional[ShortDomainCheckRequest] = None, db: Session = Depends(get_db)):
+def token_check_domains(
+    request: Optional[ShortDomainCheckRequest] = None,
+    db: Session = Depends(get_db),
+    identity: TokenIdentity = Depends(require_domain_scope),
+):
     """Re-check domains now (every domain the check looks after when no id is
     given, including those it switched off)."""
     ids = request.ids if request is not None else None
-    return {'scheduled': domains.schedule_check(db, ids)}
+    scheduled = domains.schedule_check(db, ids)
+    _note(identity, 'scheduled a check of %d domain(s)%s' % (scheduled, '' if ids is None else ' named in the request'))
+    return {'scheduled': scheduled}
 
 
 @domain_router.delete('/{domain}')
-def token_delete_domain(domain: str, db: Session = Depends(get_db)):
+def token_delete_domain(domain: str, db: Session = Depends(get_db), identity: TokenIdentity = Depends(require_domain_scope)):
     """Remove a domain together with the mailboxes created on it."""
     row = domains.get_domain_by_name(db, domain)
-    removed, mailboxes_removed = domains.delete_domains(db, [row.id])
+    row_id = row.id
+    removed, mailboxes_removed = domains.delete_domains(db, [row_id])
+    _note(identity, 'removed domain %d with %d mailbox(es)' % (row_id, mailboxes_removed))
     return {'removed': bool(removed), 'affected_mailboxes': mailboxes_removed}
